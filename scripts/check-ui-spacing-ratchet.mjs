@@ -13,7 +13,7 @@
  *   node scripts/check-ui-spacing-ratchet.mjs
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,9 +52,11 @@ export function maskComments(text) {
   return out.join('');
 }
 
-export function countScope(scope, dirs = SCOPES[scope].dirs) {
+/** 扫描一个 scope：返回裸间距命中明细 + 实际扫到的样式文件数（防空扫）。 */
+export function scanScope(scope, dirs = SCOPES[scope].dirs) {
   const cfg = SCOPES[scope];
-  let total = 0;
+  const hits = [];
+  let files = 0;
   for (const rel of dirs) {
     const base = join(ROOT, rel);
     const walk = (dir) => {
@@ -62,12 +64,20 @@ export function countScope(scope, dirs = SCOPES[scope].dirs) {
         const p = join(dir, e.name);
         if (e.isDirectory()) walk(p);
         else if (/\.(css|vue|scss)$/.test(e.name)) {
+          files++;
           const src = maskComments(readFileSync(p, 'utf8'));
           for (const m of src.matchAll(DECL)) {
             for (const hit of m[4].matchAll(
               new RegExp(`\\b(\\d+(?:\\.\\d+)?)${cfg.unit}\\b`, 'g')
             )) {
-              if (cfg.units.has(Number(hit[1]))) total++;
+              if (cfg.units.has(Number(hit[1]))) {
+                const at = m.index + m[0].indexOf(m[3]);
+                hits.push({
+                  file: relative(ROOT, p).replaceAll('\\', '/'),
+                  line: src.slice(0, at).split('\n').length,
+                  decl: `${m[3].trim()} ${m[4].trim()}`
+                });
+              }
             }
           }
         }
@@ -75,7 +85,11 @@ export function countScope(scope, dirs = SCOPES[scope].dirs) {
     };
     walk(base);
   }
-  return total;
+  return { total: hits.length, hits, files };
+}
+
+export function countScope(scope, dirs = SCOPES[scope].dirs) {
+  return scanScope(scope, dirs).total;
 }
 
 export function ratchetProblems(counts, baseline) {
@@ -108,16 +122,33 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const baseline = JSON.parse(
     readFileSync(join(ROOT, 'scripts/ui-spacing-ratchet-baseline.json'), 'utf8')
   );
-  const counts = { admin: countScope('admin'), mp: countScope('mp') };
+  const scans = { admin: scanScope('admin'), mp: scanScope('mp') };
+  const counts = { admin: scans.admin.total, mp: scans.mp.total };
   const problems = ratchetProblems(counts, baseline);
+  // 防空扫：scope 扫到 0 个样式文件 = 路径改错/扫描面塌陷，fail-closed
+  for (const scope of Object.keys(SCOPES)) {
+    if (scans[scope].files === 0) {
+      problems.push(`${scope} 扫描到 0 个样式文件（路径改错/扫描面塌陷时门禁必须红）`);
+    }
+  }
   if (problems.length) {
     console.error(`${TAG} FAIL`);
     for (const p of problems) console.error(`  ${p}`);
+    // 命中明细（文件:行）：只报总数无法定位到人/页，明细与总数同源
+    for (const scope of Object.keys(SCOPES)) {
+      for (const h of scans[scope].hits.slice(0, 50)) {
+        console.error(`  [${scope}] ${h.file}:${h.line} ${h.decl}`);
+      }
+      if (scans[scope].hits.length > 50) {
+        console.error(`  [${scope}] …其余 ${scans[scope].hits.length - 50} 处省略`);
+      }
+    }
     process.exit(1);
   }
   const reducible = Object.keys(SCOPES).filter((s) => counts[s] < baseline[s]);
   console.log(
-    `${TAG} OK：admin 裸间距 ${counts.admin}/${baseline.admin}，mp ${counts.mp}/${baseline.mp}` +
+    `${TAG} OK：admin 裸间距 ${counts.admin}/${baseline.admin}（扫 ${scans.admin.files} 文件），` +
+      `mp ${counts.mp}/${baseline.mp}（扫 ${scans.mp.files} 文件）` +
       (reducible.length ? `（${reducible.join('/')} 已下降，可下调基线）` : '')
   );
 }

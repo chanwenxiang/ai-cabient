@@ -2,7 +2,7 @@
 /** `check-scheduling-vs-db-pool.mjs` 负向用例（S8③ 销账）：并发×2 > 连接池 ⇒ 红（R19-20）。
  *   node scripts/check-scheduling-vs-db-pool.test.mjs */
 import { writeFileSync, readFileSync } from 'node:fs';
-import { createSandbox, expectGreen, expectRed } from './lib/gate-sandbox.mjs';
+import { createSandbox, expectGreen, expectRed, runGateWithEnv } from './lib/gate-sandbox.mjs';
 
 const TAG = '[check-scheduling-vs-db-pool.test]';
 let checks = 0;
@@ -23,6 +23,17 @@ try {
   src = src.replace('${DB_POOL_SIZE:20}', '${DB_POOL_SIZE:10}');
   writeFileSync(yml, src);
   await expectRed('check-scheduling-vs-db-pool.mjs', sb.root, '连接池');
+  checks++;
+
+  // 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得把违规洗绿
+  const envR = await runGateWithEnv('check-scheduling-vs-db-pool.mjs', sb.root, {
+    GATE_ROOT: sb.root + '/__decoy_missing__'
+  });
+  if (envR.status !== 1 || !(envR.stderr || '').includes('连接池')) {
+    throw new Error(
+      `旧 GATE_ROOT 不得改扫描根（应仍红并报连接池）：exit=${envR.status} ${envR.stderr || ''}`
+    );
+  }
   checks++;
 } finally {
   /* 沙箱留给系统清理 */

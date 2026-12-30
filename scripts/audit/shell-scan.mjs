@@ -36,8 +36,7 @@ const CLIENTS = [
     dirs: ['clients/consumer-mp/src'],
     splitByPlatform: true
   },
-  { key: 'merchant', label: '商户小程序', dirs: ['clients/merchant-mp/src'] },
-  { key: 'alipay', label: '支付宝小程序', dirs: ['clients/alipay-mp-shell'] }
+  { key: 'merchant', label: '商户小程序', dirs: ['clients/merchant-mp/src'] }
 ];
 
 /** 纯静态说明页：本来就无数据源，不算空壳 */

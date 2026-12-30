@@ -287,6 +287,15 @@
     },
     "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java#doGenerateOne": {
       "why": "作废后重出账走 CAS：lambdaUpdate().eq(billId).eq(status, FEE_BILL_STATUS_VOID).set(status, UNPAID) + 影响行=0 抛 409；setStatus 写在 CAS 成功后的内存回填对象上，不落库"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/LineWithdrawService.java#withdrawMineLocked": {
+      "why": "外层 runWithLineWalletLock 持线长钱包锁、锁内重查 PENDING_REVIEW + cancelPending 拒绝已批准；落库已改条件 CAS lambdaUpdate WHERE request_id=? AND status=PENDING_REVIEW（0 行整事务回滚含审批取消，不解冻），setStatus 仅 CAS 成功后同步内存对象"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/RepairTicketService.java#doCancelForMerchant": {
+      "why": "外层 runWithTicketLock + requireTicketForUpdate 行锁内读改写：锁内判商户来源/OPEN（CANCELLED 幂等返回）后置 CANCELLED，updateById 为锁内写，无并发状态竞争"
+    },
+    "services/trade-service/src/main/java/com/aicabinet/trade/service/UserFeedbackService.java#followUpMine": {
+      "why": "runWithFeedbackLock + repository.findByIdForUpdate 行锁内读改写：锁内判本人/HANDLED|REPLIED 后置 PENDING 并重置 SLA，save 与 handled_at 清列 wrapper 均为锁内写"
     }
   }
 }

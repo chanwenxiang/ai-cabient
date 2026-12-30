@@ -38,11 +38,13 @@ class AlipayBillCsvParserTest {
         assertEquals(1, lines.size());
         assertEquals("ORD-ALIPAY-1", lines.get(0).merchantOrderNo());
         assertEquals(350, lines.get(0).amountCents());
-        assertEquals("ALIPAY", lines.get(0).tradeType());
+        // tradeType 与微信同口径为 PAY/REFUND/ADJUST，渠道标识在 rawDetail 内
+        assertEquals("PAY", lines.get(0).tradeType());
+        assertTrue(lines.get(0).rawDetail().contains("ALIPAY"));
         String rawDetail = lines.get(0).rawDetail();
-        assertTrue(new ObjectMapper().readTree(rawDetail).isTextual());
-        assertEquals("2024011522001234567890,ORD-ALIPAY-1,交易,汽水,2024-01-15 10:00:00,2024-01-15 10:00:01,,,,,,3.50,3.50",
-                new ObjectMapper().readTree(rawDetail).asText());
+        assertTrue(new ObjectMapper().readTree(rawDetail).isObject());
+        assertEquals("ORD-ALIPAY-1",
+                new ObjectMapper().readTree(rawDetail).path("merchantOrderNo").asText());
     }
 
     @Test
@@ -58,6 +60,82 @@ class AlipayBillCsvParserTest {
         assertEquals(1, lines.size());
         assertEquals("ORD-ZIP-1", lines.get(0).merchantOrderNo());
         assertEquals(500, lines.get(0).amountCents());
+    }
+
+    /** 2026-12-30：Content-Encoding gzip 未被 HTTP 层解压时按魔数识别，内层 zip 照常解析。 */
+    @Test
+    void parseDownloadedBytes_gzipWrappedZip_parses() throws Exception {
+        String csv = "支付宝交易号,商户订单号,商家实收（元）,完成时间\n"
+                + "2024011522001,ORD-GZIP-1,5.00,2024-01-15 10:00:01\n";
+        byte[] zip = zipSingleEntry("bill.csv", csv.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(baos)) {
+            gz.write(zip);
+        }
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
+                baos.toByteArray(), LocalDate.of(2024, 1, 15),
+                "httpStatus=200;contentType=application/zip;contentEncoding=gzip");
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-GZIP-1", lines.get(0).merchantOrderNo());
+        assertEquals(500, lines.get(0).amountCents());
+    }
+
+    /** 2026-12-30：zip 条目名为 GBK 中文名时 UTF-8 解名 malformed，整包以 GBK 重试。 */
+    @Test
+    void parseDownloadedBytes_gbkZipEntryName_parsesViaGbkRetry() throws Exception {
+        String csv = "支付宝交易号,商户订单号,商家实收（元）,完成时间\n"
+                + "2024011522001,ORD-GBKZIP-1,5.00,2024-01-15 10:00:01\n";
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(
+                baos, java.nio.charset.Charset.forName("GBK"))) {
+            zos.putNextEntry(new ZipEntry("支付宝账单明细.csv"));
+            zos.write(csv.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
+                baos.toByteArray(), LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-GBKZIP-1", lines.get(0).merchantOrderNo());
+    }
+
+    /** 多文件 + 子目录条目：只读 .csv，非 csv 条目跳过。 */
+    @Test
+    void parseDownloadedBytes_zipMultiEntrySubdir_readsCsvOnly() throws Exception {
+        String csv = "支付宝交易号,商户订单号,商家实收（元）,完成时间\n"
+                + "2024011522001,ORD-MULTI-1,5.00,2024-01-15 10:00:01\n";
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            zos.putNextEntry(new ZipEntry("readme.txt"));
+            zos.write("ignore".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("detail/bill.csv"));
+            zos.write(csv.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
+                baos.toByteArray(), LocalDate.of(2024, 1, 15));
+
+        assertEquals(1, lines.size());
+        assertEquals("ORD-MULTI-1", lines.get(0).merchantOrderNo());
+    }
+
+    /** 损坏 zip 的错误须带诊断元数据（状态/类型/字节/魔数），不带账单内容。 */
+    @Test
+    void parseDownloadedBytes_corruptZip_errorCarriesDiagnostic() {
+        byte[] corrupt = new byte[] {'P', 'K', 3, 4, 1, 2, 3};
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseDownloadedBytes(corrupt, LocalDate.of(2024, 1, 15),
+                        "httpStatus=200;contentType=application/zip;bytes=7"));
+
+        assertTrue(ex.getMessage().contains("httpStatus=200"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("contentType=application/zip"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("magic=504b0304"), ex.getMessage());
     }
 
     /**
@@ -101,16 +179,24 @@ class AlipayBillCsvParserTest {
                 () -> AlipayBillCsvParser.parseDownloadedBytes(null, LocalDate.of(2024, 1, 15)));
     }
 
-    /** 下载到的是错误响应体（JSON）而不是账单 ⇒ 抛错，且消息带响应体摘要便于诊断。 */
+    /**
+     * 下载到的是错误响应体（JSON）而不是账单 ⇒ 抛错。异常只带元数据诊断（日期/字节/魔数），
+     * 不带响应体摘要：认不出表头的内容可能就是账单原文，摘要会把账单内容泄进
+     * FAILED detail/审计（与损坏 zip 用例同口径）。
+     */
     @Test
-    void parseDownloadedBytes_jsonErrorBody_throwsWithPreview() {
+    void parseDownloadedBytes_jsonErrorBody_throwsWithMetadataOnly() {
         String body = "{\"code\":\"ACQ.BILL_NOT_EXIST\",\"msg\":\"账单不存在\"}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> AlipayBillCsvParser.parseDownloadedBytes(
-                        body.getBytes(StandardCharsets.UTF_8), LocalDate.of(2024, 1, 15)));
+                () -> AlipayBillCsvParser.parseDownloadedBytes(bytes, LocalDate.of(2024, 1, 15)));
 
-        assertTrue(ex.getMessage().contains("ACQ.BILL_NOT_EXIST"), "异常须带响应体摘要，实际=" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("header unrecognized"), "异常须说明表头认不出，实际=" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("bytes=" + bytes.length), "异常须带字节数诊断，实际=" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("magic=7b22636f"), "异常须带魔数诊断，实际=" + ex.getMessage());
+        assertFalse(ex.getMessage().contains("ACQ.BILL_NOT_EXIST"),
+                "异常不得带响应体内容（防账单原文泄进 FAILED detail/审计），实际=" + ex.getMessage());
     }
 
     /** 压缩包里一个 CSV 都没有 ⇒ 下载到的不是账单，抛错（不得当空账单）。 */
@@ -189,11 +275,9 @@ class AlipayBillCsvParserTest {
                 2024011522003,ORD-OK-2,1.00,2024-01-15 10:00:03
                 """;
 
-        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
-
-        assertEquals(2, lines.size());
-        assertEquals("ORD-OK-1", lines.get(0).merchantOrderNo());
-        assertEquals("ORD-OK-2", lines.get(1).merchantOrderNo());
+        // 解析丢行 fail-closed：残缺账单整份拒绝。
+        assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15)));
     }
 
     private static byte[] zipSingleEntry(String name, byte[] content) throws Exception {
@@ -289,11 +373,8 @@ class AlipayBillCsvParserTest {
 
         String csv = OFFICIAL_HEADER + "\n" + goodRow + "\n" + badRow;
 
-        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
-
-        assertEquals(1, lines.size(), "列数不符的行必须整行丢弃，不得产出错位金额");
-        assertEquals("ORD-ALIPAY-OK", lines.get(0).merchantOrderNo());
-        assertEquals(350, lines.get(0).amountCents());
+        assertThrows(IllegalStateException.class,
+                () -> AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15)));
     }
 
     @Test
@@ -313,5 +394,32 @@ class AlipayBillCsvParserTest {
         assertEquals(1, lines.size());
         assertEquals("ORD-ALIPAY-BLANK", lines.get(0).platformTradeNo(),
                 "平台交易号为空时回退商户单号，空串会在下游唯一键碰撞");
+    }
+
+    @Test
+    void parseCsv_netOnlyWithFee_grossesUpAndKeepsSignedFee() {
+        String csv = """
+                支付宝交易号,商户订单号,业务类型,商家实收（元）,服务费（元）,完成时间
+                2024011522001,ORD-NET,交易,3.48,0.02,2024-01-15 10:00:01
+                2024011522001,ORD-NET,退款,-3.48,-0.02,2024-01-15 11:00:01
+                """;
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+        assertEquals(350, lines.get(0).amountCents(), "实收+服务费=毛额，防手续费双扣");
+        assertEquals(2L, lines.get(0).feeCents());
+        // 退款毛额同样 = 实收+带符号服务费（-348 + -2 = -350），与支付毛额对称
+        assertEquals(-350, lines.get(1).amountCents());
+        assertEquals(-2L, lines.get(1).feeCents(), "退款服务费带符号净额");
+    }
+
+    @Test
+    void parseCsv_negativeAdjustRow_notClassifiedRefund() {
+        String csv = """
+                支付宝交易号,商户订单号,业务类型,订单金额（元）,完成时间
+                2024011522009,ORD-ADJ,扣费,-1.00,2024-01-15 10:00:01
+                """;
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseCsv(csv, LocalDate.of(2024, 1, 15));
+        assertEquals(-100, lines.get(0).amountCents());
+        assertNull(lines.get(0).platformRefundNo());
+        assertTrue(lines.get(0).rawDetail().contains("ADJUST"));
     }
 }

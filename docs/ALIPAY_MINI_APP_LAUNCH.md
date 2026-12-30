@@ -1,8 +1,7 @@
 # 支付宝小程序（消费者端）上线清单
 
-> 🔴 **壳小程序已弃用（2026-12-29 用户口径：支付宝壳不用了）**：`clients/alipay-mp-shell`
-> 不是发布物/审核载体/守约页，勿提交审核或发布；文件保留待删除确认。
-> 唯一发布路径是 consumer-mp mp-alipay。文中涉及壳的段落均为历史追溯。
+> 🔴 **壳小程序已删除（2026-12-30 整批清理）**：原已弃用壳目录已从仓库移除，
+> 残留门禁与配置同步清理；唯一发布路径是 consumer-mp 的 mp-alipay 构建。文中涉及壳的历史段落仅作追溯。
 
 > 状态：**代码侧已接通**（2026-11-19，MA-363/364）；**平台侧 1、3 项已完成**（2026-11-20 用户确认）。
 > 本文只列「还差什么」，按「谁能做」分组：平台侧（必须你在支付宝后台点）→ 部署侧 → 验收。
@@ -90,7 +89,7 @@
    - 产物 `dist/build/mp-alipay` 全量扫域名，业务域名**只有 `https://cabinet.easygovm.com`**；其余是
      `www.w3.org`（SVG 命名空间）、`cdn2.dcloud.net.cn`（uni-app 内置资源）、`vuejs.org`（文档链接）、
      `192.168.1.8`（dev 回退，release 不生效）。
-   - `packages/shared-uni` 与 `clients/alipay-mp-shell` 均无 `uploadFile` / `downloadFile` / `connectSocket` 调用
+   - `packages/shared-uni` 无 `uploadFile` / `downloadFile` / `connectSocket` 调用
      → **上传域名、下载域名、WebSocket 域名当前都不用配**。
    - 图片走相对路径 `/api/v2/media/...`（`shared-uni/src/product-image.ts` 用 `API_BASE_URL` 补前缀），与 API **同域**，
      不需要额外域名；若库里存在历史绝对 OSS URL 则另议（**待核**）。
@@ -126,10 +125,10 @@ ALIPAY_NOTIFY_URL=https://<域名>/api/v2/payment/alipay/notify
 > 🔴 **appid 口径（2026-12-22 审查 F-01 / B-4）**：
 > - 小程序 `my.getAuthCode` 的 code 必须用**小程序应用** `ALIPAY_MP_APP_ID` 换 user_id；
 >   `AlipayOauthClient` 在 `ALIPAY_MP_ENABLED=true` 且 `ALIPAY_MP_APP_ID` 非空时已优先使用小程序 app_id（未配才回退 `ALIPAY_APP_ID`）。上线前仍须核对部署环境这两个值，不要再把 `ALIPAY_APP_ID` 写成小程序 appid。
-> - 已弃用壳 `clients/alipay-mp-shell` 与消费者真实支付宝端历史上**共用同一个 appid `2021007118617439`**；
->   2026-12-29 用户确认该 appid 归真实端、壳不用了：真实端发布覆盖壳线上版本为预期，
->   `inject-alipay-mp-env.mjs` 不再要求 ACK、不再同 appid 拦截；manifest 已写该 appid，
->   env 未配时注入回落该值，release 配异值 fail-closed。壳目录删除仍待确认，删除时同步移除残留门禁。
+> - 消费者真实支付宝端历史上与已弃用壳**共用同一个 appid `2021007118617439`**；
+>   2026-12-29 用户确认该 appid 归真实端；2026-12-30 壳目录与残留门禁已整批删除。
+>   真实端发布覆盖壳线上版本为预期：`inject-alipay-mp-env.mjs` 不再要求 ACK、不再同 appid 拦截；
+>   manifest 已写该 appid，env 未配时注入回落该值，release 配异值 fail-closed。
 
 客户端 appid 无需再配 env（可选覆盖须与已确认值一致）：
 

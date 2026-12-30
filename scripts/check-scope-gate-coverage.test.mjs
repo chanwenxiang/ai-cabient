@@ -274,6 +274,32 @@ check('解析器回归：@GetMapping 后跟 @RequiresPermissions 仍能解析出
   assert.deepEqual(dimensionParams(m.params, m.paramsFully), []);
 });
 
+// 2026-12-30 gate-root-env-ban 负向：旧 SCOPE_GATE_ROOT 指空树 + 降锚点 env 不得洗绿
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const { dirname, join, resolve } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const envR = await runAsync(
+    process.execPath,
+    [join(root, 'scripts', 'check-scope-gate-coverage.mjs')],
+    {
+      env: {
+        ...process.env,
+        SCOPE_GATE_ROOT: join(root, '__decoy_missing__'),
+        SCOPE_GATE_EXEMPTIONS: join(root, '__decoy_missing__.json'),
+        SCOPE_GATE_MIN_CONTROLLERS: '0',
+        SCOPE_GATE_MIN_METHODS: '0'
+      }
+    }
+  );
+  assert.equal(
+    envR.status,
+    0,
+    `旧 SCOPE_GATE_ROOT 改根不得生效（应仍绿）：${(envR.stderr || '').slice(-200)}`
+  );
+}
+
 console.log(
   `${TAG} OK（${checks} 例：合规绿 / 违规红且报错点准确 / 豁免生效 / 漂移红 / 递归 / 拦截器兜底 / fail-closed）`
 );

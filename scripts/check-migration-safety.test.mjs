@@ -15,19 +15,12 @@
  * 因此这里：开跑前 + 跑完后都清扫；删除带重试；删不掉**显式失败**（不再静默）。
  * 兜底还有 .gitignore 里的 `V9999__tmp_migration_reviewed_gate_*.sql`。
  */
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const migrationDir = join(
@@ -161,15 +154,18 @@ if (!existsSync(migrationDir)) {
 }
 
 // 4) 暂存区重排的新路径也必须被扫描（不能只看 base...HEAD 的 A）
-const sandbox = join(root, '.tmp', `gate-selftest-migsafety-${process.pid}`);
-const sandboxMig = join(sandbox, 'services/trade-service/src/main/resources/db/migration');
+let sandbox = '';
+let sandboxMig = '';
+const createdDirs = [];
 async function sh(args) {
   const r = await runAsync('git', args, { cwd: sandbox });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} 失败：${r.stderr || r.stdout}`);
   return r.stdout;
 }
 try {
-  rmSync(sandbox, { recursive: true, force: true });
+  sandbox = makeSandbox('gate-selftest-migsafety', join(root, '.tmp'));
+  createdDirs.push(sandbox);
+  sandboxMig = join(sandbox, 'services/trade-service/src/main/resources/db/migration');
   mkdirSync(join(sandbox, 'scripts/lib'), { recursive: true });
   mkdirSync(sandboxMig, { recursive: true });
   cpSync(
@@ -198,7 +194,7 @@ try {
     throw new Error(`staged rename new path was not scanned\n${renamedResult.stderr || ''}`);
   }
 } finally {
-  rmSync(sandbox, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 console.log(`${TAG} OK（本测试不残留任何临时迁移）`);

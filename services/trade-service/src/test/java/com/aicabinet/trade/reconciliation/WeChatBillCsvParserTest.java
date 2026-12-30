@@ -156,15 +156,13 @@ class WeChatBillCsvParserTest {
         bad[12] = "1.005";
         String csv = OFFICIAL_HEADER + "\n" + String.join(",", good) + "\n" + String.join(",", bad);
 
-        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
-
-        assertEquals(1, lines.size());
-        assertEquals("ORD-OK", lines.get(0).merchantOrderNo());
-        assertEquals(350, lines.get(0).amountCents());
+        // 解析丢行 fail-closed：残缺账单整份拒绝，不返回部分结果假平账。
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15)));
     }
 
     @Test
-    void parse_rawDetail_isJsonString() throws Exception {
+    void parse_rawDetail_isStructuredWithoutBillText() throws Exception {
         String[] cols = new String[25];
         Arrays.fill(cols, "");
         cols[5] = "4200001234";
@@ -177,8 +175,11 @@ class WeChatBillCsvParserTest {
 
         assertEquals(1, lines.size());
         String rawDetail = lines.get(0).rawDetail();
-        assertTrue(new ObjectMapper().readTree(rawDetail).isTextual());
-        assertEquals(rawLine, new ObjectMapper().readTree(rawDetail).asText());
+        // 账单原文不进库：只存结构化摘要（单号/金额），原文行不得出现。
+        assertTrue(new ObjectMapper().readTree(rawDetail).isObject());
+        assertFalse(rawDetail.contains(rawLine));
+        assertEquals("ORD-JSON",
+                new ObjectMapper().readTree(rawDetail).path("merchantOrderNo").asText());
     }
 
     @Test
@@ -192,11 +193,8 @@ class WeChatBillCsvParserTest {
         good[12] = "2.00";
         String csv = OFFICIAL_HEADER + "\n" + shortLine + "\n" + String.join(",", good);
 
-        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
-
-        assertEquals(1, lines.size());
-        assertEquals("ORD-AFTER-SHORT", lines.get(0).merchantOrderNo());
-        assertEquals(200, lines.get(0).amountCents());
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15)));
     }
 
     /** 交易时间必须取首列真实时间（线上实证：落库全是账单日 00:00，明细页无法定位）。 */
@@ -270,11 +268,8 @@ class WeChatBillCsvParserTest {
         good[12] = "2.00";
         String csv = OFFICIAL_HEADER + "\n" + String.join(",", shortRefund) + "\n" + String.join(",", good);
 
-        List<PlatformBillLine> lines = WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15));
-
-        assertEquals(1, lines.size());
-        assertEquals("ORD-AFTER", lines.get(0).merchantOrderNo());
-        assertEquals(200, lines.get(0).amountCents());
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15)));
     }
 
     /**
@@ -301,8 +296,8 @@ class WeChatBillCsvParserTest {
                         "<html><body>502 Bad Gateway</body></html>\n1,2,3\n",
                         LocalDate.of(2024, 1, 15)));
 
-        assertTrue(ex.getMessage().contains("502 Bad Gateway"),
-                "异常须带内容摘要，实际=" + ex.getMessage());
+        assertFalse(ex.getMessage().contains("502 Bad Gateway"),
+                "异常不得带账单/响应原文，实际=" + ex.getMessage());
     }
 
     /** 🔴 反假绿边界：表头认得出、只是没有数据行 = 合法零交易日，仍返回空列表（不抛错）。 */
@@ -312,5 +307,33 @@ class WeChatBillCsvParserTest {
                 OFFICIAL_HEADER + "\n", LocalDate.of(2024, 1, 15));
 
         assertTrue(lines.isEmpty(), "表头在、零数据行 = 当天无交易，不得抛错");
+    }
+
+    @Test
+    void parse_summaryAmountMismatch_throws() {
+        String[] cols = new String[27];
+        Arrays.fill(cols, "");
+        cols[5] = "4200001234";
+        cols[6] = "ORD-001";
+        cols[12] = "3.50";
+        cols[22] = "0.02";
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", cols)
+                + "\n总交易单数,应结订单总金额,退款总金额,充值券退款总金额,手续费总金额,订单总金额,申请退款总金额"
+                + "\n`1,`9.99,`0.00,`0.00,`0.02,`3.50,`0.00";
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15)));
+    }
+
+    @Test
+    void parse_negativeAmountOnNonRefundLine_throws() {
+        String[] cols = new String[25];
+        Arrays.fill(cols, "");
+        cols[5] = "4200001234";
+        cols[6] = "ORD-NEG";
+        cols[9] = "SUCCESS";
+        cols[12] = "-3.50";
+        String csv = OFFICIAL_HEADER + "\n" + String.join(",", cols);
+        assertThrows(IllegalStateException.class,
+                () -> WeChatBillCsvParser.parse(csv, LocalDate.of(2024, 1, 15)));
     }
 }

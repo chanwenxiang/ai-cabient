@@ -9,7 +9,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createSandbox, expectGreen, expectRed } from './lib/gate-sandbox.mjs';
+import { createSandbox, expectGreen, expectRed, runGateWithEnv } from './lib/gate-sandbox.mjs';
 
 const GATE = 'check-jiangyi-gather-chain.mjs';
 const GATE_TAG = '[check-jiangyi-gather-chain]';
@@ -57,6 +57,20 @@ public class SafeDemo {
 );
 await expectRed(GATE, sb.root, 'deleteBatchNoNew');
 assert(true, '注入 deleteBatchNoNew 调用点后门禁 exit 1');
+
+// 2b) 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得把违规洗绿
+const envProbe = await runGateWithEnv(GATE, sb.root, {
+  GATE_ROOT: join(sb.root, '__decoy_missing__')
+});
+if (
+  envProbe.status !== 1 ||
+  !/deleteBatchNoNew/.test(`${envProbe.stderr || ''}${envProbe.stdout || ''}`)
+) {
+  throw new Error(
+    `旧 GATE_ROOT 不得改扫描根（应仍红并点名 deleteBatchNoNew）：exit=${envProbe.status}`
+  );
+}
+assert(true, '旧 GATE_ROOT 改根无效：仍红并点名 deleteBatchNoNew');
 
 // 3) 还原后必须绿且零残留
 sb.write(SAFE_JAVA, 'package demo;\npublic class SafeDemo { public void ok() {} }\n');

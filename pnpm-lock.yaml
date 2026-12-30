@@ -117,8 +117,6 @@ importers:
         specifier: ^2.0.19
         version: 2.2.12(typescript@5.9.3)
 
-  clients/alipay-mp-shell: {}
-
   clients/consumer-mp:
     dependencies:
       '@aicabinet/shared-dict':

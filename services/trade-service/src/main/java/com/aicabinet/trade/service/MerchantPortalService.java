@@ -177,8 +177,9 @@ public class MerchantPortalService {
         Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
         Map<String, Long> deviceCounts = deviceRepository.findByMerchantIdIn(allowed).stream()
                 .collect(Collectors.groupingBy(DeviceInfo::getMerchantId, Collectors.counting()));
-        List<MerchantDto> merchants = merchantRepository.findAll().stream()
-                .filter(m -> allowed.contains(m.getMerchantId()))
+        // 中危：按范围 ID 批量查，不再 findAll 全量内存过滤（商户量增长后每请求全表）。
+        List<MerchantDto> merchants = (allowed == null || allowed.isEmpty()
+                ? List.<Merchant>of() : merchantRepository.selectBatchIds(allowed)).stream()
                 .map(m -> toMerchantDto(m, deviceCounts.getOrDefault(m.getMerchantId(), 0L)))
                 .toList();
         List<String> permissions = merchantFeaturePackService.filterPermissions(
@@ -266,7 +267,7 @@ public class MerchantPortalService {
         if (ids == null || ids.isEmpty()) {
             return List.of();
         }
-        Map<String, String> names = merchantRepository.findAll().stream()
+        Map<String, String> names = merchantRepository.selectBatchIds(ids).stream()
                 .collect(Collectors.toMap(Merchant::getMerchantId, m -> com.aicabinet.trade.support.MerchantNameSupport.resolve(
                                 m.getMerchantId(), m.getMerchantName()),
                         (a, b) -> a, java.util.HashMap::new));
@@ -402,7 +403,7 @@ public class MerchantPortalService {
                                                      String status, String deviceId) {
         permissionService.requirePermission(userId, "merchant:disputes:list");
         merchantPortalGuard.requireAccess(userId);
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100));
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         Collection<String> deviceScope = merchantFeaturePackService.intersectDeviceFilterForPack(
                 userId, deviceId, MerchantFeaturePacks.BIZ);
         Page<DisputeTicket> result;
@@ -444,7 +445,7 @@ public class MerchantPortalService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该商户未开通对应功能包");
         }
         // MA-R3-4：带 merchantId = 只改这一个商户（多商户账号不再一次覆盖全部绑定商户的联系方式）；
-        // 不带 = 兼容旧行为（改全部）。前端「编辑资料」一律带 merchantId。
+        // 不带仅单商户账号兼容（改其唯一商户），多商户账号不带须 400。前端「编辑资料」一律带 merchantId。
         String targetId = request.merchantId() == null ? null : request.merchantId().trim();
         List<Merchant> merchants;
         if (targetId != null && !targetId.isEmpty()) {
@@ -455,10 +456,16 @@ public class MerchantPortalService {
             if (merchants.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "商户不存在");
             }
+        } else if (allowed.size() == 1) {
+            String onlyId = allowed.iterator().next();
+            merchants = merchantRepository.findByIdForUpdate(onlyId).map(List::of).orElseGet(List::of);
+            if (merchants.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "商户不存在");
+            }
         } else {
-            merchants = merchantRepository.findAll().stream()
-                    .filter(m -> allowed.contains(m.getMerchantId()))
-                    .toList();
+            // 中危：多商户账号不带 merchantId 不得一次改全部绑定商户资料，须明确指定。
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "多商户账号编辑资料须指定 merchantId");
         }
         for (Merchant m : merchants) {
             Merchant locked = merchantRepository.findByIdForUpdate(m.getMerchantId()).orElse(m);

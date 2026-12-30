@@ -43,6 +43,22 @@ export const OPS_MANAGED_DICT_TYPES = new Set([
 export function isOpsManagedDict(type) {
     return OPS_MANAGED_DICT_TYPES.has(type);
 }
+/**
+ * 标签钉死 baseline、运行时覆盖不生效的字典类型（2026-12-30 中危）。
+ * pay_channel / verify_channel 是资金/验证渠道事实标签：运营在字典管理把
+ * WECHAT 改成「支付宝」之类覆盖会让账单/退款/验证流水的渠道被误读，
+ * 且支付宝端中性化收口（pay-channel-label）也建立在 baseline 语义上。
+ * 渠道增删走代码 + 后端 PayChannels 同步，不走字典覆盖。
+ */
+export const PINNED_LABEL_DICT_TYPES = new Set([
+    'pay_channel',
+    'verify_channel',
+    // 对账账单 trade_type 里的 WECHAT/ALIPAY 同为渠道事实，覆盖改名同样误读渠道
+    'platform_bill_trade_type'
+]);
+export function isPinnedLabelDict(type) {
+    return PINNED_LABEL_DICT_TYPES.has(type);
+}
 export function isRuntimeDictLoaded() {
     return runtimeLoaded;
 }
@@ -151,7 +167,8 @@ export const DICT = {
         REFUND: '退款',
         BALANCE_REFUND: '余额退款',
         WITHDRAW_SUCCESS: '提现成功',
-        WITHDRAW_FAILED: '提现失败'
+        WITHDRAW_FAILED: '提现失败',
+        MERCHANT_QUALIFICATION: '商户资质审核'
     },
     /** 设备租赁账单状态（V436，MA-131）：词表与 site_rent_bill_status 同族对齐 */
     device_rental_bill_status: { UNPAID: '待付', PAID: '已付', VOID: '已作废' },
@@ -208,6 +225,13 @@ export const DICT = {
         CLOSED: '已关闭',
         WITHDRAWN: '已撤回'
     },
+    /** V666 消费者故障报修状态（运营异常卡领取/结案回流） */
+    device_fault_report_status: {
+        PENDING: '待处理',
+        PROCESSING: '处理中',
+        HANDLED: '已处理',
+        WITHDRAWN: '已撤回'
+    },
     split_status: {
         PENDING: '待处理',
         LEDGER_ONLY: '仅记账',
@@ -220,6 +244,8 @@ export const DICT = {
     },
     merchant_status: { ACTIVE: '正常', INACTIVE: '停用', PENDING: '待审核' },
     online_status: { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' },
+    /** V675：device_info.power_supply_status 三方对齐，与 SysDictBootstrap 同步（NULL=无电源信号不入族）。 */
+    device_power_supply_status: { MAINS: '市电供电', BATTERY: '备用电池' },
     device_lifecycle: {
         IDLE: '未投放',
         INBOUND: '入库',
@@ -249,6 +275,10 @@ export const DICT = {
         IN_PROGRESS: '处理中',
         DONE: '已完成',
         CANCELLED: '已取消'
+    },
+    repair_ticket_source: {
+        OPS: '平台创建',
+        MERCHANT: '商户申请'
     },
     line_manager_status: {
         ACTIVE: '启用',
@@ -331,11 +361,12 @@ export const DICT = {
         INACTIVE: '停用',
         DELETED: '已注销'
     },
-    /** R20 P3-1 第 13 批：审批链两列域不同（instance 无 SKIPPED）必须分族；CANCELLED 全仓无写点不入域。 */
+    /** R20 P3-1 第 13 批：审批链两列域不同（instance 无 SKIPPED）必须分族；V663 cancelPending 写 CANCELLED，族与 CHECK 同步扩域。 */
     approval_instance_status: {
         PENDING: '待审批',
         APPROVED: '已通过',
-        REJECTED: '已驳回'
+        REJECTED: '已驳回',
+        CANCELLED: '已取消'
     },
     approval_task_status: {
         PENDING: '待审批',
@@ -367,7 +398,8 @@ export const DICT = {
     },
     notification_log_status: {
         SENT: '已发送',
-        FAILED: '投递失败'
+        FAILED: '投递失败',
+        CLOSED: '已关闭'
     },
     /** R20 P3-1 第 15 批：线路链（V133/V358 重建后模型）。line_device {ACTIVE,INACTIVE} 复用
      *  active_inactive_status 通用族；读侧遗留 BOUND 为旧表死值容忍（无写点）。 */
@@ -416,7 +448,8 @@ export const DICT = {
         PENDING: '待投递',
         FAILED: '失败退避',
         SENT: '已投递',
-        DEAD: '重试超限'
+        DEAD: '重试超限',
+        CLOSED: '已关闭停投'
     },
     settlement_payee_status: {
         ACTIVE: '启用',
@@ -819,7 +852,10 @@ export const DICT = {
         NOTIFICATION_DEAD: '通知重试达上限未送达',
         WITHDRAW_PAYING_MANUAL: '商户提现打款中待核对',
         LINE_WITHDRAW_PAYING_MANUAL: '线长提现打款中待核对',
-        PLATFORM_FUND_PAYOUT_MISSING: '提现已打款但资金池无出款流水'
+        PLATFORM_FUND_PAYOUT_MISSING: '提现已打款但资金池无出款流水',
+        // 2026-12-30 新异常卡：标签与 SysDictBootstrap exception_type 对齐（runtime 未加载时不落「未知」）
+        DISPUTE_WITHDRAW_FINALIZE_FAILED: '消费者撤回争议已扣款但工单收尾失败',
+        LINE_WITHDRAW_TICKET_MISSING: '线长提现待确认但票据存储未装配'
     },
     ops_exception_action: {
         OPS_EXCEPTION_CLAIM: '领取异常',
@@ -1141,7 +1177,11 @@ export const DICT = {
         // 历史存量告警类型：缺字典会在商户端行首渲染成「未知」，标签与 exception_type 对齐
         BALANCE_INSUFFICIENT: '余额不足',
         JIANGYI_AUTO_RESTOCK_SYNC_FAIL: '商品上架同步失败',
-        JIANGYI_MULTI_SHELF_FAIL: '多柜商品上架失败'
+        JIANGYI_MULTI_SHELF_FAIL: '多柜商品上架失败',
+        // 2026-12-30：撤回争议收尾失败带 deviceId 会进商户待办（按柜机 scope 下发），
+        // 缺标签行首落「未知」；线长票据缺失无 device 不下发商户，一并登记防 scope 变化时漏译。
+        DISPUTE_WITHDRAW_FINALIZE_FAILED: '消费者撤回争议已扣款但工单收尾失败',
+        LINE_WITHDRAW_TICKET_MISSING: '线长提现待确认但票据存储未装配'
     },
     /** 商品类目：运营在字典管理维护；runtime 为准 */
     category_code: {},
@@ -1190,7 +1230,10 @@ const STATUS_TAGS = {
 };
 export function dictLabel(type, code) {
     const key = String(code || '').toUpperCase();
-    const override = runtimeOverrides[type]?.[key] ?? runtimeOverrides[type]?.[String(code || '')];
+    // 渠道标签钉死 baseline：运行时覆盖不得改渠道事实（见 PINNED_LABEL_DICT_TYPES）
+    const override = isPinnedLabelDict(String(type))
+        ? undefined
+        : (runtimeOverrides[type]?.[key] ?? runtimeOverrides[type]?.[String(code || '')]);
     if (override)
         return override;
     const map = DICT[type];
@@ -1329,14 +1372,28 @@ export function displayLabel(type, code, empty = '暂无') {
         return empty === '暂无' || empty === '-' ? '未知' : empty;
     return label;
 }
-/** 操作人展示：系统任务 / 无姓名时可读 */
+/** 手机号脱敏：138****1234；非 11 位也只露头尾，绝不回吐全号。 */
+export function maskActorPhone(phone) {
+    const p = String(phone || '').trim();
+    if (/^1\d{10}$/.test(p))
+        return `${p.slice(0, 3)}****${p.slice(7)}`;
+    if (p.length > 6)
+        return `${p.slice(0, 2)}****${p.slice(-2)}`;
+    return p ? '****' : '';
+}
+/**
+ * 操作人展示：系统任务 / 无姓名时可读。
+ * 中危（2026-12-30）：无姓名时原回退**全手机号**，审计/理货/盘点列表把
+ * 操作人手机号整号暴露给所有可见角色；现一律脱敏，姓名本身是手机号时同理。
+ */
 export function actorDisplayName(input) {
     const name = input.name != null ? String(input.name).trim() : '';
+    // 姓名里嵌手机号（「张三138…」/+86 前缀）同样脱敏，不只认整串是手机号
     if (name)
-        return name;
+        return name.replace(/(?<!\d)1\d{10}(?!\d)/g, (m) => maskActorPhone(m));
     const phone = input.phone != null ? String(input.phone).trim() : '';
     if (phone)
-        return phone;
+        return maskActorPhone(phone);
     const id = input.operatorId ?? input.userId;
     if (id == null || id <= 0)
         return '系统';
@@ -1362,6 +1419,10 @@ const DICT_OPTION_EXCLUDED_VALUES = {
 };
 export function dictOptions(type) {
     const baseline = DICT[type];
+    // 渠道下拉同钉 baseline：覆盖不得增删/改名渠道选项
+    if (isPinnedLabelDict(String(type))) {
+        return withoutAliases(type, entriesToOptions(baseline));
+    }
     const override = runtimeOverrides[type];
     // 运营可配：runtime 拉成功且**有 ACTIVE 项** ⇒ 以字典为准；否则回落内置 baseline
     // （V404：此前「拉成功即用（可为空列表）」——device_scene_type 需要空字典兜底，且
@@ -1455,6 +1516,13 @@ export const AUDIT_ACTION_LABELS = {
     MERCHANT_REPLEN_REQUEST: '提交补货申请',
     MERCHANT_REPLEN_ACCEPT: '接单补货申请',
     MERCHANT_REPLEN_REJECT: '驳回补货申请',
+    MERCHANT_REPAIR_TICKET_CREATE: '商户提交维修申请',
+    MERCHANT_REPAIR_TICKET_CANCEL: '商户取消维修申请',
+    REPAIR_TICKET_CREATE: '新建维修工单',
+    REPAIR_TICKET_UPDATE: '更新维修工单',
+    REPAIR_TICKET_BATCH_ASSIGN: '批量指派维修工单',
+    REPAIR_TICKET_TRANSITION: '维修工单状态流转',
+    REPAIR_TICKET_CANCEL: '取消维修工单',
     PROFIT_SHARING_SUBMIT: '提交分账',
     PROFIT_SHARING_REFRESH: '刷新分账',
     SPLIT_LEDGER_CONFIRM: '确认分账入账',
@@ -1515,6 +1583,7 @@ export const AUDIT_TARGET_LABELS = {
     VISION: '识别映射',
     SKU_PRICE: '商品定价',
     REPLENISHMENT_TASK: '补货任务',
+    REPAIR_TICKET: '维修工单',
     REPLEN_REQUEST: '补货申请',
     WAREHOUSE: '分仓',
     JIANGYI_SKU: '将邑商品',

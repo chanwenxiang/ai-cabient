@@ -2,6 +2,7 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.CreateStocktakeRequest;
 import com.aicabinet.trade.domain.Warehouse;
+import com.aicabinet.trade.domain.WarehouseInventory;
 import com.aicabinet.trade.domain.WarehouseStocktake;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
 import com.aicabinet.trade.mapper.WarehouseInventoryMapper;
@@ -67,10 +68,10 @@ class WarehouseStocktakeNoTest {
         ReflectionTestUtils.setField(service, "self", service);
         lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(true);
         org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
-        org.mockito.Mockito.lenient().when(warehouseService.pushdownWarehouseIds(org.mockito.ArgumentMatchers.any())).thenReturn(null);
         lenient().when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(warehouse()));
+        // 编号用例默认有货批次（零库存现可建空单补盘盈行，见 emptyWarehouse 用例）。
         lenient().when(inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc("WH-001"))
-                .thenReturn(List.of());
+                .thenReturn(List.of(inventoryLot()));
         lenient().when(stocktakeRepository.save(any())).thenAnswer(inv -> {
             WarehouseStocktake st = inv.getArgument(0);
             st.setStocktakeId(9L);
@@ -115,6 +116,19 @@ class WarehouseStocktakeNoTest {
     }
 
     @Test
+    void emptyWarehouse_createsEmptyDraftForSurplusLines() {
+        // 零库存仓允许建单：账面 0 但现场有货（盘盈）须有入口盘入，空单经
+        // addSurplusLine 补行；无明细 complete 仍拒绝，不落半成品过账。
+        when(inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc("WH-001"))
+                .thenReturn(List.of());
+        when(stocktakeRepository.findMaxNoByPrefix(PREFIX)).thenReturn(null);
+        when(stocktakeRepository.existsByNo(anyString())).thenReturn(false);
+
+        assertEquals(PREFIX + "001", create());
+        verify(lineRepository, never()).save(any());
+    }
+
+    @Test
     void lockBusy_rejectsWithConflict_andNeverPersists() {
         when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L))).thenReturn(false);
 
@@ -137,6 +151,15 @@ class WarehouseStocktakeNoTest {
 
     private String create() {
         return service.create(1L, new CreateStocktakeRequest("WH-001", "OPEN", null)).stocktakeNo();
+    }
+
+    private static WarehouseInventory inventoryLot() {
+        WarehouseInventory inv = new WarehouseInventory();
+        inv.setWarehouseId("WH-001");
+        inv.setSkuId("SKU-1");
+        inv.setBatchNo("B1");
+        inv.setQuantity(5);
+        return inv;
     }
 
     private static Warehouse warehouse() {

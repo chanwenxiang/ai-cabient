@@ -39,12 +39,22 @@ public interface DeviceRentalBillMapper extends BaseTradeMapper<DeviceRentalBill
     default Page<DeviceRentalBill> searchPage(String billMonth, String status,
                                               java.util.Collection<String> deviceIds, String keyword,
                                               int page, int size) {
+        return searchPage(billMonth, status, deviceIds, keyword, null, page, size);
+    }
+
+    /** overdueBeforeMonth 非空=逾期口径（UNPAID 且账期 ≤ 该月，与欠租锁柜同判据）。 */
+    default Page<DeviceRentalBill> searchPage(String billMonth, String status,
+                                              java.util.Collection<String> deviceIds, String keyword,
+                                              String overdueBeforeMonth, int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             return new Page<>(page, size);
         }
         var q = Wrappers.<DeviceRentalBill>lambdaQuery()
                 .eq(billMonth != null && !billMonth.isBlank(), DeviceRentalBill::getBillMonth, billMonth)
                 .eq(status != null && !status.isBlank(), DeviceRentalBill::getStatus, status)
+                .eq(overdueBeforeMonth != null, DeviceRentalBill::getStatus,
+                        CabinetConstants.FEE_BILL_STATUS_UNPAID)
+                .le(overdueBeforeMonth != null, DeviceRentalBill::getBillMonth, overdueBeforeMonth)
                 .orderByDesc(DeviceRentalBill::getBillMonth)
                 .orderByDesc(DeviceRentalBill::getBillId);
         if (deviceIds != null) {

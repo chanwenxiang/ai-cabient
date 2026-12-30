@@ -422,14 +422,15 @@ public class OpsAlertDispatcher {
     }
 
     /**
-     * 类型白名单：留空 = 全类型升级；否则**必须逐字相等**。
-     * 刻意不用前缀/包含匹配 —— 那会把 `WECHAT_REFUND_ABNORMAL_EXTRA` 之类的无关告警一并升级。
+     * 类型白名单：留空 = 不升级任何类型（2026-12-30 收紧：旧口径留空=全类型，
+     * 清空名单反而让夜间电话打得更广；写侧已拒绝在开启状态下清空，运行时对存量空值同样 fail-closed）；
+     * 非空时**必须逐字相等**，刻意不用前缀/包含匹配。
      */
     private boolean isEscalationType(String type) {
         String configured =
                 systemConfigService.getValue(SystemConfigService.OPS_ALERT_ESCALATION_TYPES, "");
         if (configured == null || configured.isBlank()) {
-            return true;
+            return false;
         }
         // 存量配置容错：中文逗号/顿号/分号/空白分隔也认（写侧已要求英文逗号）
         for (String candidate : configured.split("[,，、;；\\s]+")) {

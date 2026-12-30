@@ -320,8 +320,12 @@ let isMpAlipay = false;
 // #ifdef MP-ALIPAY
 isMpAlipay = true;
 // #endif
-// Unicode 转义：微信端文案原样显示，支付宝端源码/产物不进竞品字面量
-const WX_LABEL = '\u5fae\u4fe1';
+// 条件编译真排除：竞品品牌文案只进非支付宝产物（转义字面量已被泄漏门禁解码判红）；
+// 支付宝端各使用点走 isMpAlipay 分支或本端不可达，空串兜底不冒充品牌。
+let WX_LABEL = '';
+// #ifndef MP-ALIPAY
+WX_LABEL = '微信';
+// #endif
 const wxBtnLabel = computed(() => (isMpAlipay ? '支付宝授权登录' : `${WX_LABEL}授权登录`));
 /**
  * A1：后端 alipayAuthLive=false（证书未配/授权未开通）时授权必失败，

@@ -111,6 +111,33 @@ function count(re, s) {
   return (s.match(re) || []).length;
 }
 
+/**
+ * 顶层方法体切分（类体深度 1 的 `{` 块）：全文件计数可被一个死代码
+ * helper 凑满（子串假绿），故 encode/set 须落在不同方法体里。
+ */
+export function topLevelMethodBodies(src) {
+  const bodies = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === '{') {
+      if (depth === 1) start = i;
+      depth++;
+    } else if (src[i] === '}') {
+      depth--;
+      if (depth === 1 && start >= 0) {
+        bodies.push(src.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return bodies;
+}
+
+function bodiesContaining(bodies, re) {
+  return bodies.filter((b) => re.test(b)).length;
+}
+
 /** 纯判据：入参 {service, instance} 原文，返回违规列表（空 = 绿）。 */
 export function problemsInSources({ service, instance } = {}) {
   const problems = [];
@@ -127,25 +154,65 @@ export function problemsInSources({ service, instance } = {}) {
 
   // 发起/重提/重开三路落快照：encode ≥2（start + restartAfterApproved）、
   // setDefinitionSnapshotJson ≥3（重提/新建/重开）、显式 lambdaUpdate set ≥2。
+  const methodBodies = topLevelMethodBodies(svc);
+  if (methodBodies.length < 4) {
+    problems.push(`顶层方法体只切出 ${methodBodies.length} 个（结构已变，门禁失去判别力）`);
+  }
   const encodes = count(/\bencodeDefinitionSnapshot\s*\(\s*def\s*,\s*nodes\s*\)/g, svc);
-  if (encodes < 2) {
-    problems.push(`encodeDefinitionSnapshot(def, nodes) 只有 ${encodes} 处（须 ≥2：发起 + 重开）`);
+  const encodeBodies = bodiesContaining(
+    methodBodies,
+    /\bencodeDefinitionSnapshot\s*\(\s*def\s*,\s*nodes\s*\)/
+  );
+  if (encodes < 2 || encodeBodies < 2) {
+    problems.push(
+      `encodeDefinitionSnapshot(def, nodes) ${encodes} 处/${encodeBodies} 个方法体` +
+        '（须 ≥2 处且落在 ≥2 个方法：发起 + 重开，死代码单点凑数不算）'
+    );
   }
   const setters = count(/\.setDefinitionSnapshotJson\s*\(\s*definitionSnapshotJson\s*\)/g, svc);
-  if (setters < 3) {
+  const setterBodies = bodiesContaining(
+    methodBodies,
+    /\.setDefinitionSnapshotJson\s*\(\s*definitionSnapshotJson\s*\)/
+  );
+  if (setters < 3 || setterBodies < 2) {
     problems.push(
-      `setDefinitionSnapshotJson(definitionSnapshotJson) 只有 ${setters} 处（须 ≥3：新建/重提/重开）`
+      `setDefinitionSnapshotJson(definitionSnapshotJson) ${setters} 处/${setterBodies} 个方法体` +
+        '（须 ≥3 处且落在 ≥2 个方法：新建/重提/重开）'
     );
   }
   const explicitSets = count(
     /\.set\(\s*ApprovalInstance::getDefinitionSnapshotJson\s*,\s*definitionSnapshotJson\s*\)/g,
     svc
   );
-  if (explicitSets < 2) {
+  const explicitBodies = bodiesContaining(
+    methodBodies,
+    /\.set\(\s*ApprovalInstance::getDefinitionSnapshotJson\s*,\s*definitionSnapshotJson\s*\)/
+  );
+  if (explicitSets < 2 || explicitBodies < 2) {
     problems.push(
-      `显式 .set(ApprovalInstance::getDefinitionSnapshotJson, …) 只有 ${explicitSets} 处` +
-        '（须 ≥2：重提/重开防 updateById 旧快照残留）'
+      `显式 .set(ApprovalInstance::getDefinitionSnapshotJson, …) ${explicitSets} 处/${explicitBodies} 个方法体` +
+        '（须 ≥2 处且落在 ≥2 个方法：重提/重开防 updateById 旧快照残留）'
     );
+  }
+
+  // 入口锚定：发起（start*）与重开（restartAfterApproved）方法体内必须各自
+  // encode 落快照——全文件计数可被死代码 helper 凑满（子串假绿）。
+  for (const [entry, re] of Object.entries({
+    // start 有委托壳重载（4 参 → 5 参实现）：锚点必须落带 amountCents 的实现重载，
+    // 锚到委托壳会把「真落快照」误判为不落；无金额重载时回退通用 start 锚（合成夹具形态）。
+    start: /\bpublic\s+void\s+start\s*\([^)]*Long\s+amountCents\s*\)/,
+    restartAfterApproved: /\brestartAfterApproved\s*\(/
+  })) {
+    const body =
+      methodBody(svc, re) ??
+      (entry === 'start'
+        ? methodBody(svc, /(?:public|private|protected)[^{;]*\bstart\w*\s*\(/)
+        : null);
+    if (!body) {
+      problems.push(`找不到入口方法锚点 ${entry}（结构已变，门禁失去判别力）`);
+    } else if (!/\bencodeDefinitionSnapshot\s*\(\s*def\s*,\s*nodes\s*\)/.test(body)) {
+      problems.push(`${entry} 方法体内未 encodeDefinitionSnapshot(def, nodes)（该入口不落快照）`);
+    }
   }
 
   const snapshotOf = methodBody(
@@ -178,6 +245,9 @@ export function problemsInSources({ service, instance } = {}) {
   if (!/getBizType\(\)/.test(snapshotOf) || !/\bthrow\b/.test(snapshotOf)) {
     problems.push('snapshotOf 缺 bizType 一致性校验抛错（损坏快照可能被静默使用）');
   }
+  if (!/\breturn\s+snapshot\s*;/.test(snapshotOf)) {
+    problems.push('snapshotOf 未 return snapshot（解码了却不回传，在途推进拿不到快照）');
+  }
 
   // nodesForInstance：先读快照、快照节点为空抛错、回退现行节点只在无快照分支。
   const iSnap = nodesForInstance.search(/\bsnapshotOf\s*\(/);
@@ -191,6 +261,15 @@ export function problemsInSources({ service, instance } = {}) {
   }
   if (iLive >= 0 && iSnap >= 0 && iLive < iSnap) {
     problems.push('nodesForInstance 在读快照前先查现行节点（回退分支顺序漂移）');
+  }
+  // 现行节点 return 必须落在 snapshot==null 回退分支内；无条件先 return 现行
+  // 会让后面的 return snapshot.nodes() 成死代码（锚点在场不执行）
+  const iNullCheck = nodesForInstance.search(/\bsnapshot\s*==\s*null\b/);
+  const iLiveReturn = nodesForInstance.search(/\breturn\s+\w+\.findByDefIdOrderBySeqAsc\s*\(/);
+  if (iLiveReturn >= 0 && (iNullCheck < 0 || iLiveReturn < iNullCheck)) {
+    problems.push(
+      'nodesForInstance 无条件先 return 现行节点（快照分支成死代码，在途推进重读现行定义）'
+    );
   }
 
   // 禁自审：快照优先，现行定义只作无快照回退。
@@ -218,6 +297,10 @@ export function problemsInSources({ service, instance } = {}) {
   }
   if (iGuard < 0) {
     problems.push('updateDefinition 缺 legacyInFlight > 0 拦截分支');
+  } else if (
+    !/\bthrow\b/.test(updateDefinition.slice(iGuard, iPersist >= 0 ? iPersist : undefined))
+  ) {
+    problems.push('updateDefinition 的 legacyInFlight > 0 分支无 throw（判定了不拦截，等于没拦）');
   }
   if (
     iPersist >= 0 &&

@@ -62,6 +62,10 @@ public class InvoiceService {
     private final com.aicabinet.trade.support.MerchantPortalGuard merchantPortalGuard;
     private final AdminAuditService auditService;
 
+    /** 驳回站内信（可选注入，不改既有构造器签名打挂测试桩）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationService notificationService;
+
     public InvoiceService(InvoiceRequestMapper invoiceRepository,
                           MerchantTaxProfileMapper taxProfileRepository,
                           CabinetOrderMapper orderRepository,
@@ -284,8 +288,49 @@ public class InvoiceService {
             auditService.appendLog(operatorId, "INVOICE_REJECT", "INVOICE_REQUEST",
                     String.valueOf(invoiceId),
                     "order=" + row.getOrderId() + ",reason=" + row.getRejectReason());
+            notifyRejectedAfterCommit(row);
             return toDto(row, true); // 运营回执脱敏，同 issue
         });
+    }
+
+    /**
+     * 发票驳回站内信（2026-12-30 残留闭环）：此前驳回只落状态+理由，消费者
+     * 不进发票页就不知道被驳回。bizType=INVOICE、bizId=invoiceId，消息中心
+     * 落发票页定位该条；幂等键按 invoiceId，重复驳回（状态守卫已挡）
+     * 不重复落信。通知在驳回事务提交后发（notifyConsumerDirectInApp 是
+     * REQUIRED，事务内吞异常会毒化 PostgreSQL 事务使驳回整单回滚）；
+     * 通知失败不阻断驳回，发票页仍可见驳回理由。
+     */
+    private void notifyRejectedAfterCommit(InvoiceRequest row) {
+        if (notificationService == null || row.getUserId() == null) {
+            return;
+        }
+        Long notifyUserId = row.getUserId();
+        Long invoiceId = row.getInvoiceId();
+        String body = "您的开票申请（订单 " + row.getOrderId() + "）已被驳回："
+                + row.getRejectReason() + "。可修改后重新申请。";
+        Runnable notify = () -> {
+            try {
+                notificationService.notifyConsumerDirectInApp(notifyUserId,
+                        "invoice_rejected", "开票申请已驳回", body, "INVOICE",
+                        String.valueOf(invoiceId), "invoice-rejected:" + invoiceId);
+            } catch (RuntimeException ignored) {
+                // 通知失败不阻断驳回落库（发票页可见理由）
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    notify.run();
+                                }
+                            });
+        } else {
+            notify.run();
+        }
     }
 
     /**

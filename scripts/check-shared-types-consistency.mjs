@@ -34,9 +34,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 中危 66：扫描根固定为仓根，不接受 GATE_ROOT 环境变量改根（CI 可被改指假树）。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-shared-types-consistency]';
 
 /**
@@ -89,6 +88,8 @@ export const KNOWN_DRIFT = {
   ApplyBalanceRefundRequest: { handOnly: [], schemaOnly: ['idemKey'] },
   DeviceStatusDto: { handOnly: ['busy', 'message', 'replenishmentMode'], schemaOnly: [] },
   DisputeTicketDto: {
+    // 2026-12-30：新容器（含当前代码）重生成后 schema 已含 billPaid/withdrawChargeAmountCents，
+    // handOnly 缩回 []。
     handOnly: [],
     schemaOnly: ['messages', 'reopenedAt', 'sessionState', 'videoPreviewUrls']
   },
@@ -192,6 +193,50 @@ export function parseInterfaces(text, fieldIndent) {
   const fieldRe = new RegExp(`^${fieldIndent}([A-Za-z_$][\\w$]*)\\??:`, 'gm');
   for (const m of src.matchAll(re)) {
     out[m[1]] = [...m[2].matchAll(fieldRe)].map((f) => f[1]);
+  }
+  return out;
+}
+
+/** 字段签名（中危 64）：name -> 「?|type 归一文本」，查类型与可选性不只字段名。 */
+/**
+ * 类型文本归一：空白折叠 + 标点两侧去空格 + 对象类型尾随分号去除。
+ * src 手写单行对象类型 `{ skuId: string; qty: number }[]` 与 tsc dist
+ * 多行展开形态语义等价，归一后必须相等（2026-12-30 R5 假阳性：旧单行
+ * 正则只捕获到 `{ skuId: string` / `{`，把格式化差异误报签名漂移）。
+ * 只归一排版，不丢任何类型 token：字段名/类型/可选性变化仍判红。
+ */
+export function normalizeTypeSignature(typeText) {
+  let s = String(typeText).replace(/\s+/g, ' ').trim();
+  s = s.replace(/\s*([{}[\]();:,.|&<>])\s*/g, '$1');
+  s = s.replace(/\s+\?/g, '?');
+  while (s.includes(';}')) s = s.replace(/;}/g, '}');
+  return s.replace(/;$/, '');
+}
+
+export function parseInterfaceSignatures(text, fieldIndent) {
+  const src = stripComments(text);
+  const out = {};
+  const re =
+    /export interface ([A-Za-z_$][\w$]*)(?:<[^>]*>)?(?:\s+extends[^{]*)? \{([\s\S]*?)\n\}/g;
+  const fieldRe = new RegExp(`^${fieldIndent}([A-Za-z_$][\\w$]*)(\\?)?:\\s*`, 'gm');
+  for (const m of src.matchAll(re)) {
+    out[m[1]] = {};
+    const body = m[2];
+    for (const f of body.matchAll(fieldRe)) {
+      // 从字段类型起始跨行累积，只在括号深度为 0 的分号处结束——对象/
+      // 数组/元组/泛型嵌套类型完整捕获，不再单行截断
+      let i = f.index + f[0].length;
+      let depth = 0;
+      let typeText = '';
+      for (; i < body.length; i++) {
+        const c = body[i];
+        if (c === '{' || c === '[' || c === '(') depth++;
+        else if (c === '}' || c === ']' || c === ')') depth--;
+        if (c === ';' && depth === 0) break;
+        typeText += c;
+      }
+      out[m[1]][f[1]] = `${f[2] ? '?' : ''}:${normalizeTypeSignature(typeText)}`;
+    }
   }
   return out;
 }
@@ -419,6 +464,16 @@ export function evaluate(model, opts = {}) {
         );
       }
     }
+    for (const [name, sig] of Object.entries(model.handSignatures || {})) {
+      const distSig = (model.dist.signatures || {})[name];
+      if (!distSig) continue;
+      const drift = Object.keys(sig).filter((f) => distSig[f] !== sig[f]);
+      if (drift.length) {
+        errors.push(
+          `R5 ${name} 字段签名 src/dist 不一致（类型/可选性）：${drift.join(',')}——重跑 pnpm build:packages`
+        );
+      }
+    }
     if (model.srcConstValue == null || model.dist.constValue == null) {
       errors.push('R5 DEFAULT_PREAUTH_CENTS 在 src 或 dist 里解析不到——同步标记锚点失效');
     } else if (model.srcConstValue !== model.dist.constValue) {
@@ -514,6 +569,7 @@ function main() {
     dist = {
       exports: [...parseIndexExports(distDtsText)],
       interfaces: parseInterfaces(distDtsText, '    '),
+      signatures: parseInterfaceSignatures(distDtsText, '    '),
       constValue: distConst ? Number(distConst[1]) : null,
       generatedDts
     };
@@ -521,6 +577,7 @@ function main() {
 
   const model = {
     handInterfaces: parseInterfaces(indexText, '  '),
+    handSignatures: parseInterfaceSignatures(indexText, '  '),
     schemas,
     aliasFiles,
     indexExports: [...parseIndexExports(indexText)],

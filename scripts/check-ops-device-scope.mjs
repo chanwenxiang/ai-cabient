@@ -27,12 +27,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// GATE_ROOT：夹具沙箱覆写扫描根（生产路径行为不变，见 scripts/devops/verify-ops-device-scope-gate.mjs）。
-// GATE_SKIP_SANITY：沙箱里只放少量文件，跳过「扫描面下限」防假绿阈值。
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SKIP_SANITY = process.env.GATE_SKIP_SANITY === '1';
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根，
+// 扫描面下限锚点也不接受环境变量跳过（两者同为 CI 假绿口子）；负向验证
+// 把门禁复制进沙箱 scripts/ 并整树复制 java 源码后 spawn，锚点在沙箱
+// 内同样成立（见 scripts/devops/verify-ops-device-scope-gate.mjs）。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-ops-device-scope]';
 const BASELINE_PATH = join('scripts', 'ops-device-scope-baseline.json');
 const TRADE_SRC = join(ROOT, 'services', 'trade-service', 'src', 'main', 'java');
@@ -293,7 +292,7 @@ if (!existsSync(INTERCEPTOR)) {
 }
 
 const apiFiles = walk(API_DIR);
-if (!SKIP_SANITY && apiFiles.length < 40) {
+if (apiFiles.length < 40) {
   errors.push(`R3 只扫到 ${apiFiles.length} 个控制器文件（<40）—— 目录结构变了，门禁会假绿`);
 }
 const opsControllers = [];
@@ -307,7 +306,7 @@ for (const f of apiFiles) {
   if (prefix.startsWith('/api/v2/ops')) opsControllers.push({ cls, prefix, src });
   else if (/\/ops(\/|$|\*)/.test(prefix)) foreignPrefix.push(`${cls} (${prefix})`);
 }
-if (!SKIP_SANITY && opsControllers.length < 30) {
+if (opsControllers.length < 30) {
   errors.push(
     `R3 只识别到 ${opsControllers.length} 个运营控制器（<30）—— 前缀口径变了，门禁会假绿`
   );
@@ -494,7 +493,7 @@ for (const { cls, src } of opsControllers) {
 }
 // 假绿防线：正则一旦跟不上新写法，候选集会塌成 0 而门禁恒绿（R3 同款思路）。
 // 阈值取 8（当前实测 14）：留出正常重构余地，但「识别面塌掉」一定拦得住。
-if (!SKIP_SANITY && bodyCandidates < 8) {
+if (bodyCandidates < 8) {
   errors.push(
     `R5 只识别到 ${bodyCandidates} 个「请求体带 deviceId」的运营写端点（<8）—— ` +
       `扫描面塌了，门禁会假绿（先修 bodyDeviceIdType/DEVICE_ID_DECL 的识别面）`

@@ -41,11 +41,17 @@ public interface MerchantMapper extends BaseTradeMapper<Merchant> {
 
     // ── V604 商户治理 CAS（影响行数 0 = 状态已被并发推进，调用方重读后按幂等/冲突处理）──
 
-    /** 资质审核 CAS：仅当当前状态 = fromStatus 时推进到 toStatus。 */
+    /**
+     * 资质审核 CAS：仅当当前状态 = fromStatus 时推进到 toStatus。
+     * 低危：存量 qualification_status 为 NULL 时服务层 normalizeQual 归一 PENDING，
+     * CAS 须同口径把 NULL 视为 PENDING，否则恒 0 行冲突、资质永远审不了。
+     */
     @Update("UPDATE merchant SET qualification_status = #{toStatus}, "
             + "qualification_reviewer_id = #{reviewerId}, qualification_reviewed_at = #{now}, "
             + "qualification_reject_reason = #{rejectReason}, updated_at = #{now} "
-            + "WHERE merchant_id = #{merchantId} AND qualification_status = #{fromStatus} "
+            + "WHERE merchant_id = #{merchantId} "
+            + "AND (qualification_status = #{fromStatus} "
+            + "OR (#{fromStatus} = 'PENDING' AND qualification_status IS NULL)) "
             + "AND is_deleted = false")
     int casQualificationStatus(@Param("merchantId") String merchantId,
                                @Param("fromStatus") String fromStatus,
@@ -54,11 +60,25 @@ public interface MerchantMapper extends BaseTradeMapper<Merchant> {
                                @Param("rejectReason") String rejectReason,
                                @Param("now") Instant now);
 
+    /** 商户自助提交/重提资质：仅 PENDING/REJECTED 可提交，落 PENDING 并清驳回原因；APPROVED 不可自改。 */
+    @Update("UPDATE merchant SET legal_person = #{legalPerson}, "
+            + "business_license_url = #{businessLicenseUrl}, qualification_status = 'PENDING', "
+            + "qualification_reject_reason = NULL, updated_at = #{now} "
+            + "WHERE merchant_id = #{merchantId} "
+            + "AND (qualification_status IS NULL "
+            + "OR qualification_status IN ('PENDING', 'REJECTED')) "
+            + "AND (exit_status IS NULL OR exit_status = 'NONE') AND is_deleted = false")
+    int casQualificationSubmit(@Param("merchantId") String merchantId,
+                               @Param("legalPerson") String legalPerson,
+                               @Param("businessLicenseUrl") String businessLicenseUrl,
+                               @Param("now") Instant now);
+
     /** 退出步1 冻结：NONE → EXIT_FROZEN，同时 status=INACTIVE 冻结消费者新开门。 */
     @Update("UPDATE merchant SET status = 'INACTIVE', exit_status = 'EXIT_FROZEN', "
             + "exit_operator_id = #{operatorId}, exit_frozen_at = #{now}, "
             + "exit_observation_ends_at = #{observationEndsAt}, updated_at = #{now} "
-            + "WHERE merchant_id = #{merchantId} AND exit_status = 'NONE' AND is_deleted = false")
+            + "WHERE merchant_id = #{merchantId} "
+            + "AND (exit_status IS NULL OR exit_status = 'NONE') AND is_deleted = false")
     int casExitFreeze(@Param("merchantId") String merchantId,
                       @Param("operatorId") Long operatorId,
                       @Param("now") Instant now,

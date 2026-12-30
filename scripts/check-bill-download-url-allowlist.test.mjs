@@ -140,9 +140,40 @@ assert.ok(
 );
 write(WX, wechat);
 
+// R1 normalize 返回值被丢弃、仍用原 url 发请求（2026-12-30 语义补）
+write(
+  ALI,
+  alipay.replace(
+    'java.net.URI uri = normalizeBillDownloadUrl(url);',
+    'normalizeBillDownloadUrl(url);\n    java.net.URI uri = java.net.URI.create(url);'
+  )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R1') && e.includes('丢弃')),
+  'R1 normalize 返回值丢弃未判红'
+);
+write(ALI, alipay);
+
+// R2 host 校验取反：合规 host 进 throw 分支、违规放行
+write(WX, wechat.replace('!host.endsWith(".weixin.qq.com")', 'host.endsWith(".weixin.qq.com")'));
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R2') && e.includes('取反')),
+  'R2 host 校验取反未判红'
+);
+write(WX, wechat);
+
+// R2 userinfo 校验取反：无 userinfo 才 throw
+write(WX, wechat.replace('uri.getUserInfo() != null', 'uri.getUserInfo() == null'));
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R2') && e.includes('取反')),
+  'R2 userinfo 校验取反未判红'
+);
+write(WX, wechat);
+assert.deepEqual(gate.evaluate(BOX), [], '语义补例恢复后应绿');
+
 // R4/R0 空根 fail-closed
 assert.ok(gate.evaluate(join(BOX, 'no-such-root')).length > 0, '空根未判红');
 
 console.log(
-  '[check-bill-download-url-allowlist.test] OK：8 项断言全过（R1 两形态/R2 两形态/R3/注释假锚/空根）'
+  '[check-bill-download-url-allowlist.test] OK：12 项断言全过（R1 三形态/R2 四形态/R3/注释假锚/空根）'
 );

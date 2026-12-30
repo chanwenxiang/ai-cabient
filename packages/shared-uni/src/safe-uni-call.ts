@@ -42,7 +42,34 @@ export function safeMakePhoneCall(phoneNumber: string): boolean {
   }
 }
 
-/** 复制文本；无实现/失败返回 false。 */
+/**
+ * 复制文本（异步版）：success 才 resolve true，fail/无实现 resolve false。
+ * 调用方据此提示「已复制」，不得用同步版返回值冒充复制成功（低危）。
+ */
+export function safeSetClipboardDataAsync(data: string): Promise<boolean> {
+  const api = uniApi();
+  const setClipboardData = api.setClipboardData;
+  if (typeof setClipboardData !== 'function') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+    try {
+      setClipboardData({ data, success: () => done(true), fail: () => done(false) });
+    } catch {
+      done(false);
+    }
+  });
+}
+
+/**
+ * 复制文本（同步版）：返回值仅表示 API 存在且未同步抛错，异步 fail 不回传；
+ * 「已复制」提示必须走 onCopied 回调或 safeSetClipboardDataAsync。
+ */
 export function safeSetClipboardData(data: string, onCopied?: () => void): boolean {
   const api = uniApi();
   if (typeof api.setClipboardData !== 'function') {
@@ -185,8 +212,13 @@ export function safeChooseImageWithReason(
 export function chooseImageErrorMessage(result: ChooseImageResult, action = '选图'): string {
   if (result.status === 'denied') return `${action}失败，请允许相机或相册权限后重试`;
   if (result.status === 'unsupported') {
-    // unsupported 文案按平台：支付宝端不得再引导去微信小程序。
-    let hint = '当前环境不支持选图，请在微信小程序中操作';
+    // unsupported 文案按平台区分，竞品字面量靠条件编译真排除：支付宝产物只留
+    // 支付宝文案、微信/H5 产物只留微信文案（先赋竞品文案再覆盖会让字面量进包）。
+    // 注意注释行不得以条件编译指令开头，uni 预处理会把注释误当指令解析。
+    let hint = '当前环境不支持选图，请在当前小程序中操作';
+    // #ifndef MP-ALIPAY
+    hint = '当前环境不支持选图，请在微信小程序中操作';
+    // #endif
     // #ifdef MP-ALIPAY
     hint = '当前环境不支持选图，请在支付宝小程序中操作';
     // #endif

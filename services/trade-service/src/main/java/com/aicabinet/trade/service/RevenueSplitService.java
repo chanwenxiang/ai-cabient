@@ -110,6 +110,28 @@ public class RevenueSplitService {
         this.self = self;
     }
 
+    /** rateBps 一律钳到 [0,10000]：存量行/手工改库的越界快照不得把平台份额算成负数或超毛额。 */
+    static int clampRateBps(int rateBps) {
+        return Math.max(0, Math.min(MAX_PLATFORM_RATE_BPS, rateBps));
+    }
+
+    /** 重算费率：本行快照优先，但快照同样钳制（null 才回落当前配置）。 */
+    private int snapshotRateBps(OrderRevenueSplit split, Merchant merchant) {
+        return split.getRateBps() != null
+                ? clampRateBps(split.getRateBps()) : resolvePlatformRateBps(merchant);
+    }
+
+    /**
+     * 差额调整轮次序号（不可变业务元素）：份额 100→80→100→80 时第二轮差额键若只按
+     * 目标金额生成会与第一轮撞键被幂等吞账。序号随 split 行同事务递增落库，
+     * 回滚则序号一并回滚、重试仍同键；提交后下一轮必为新键。
+     */
+    private static long nextAdjustmentSeq(OrderRevenueSplit split) {
+        long next = split.getAdjustmentSeq() + 1;
+        split.setAdjustmentSeq(next);
+        return next;
+    }
+
     /**
      * 平台分成比例（bps）单源判据：<b>系统配置优先</b>；仅当配置键缺失（哨兵 &lt; 0）才回落商户列
      * {@code platform_rate_bps}（2026-12-07 拍板）。配置显式 0 = 平台不抽成（合法业务值）。
@@ -348,6 +370,21 @@ public class RevenueSplitService {
                             split.getMerchantId(), responsibilityParty,
                             merchantShare + Math.max(0, split.getWalletReversalPendingCents()));
                 }
+                // 高危6：平台承担全额退后 split 落 VOIDED，待结算聚合只认
+                // LEDGER_ONLY/SETTLED ⇒ 已入/补记钱包的商户份额绕过 T+1 可立即提现。
+                // 把钱包实际保留额记入 walletPendingSettleCents，聚合按 settleAfter
+                // 一并扣减；微信已分账（SUCCESS/WECHAT_SUBMITTED）钱不在钱包，不记。
+                String voidStatus = split.getStatus() == null ? "" : split.getStatus().toUpperCase();
+                if (LEDGER_ONLY.equals(voidStatus) || SETTLED.equals(voidStatus)
+                        || ACCRUED.equals(voidStatus)) {
+                    // 已有 walletPendingSettleCents 是此前平台承担部分退补记/保留的差额，
+                    // merchantShare 是本行份额本身：VOIDED 后聚合不再认 merchantCents，
+                    // 两者须相加（取 max 会漏掉先前差额那一段，仍可提前提走）。
+                    split.setWalletPendingSettleCents(
+                            Math.max(0, split.getWalletPendingSettleCents())
+                                    + merchantShare
+                                    + Math.max(0, split.getWalletReversalPendingCents()));
+                }
                 split.setWalletReversalPendingCents(0);
                 reversalDeferred = false;
             } else {
@@ -468,8 +505,18 @@ public class RevenueSplitService {
             if (ACCRUED.equals(status)) {
                 merchantWalletService.creditIfAbsent(split.getMerchantId(), delta,
                         "PLATFORM_REFUND_COMPENSATION", "PLATFORM_COST",
-                        split.getSplitId() + ":" + oldMerchantCents + "->" + newMerchantCents,
+                        split.getSplitId() + ":" + oldMerchantCents + "->" + newMerchantCents
+                                + ":a" + nextAdjustmentSeq(split),
                         "平台责任退款商户份额补记 " + split.getOrderId());
+                // 补记差额已入钱包但 split 仍 ACCRUED、merchantCents 已是新份额：
+                // 差额单列待结算额，防绕 T+1（与全额平台承担同口径）。
+                split.setWalletPendingSettleCents(
+                        Math.max(0, split.getWalletPendingSettleCents()) + delta);
+            } else if (LEDGER_ONLY.equals(status) || SETTLED.equals(status)) {
+                // 已入钱包保留差额：merchantCents 随后被改成新份额，聚合只认新份额
+                // 会让保留差额绕 T+1；差额单列待结算（聚合 = 新份额 + 本差额 = 旧份额）。
+                split.setWalletPendingSettleCents(
+                        Math.max(0, split.getWalletPendingSettleCents()) + delta);
             }
             if (platformRefundCostLedgerService != null) {
                 platformRefundCostLedgerService.recordPartialRefund(split.getOrderId(), split.getSplitId(),
@@ -482,7 +529,7 @@ public class RevenueSplitService {
         if (!LEDGER_ONLY.equals(status) && !SETTLED.equals(status)) {
             return;
         }
-        String refId = split.getSplitId() + ":g" + newMerchantCents;
+        String refId = split.getSplitId() + ":g" + newMerchantCents + ":a" + nextAdjustmentSeq(split);
         // 审计 T4（2026-10-15）：退款冲正是对账动作而非消费扣款——余额闸（412）不得卡死退款。
         // WA-060 复核版（2026-11-29）：部分退差额冲正同属「扣回类」，与全额退冲正同等保护
         // 提现冻结——改走 {@code debitIfAbsentGuarded}：扣后余额将击穿冻结时不动账、
@@ -588,7 +635,7 @@ public class RevenueSplitService {
             return;
         }
         // 2026-12-10 复审 #3 方案 A：重算用**本行快照费率**，不读当前配置。
-        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
+        int rateBps = snapshotRateBps(split, merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -611,7 +658,7 @@ public class RevenueSplitService {
                     responsibilityParty);
         } else if (returnCents > 0 && merchant != null) {
             // 微信分账回退 out_return_no：协议幂等键，勿改成纯数字业务单号（lesson #223）
-            String outReturnNo = "PSR" + split.getSplitId() + ":g" + merchantShare;
+            String outReturnNo = "PSR" + split.getSplitId() + ":g" + merchantShare + ":a" + nextAdjustmentSeq(split);
             // AU-141：同全额路径——finalize 事务内不提交 HTTP，落 PENDING + 补偿任务异步提交
             applyWeChatReturnOutcome(split, outReturnNo, returnCents,
                     ReturnSubmitOutcome.PROCESSING, "部分退款分账回退 " + order.getOrderId());
@@ -659,7 +706,7 @@ public class RevenueSplitService {
             return;
         }
         // 2026-12-10 复审 #3 方案 A：同部分退款路径——只认本行快照费率。
-        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
+        int rateBps = snapshotRateBps(split, merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -929,7 +976,7 @@ public class RevenueSplitService {
         }
         // 2026-12-10 复审 #3 方案 A：三条重算路径（部分退款 / 改单增额 / 本地重算）统一只认
         // 本行快照 rate_bps；null 仅在迁移前未回填的行上出现，回落当前配置并随即写回。
-        int rateBps = split.getRateBps() != null ? split.getRateBps() : resolvePlatformRateBps(merchant);
+        int rateBps = snapshotRateBps(split, merchant);
         // AU-182（2026-10-19 拍板）：基数与佣金同源走 CommissionBaseCalc 净额（冻结毛额−refunded），
         // 金额退/按行退按 refunded 冲减。🔴 冻结毛额由 V384 在首次扣款时点固定，退款/按行退/
         // 争议改单一律不得改写 ⇒ 争议 ADJUST 加价（ADJUST_CHARGE）不进基数，属已知形态
@@ -994,7 +1041,7 @@ public class RevenueSplitService {
         if (delta <= 0) {
             return;
         }
-        String refId = split.getSplitId() + ":g" + newMerchantCents;
+        String refId = split.getSplitId() + ":g" + newMerchantCents + ":a" + nextAdjustmentSeq(split);
         boolean credited = merchantWalletService.creditIfAbsent(
                 split.getMerchantId(),
                 delta,
@@ -1097,6 +1144,9 @@ public class RevenueSplitService {
         if (!distributedLockService.tryLock(orderSplitLockKey(orderId), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "分账处理中，请稍后重试");
         }
+        // 租约 60s 无看门狗时渠道/DB 慢调用可越租约被第二持有者接管：心跳续租到临界区结束。
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(orderSplitLockKey(orderId), 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -1109,6 +1159,7 @@ public class RevenueSplitService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            distributedLockService.stopHeartbeat(heartbeat);
             distributedLockService.unlock(orderSplitLockKey(orderId));
         }
     }

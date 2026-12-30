@@ -9,6 +9,7 @@ import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -105,6 +106,10 @@ public class SettlementRecognitionService {
     RecognitionPlan processRecognitionResultUnlocked(ShoppingSession session,
                                                     RecognitionOutcome recognition,
                                                     boolean allowDevFallback) {
+        // CONCURRENCY: 唯一调用方 SettlementSettleOrchestrator.decideRecognition 在
+        // REQUIRES_NEW 事务内先 sessionRepository.findByIdForUpdate 行锁再进本方法
+        // （主流入口另持 runWithSessionSettleLock 会话锁）；已有订单早退防重复落单，
+        // recognition_task_id 单列条件更新不整行覆盖并发状态。
         var existingOrder = orderRepository.findBySessionId(session.getSessionId());
         if (existingOrder.isPresent()) {
             // WA-005：空识别自动零结后又收到带商品的上报——静默早退会造成少收且无人察觉，
@@ -124,7 +129,14 @@ public class SettlementRecognitionService {
         }
 
         session.setRecognitionTaskId(recognition.taskId());
-        sessionRepository.save(session);
+        // 中危：只写 recognition_task_id——整行 save 会用读时旧状态覆盖并发推进
+        // （关门/争议/超时同会话并发写 status 等列）。
+        // 用 UpdateWrapper（列名字符串）而非 LambdaUpdateWrapper：后者要 MyBatis-Plus 的 lambda
+        // 缓存，纯单测（mapper 被 mock、实体未注册）会抛「can not find lambda cache」
+        // （与 SettlementOrderFinalizeService 终态降级 CAS 同口径）。
+        sessionRepository.update(null, new UpdateWrapper<ShoppingSession>()
+                .set("recognition_task_id", recognition.taskId())
+                .eq("session_id", session.getSessionId()));
 
         recognition = forceReviewIfMockOrMismatch(recognition);
         if (recognition == null) {

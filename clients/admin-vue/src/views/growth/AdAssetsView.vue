@@ -169,7 +169,8 @@
                 preload="metadata"
                 class="asset-thumb"
               />
-              <span v-else-if="row.status !== 'ACTIVE'">停用不可预览</span>
+              <span v-else-if="row.status === 'INACTIVE'">停用不可预览</span>
+              <span v-else-if="row.status !== 'ACTIVE'">状态未知不可预览</span>
               <span v-else>暂无</span>
             </template>
           </el-table-column>
@@ -198,7 +199,7 @@
           >
             <template #default="{ row }">
               <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
-                {{ displayLabel('enable_status', row.status) }}
+                {{ displayLabel('enable_status', row.status, '未知状态') }}
               </el-tag>
             </template>
           </el-table-column>
@@ -279,8 +280,8 @@ const crud = useCrudTable<MediaAssetDto>({
       'GET'
     );
     return { items: data.items || [], total: Number(data.total) || 0 };
-  },
-  sort: { prop: 'assetId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const csvOptions: CrudCsvOptions = {

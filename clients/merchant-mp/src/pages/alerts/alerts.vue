@@ -74,6 +74,23 @@
       >
     </view>
 
+    <view
+      v-if="locateDeviceId && !loading && !items.some((a) => a.deviceId === locateDeviceId)"
+      class="partial-bar"
+    >
+      <text class="partial-text"
+        >未在待办中找到通知对应的柜机 {{ locateDeviceId }}，可能已处理</text
+      >
+      <text
+        role="button"
+        class="partial-retry"
+        @click="
+          locateDeviceId = '';
+          deviceFilter = '';
+        "
+        >查看全部</text
+      >
+    </view>
     <view v-if="partialFailureText" class="partial-bar">
       <text class="partial-text">{{ partialFailureText }}</text>
       <text role="button" class="partial-retry" aria-label="重试加载待办" @click="load">重试</text>
@@ -405,6 +422,8 @@ const savedAlertsFilter = readFilterMemory<{ category: string; deviceId: string 
   ALERTS_FILTER_KEY
 );
 const deviceFilter = ref(savedAlertsFilter.deviceId || '');
+/** 消息中心 DEVICE/ALERT 定位键（中危 52）：未命中明示，不冒充已定位 */
+const locateDeviceId = ref('');
 /** 点四卡筛下方列表；再点同一卡取消 */
 const categoryFilter = ref<TodoKpiKey | ''>(
   (['dispute', 'offline', 'stock', 'expiry'] as const).includes(
@@ -873,6 +892,7 @@ onShow(() => {
   if (handoff) {
     categoryFilter.value = handoff.category;
     deviceFilter.value = handoff.deviceId;
+    locateDeviceId.value = handoff.deviceId;
   }
   load();
   // P0 告警不走 10s 自动刷新（避免与待办四源叠加扇出），切 Tab 回来/下拉时刷新

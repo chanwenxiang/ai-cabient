@@ -232,7 +232,12 @@ class MerchantReplenishmentCompleteGatesTest {
                 100L, "MERCHANT_REPLENISHMENT_CANCEL", "REPLENISHMENT_TASK", "9", "deviceId=CAB-001");
     }
 
-    /** 作用域门与 completeTask 同款：柜机不在本人 FIELD 包内即拒，且绝不落到执行侧。 */
+    /**
+     * 作用域门与 completeTask 同款：未指派给本人的任务仍须过 FIELD 包范围，
+     * 柜机不在范围内即拒，且绝不落到执行侧。本人指派的开放任务走
+     * requireDevicePackOrAssignedOpenTask 的商户范围放行（空柜机范围不吞任务），
+     * 本用例 assignee=null，不命中该放行。
+     */
     @Test
     void cancelEmptyTask_rejectsDeviceOutsideFieldScope() {
         ReplenishmentTask task = new ReplenishmentTask();
@@ -242,7 +247,8 @@ class MerchantReplenishmentCompleteGatesTest {
         when(taskRepository.findById(9L)).thenReturn(Optional.of(task));
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED))
                 .when(merchantFeaturePackService)
-                .requireDevicePack(eq(100L), eq("CAB-OTHER"), eq(MerchantFeaturePacks.FIELD));
+                .requireDevicePackOrAssignedOpenTask(eq(100L), eq("CAB-OTHER"),
+                        org.mockito.ArgumentMatchers.isNull(), eq("PENDING"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.cancelEmptyTask(100L, 9L));

@@ -69,3 +69,25 @@ export function reconcileOrgFilter(visibleIds: readonly string[]): string {
   setOrgFilter('');
   return '';
 }
+
+/**
+ * 导出 merchantId 与列表范围对齐（2026-12-30 高危 20）。
+ *
+ * 列表口径分两类：
+ * - 'org'：列表本身按所选组织收窄（订单列表带 merchantId、柜机列表按组织过滤），
+ *   导出缺省跟随组织上下文；
+ * - 'all'：列表后端不接受 merchantId、恒为全部绑定商户（结算日结/批次/月结单、
+ *   分账列表、经营分析/销售报表），导出缺省**不得**偷偷按组织收窄——
+ *   否则用户看着全量列表、导出却只有所选组织，金额对不上且无提示。
+ * 显式传入 merchantId 时一律尊重显式值（含空串 = 明确全部，不再回落组织）。
+ * 后端列表端点将来支持 merchantId 后，把对应导出改 'org' 并同步列表传参。
+ */
+export function resolveExportMerchantId(
+  listScope: 'org' | 'all',
+  explicitMerchantId?: string | null,
+  orgFilter?: string | null
+): string | undefined {
+  if (explicitMerchantId != null) return explicitMerchantId || undefined;
+  if (listScope === 'org') return orgFilter || undefined;
+  return undefined;
+}

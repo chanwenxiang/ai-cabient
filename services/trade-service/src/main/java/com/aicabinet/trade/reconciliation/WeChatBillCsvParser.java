@@ -40,21 +40,27 @@ public final class WeChatBillCsvParser {
                     + " — 空内容与「当天无流水」不可区分，拒绝冒充空账单");
         }
         String[] lines = csv.replace("\uFEFF", "").split("\n");
-        if (!hasHeader(lines)) {
+        int headerIdx = headerIndex(lines);
+        if (headerIdx < 0) {
             log.warn("wechat bill header not recognized date={} lines={}", billDate, lines.length);
             throw new IllegalStateException("wechat bill header not recognized date=" + billDate
-                    + " lines=" + lines.length + " preview=" + preview(csv)
+                    + " lines=" + lines.length
                     + " — 认不出表头与「当天无流水」不可区分，拒绝冒充空账单");
         }
         List<PlatformBillLine> result = new ArrayList<>();
         int skipped = 0;
-        for (int i = 1; i < lines.length; i++) {
+        String summaryHeader = null;
+        String summaryValues = null;
+        // 数据行从表头下一行起：前导空行时表头不在第 0 行，固定 i=1 会把表头当数据行解析失败整份误拒。
+        for (int i = headerIdx + 1; i < lines.length; i++) {
             String line = lines[i].trim();
             if (line.isEmpty()) {
                 // 空行只是分隔：旧实现 break 会把空行之后的整段账单静默截断。
                 continue;
             }
             if (line.startsWith("总交易单数")) {
+                summaryHeader = line;
+                summaryValues = i + 1 < lines.length ? lines[i + 1].trim() : null;
                 break;
             }
             String[] cols = splitCsvLine(line.replace("`", ""));
@@ -71,44 +77,116 @@ public final class WeChatBillCsvParser {
                     amountCents = YuanFen.toCents(new BigDecimal(cols[amountColumn].trim()));
                     if (refund) {
                         amountCents = -Math.abs(amountCents);
+                    } else if (amountCents < 0) {
+                        throw new IllegalArgumentException("negative amount on non-refund line");
                     }
                 } catch (RuntimeException e) {
                     // 🔴 不得静默丢行：该单会变成 PLATFORM_ONLY 假差异，与 parseFeeCents
                     //    「费用列异常只置 null 不丢行」是同一原则。保留跳过语义，但必须 WARN + 计数可见。
                     skipped++;
-                    log.warn(
-                            "skip wechat bill line (amount parse failed): billDate={}, lineNo={}, amountCol={}, reason={}, line={}",
-                            billDate, i + 1, amountCell(cols, amountColumn), e.toString(), line);
+                    log.warn("skip wechat bill line (amount parse failed): billDate={}, lineNo={}, amountCol={}, reason={}", billDate, i + 1, amountCell(cols, amountColumn), e.toString());
                     continue;
                 }
                 try {
                     String merchantOrderNo = cols[6].trim();
                     String platformTradeNo = cols[5].trim();
+                    Long feeCents = parseFeeCents(cols);
                     result.add(new PlatformBillLine(
-                            platformTradeNo, merchantOrderNo, amountCents, tradeTime, "WECHAT",
-                            parseFeeCents(cols), PlatformBillLine.jsonRawDetail(line),
+                            platformTradeNo, merchantOrderNo, amountCents, tradeTime,
+                            refund ? "REFUND" : "PAY",
+                            feeCents, PlatformBillLine.structuredDetail("WECHAT", platformTradeNo,
+                                    merchantOrderNo, amountCents, feeCents, refund ? "REFUND" : "PAY"),
                             parseRefundNo(cols, refund)
                     ));
                 } catch (RuntimeException e) {
                     // 非金额异常同样不得静默：旧式 catch(Exception) + log.debug 把整行吞掉且生产不输出
                     skipped++;
-                    log.warn(
-                            "skip wechat bill line (unexpected): billDate={}, lineNo={}, reason={}, line={}",
-                            billDate, i + 1, e.toString(), line);
+                    log.warn("skip wechat bill line (unexpected): billDate={}, lineNo={}, reason={}", billDate, i + 1, e.toString());
                 }
             } else {
                 // 短行原先连 debug 都没有，属完全无痕丢弃
                 skipped++;
-                log.warn("skip wechat bill line (short columns): billDate={}, lineNo={}, cols={}, line={}",
-                        billDate, i + 1, cols.length, line);
+                log.warn("skip wechat bill line (short columns): billDate={}, lineNo={}, cols={}",
+                        billDate, i + 1, cols.length);
             }
         }
         if (skipped > 0) {
-            // 汇总：逐行 WARN 之外给出「本次对账少了几行」的总数，运营能直接发现缺口
             log.warn("wechat bill parse finished with skipped rows: billDate={}, kept={}, skipped={}",
                     billDate, result.size(), skipped);
+            // 解析丢行 fail-closed：部分账单继续对账可与台账差额抵消假 MATCHED，
+            // 整份拒绝落 FAILED 由运营处置，不产出残缺明细。
+            throw new IllegalStateException("wechat bill parse skipped rows: billDate=" + billDate
+                    + " kept=" + result.size() + " skipped=" + skipped
+                    + " — 账单解析不完整，拒绝用残缺账单对账");
         }
+        validateSummary(summaryHeader, summaryValues, result, billDate);
         return result;
+    }
+
+    /**
+     * 汇总行校验：总交易单数/总交易额/总退款金额/手续费总金额与明细聚合比对，
+     * 不符即整份拒绝（汇总与明细不一致说明账单截断/解析错位，不得假平账）。
+     * 无汇总行（部分账单类型不带）不拦截；有汇总头但值行缺失/不可解析则拒绝。
+     */
+    private static void validateSummary(String header, String values,
+                                        List<PlatformBillLine> result, LocalDate billDate) {
+        if (header == null) {
+            return;
+        }
+        if (values == null || values.isBlank()) {
+            throw new IllegalStateException("wechat bill summary values missing billDate=" + billDate);
+        }
+        String[] heads = splitCsvLine(header.replace("`", ""));
+        String[] vals = splitCsvLine(values.replace("`", ""));
+        if (vals.length < heads.length) {
+            throw new IllegalStateException("wechat bill summary column mismatch billDate=" + billDate);
+        }
+        long positive = result.stream().filter(l -> l.amountCents() > 0)
+                .mapToLong(PlatformBillLine::amountCents).sum();
+        long refundAbs = result.stream().filter(l -> l.amountCents() < 0)
+                .mapToLong(l -> -l.amountCents()).sum();
+        long feeSum = result.stream().map(PlatformBillLine::feeCents)
+                .filter(java.util.Objects::nonNull).mapToLong(Long::longValue).sum();
+        boolean allFeePresent = result.stream().allMatch(l -> l.feeCents() != null);
+        for (int c = 0; c < heads.length; c++) {
+            String h = heads[c].trim();
+            String v = vals[c].trim();
+            try {
+                if (h.contains("总交易单数")) {
+                    long count = Long.parseLong(v);
+                    if (count != result.size()) {
+                        throw new IllegalStateException("wechat bill summary count mismatch billDate="
+                                + billDate + " summary=" + count + " parsed=" + result.size());
+                    }
+                } else if (h.contains("申请退款") || h.contains("充值券退款")) {
+                    // 申请口径/充值券口径与实退明细不同源，不参与校验（须在退款总金额前判）
+                    continue;
+                } else if (h.contains("应结订单总金额") || h.contains("总交易额")) {
+                    long total = YuanFen.toCents(new BigDecimal(v));
+                    if (total != positive) {
+                        throw new IllegalStateException("wechat bill summary amount mismatch billDate="
+                                + billDate + " summaryCents=" + total + " parsedCents=" + positive);
+                    }
+                } else if (h.contains("退款总金额") || h.contains("总退款金额")) {
+                    long total = Math.abs(YuanFen.toCents(new BigDecimal(v)));
+                    if (total != refundAbs) {
+                        throw new IllegalStateException("wechat bill summary refund mismatch billDate="
+                                + billDate + " summaryCents=" + total + " parsedCents=" + refundAbs);
+                    }
+                } else if (h.contains("手续费总金额") && allFeePresent) {
+                    long total = YuanFen.toCents(new BigDecimal(v));
+                    if (total != feeSum) {
+                        throw new IllegalStateException("wechat bill summary fee mismatch billDate="
+                                + billDate + " summaryCents=" + total + " parsedCents=" + feeSum);
+                    }
+                }
+            } catch (IllegalStateException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("wechat bill summary unparsable billDate=" + billDate
+                        + " column=" + h, e);
+            }
+        }
     }
 
     /**
@@ -118,25 +196,16 @@ public final class WeChatBillCsvParser {
      * 判据刻意宽松到「关键字命中」而非全列比对——列序偶有增减（如 25 列的 {@code SUCCESS} 型），
      * 金额列位仍按 0 基固定，收窄成全列比对会让合法账单被拒。</p>
      */
-    private static boolean hasHeader(String[] lines) {
-        for (String raw : lines) {
-            String line = raw == null ? "" : raw.trim();
+    private static int headerIndex(String[] lines) {
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i] == null ? "" : lines[i].trim();
             if (line.isEmpty()) {
                 continue;
             }
             return line.contains("交易时间")
-                    && (line.contains("微信订单号") || line.contains("商户订单号"));
+                    && (line.contains("微信订单号") || line.contains("商户订单号")) ? i : -1;
         }
-        return false;
-    }
-
-    /** 异常消息里的内容摘要：压成单行、截断，便于运营从日志/FAILED 行看出下载到的到底是什么。 */
-    private static String preview(String csv) {
-        if (csv == null) {
-            return "(null)";
-        }
-        String flat = csv.replaceAll("\\s+", " ").trim();
-        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "…";
+        return -1;
     }
 
     /**
@@ -225,9 +294,14 @@ public final class WeChatBillCsvParser {
             return null;
         }
         try {
-            return YuanFen.toCents(new BigDecimal(cols[22].trim()));
+            long fee = YuanFen.toCents(new BigDecimal(cols[22].trim()));
+            if (fee < 0) {
+                log.warn("wechat bill fee negative, treated as missing");
+                return null;
+            }
+            return fee;
         } catch (Exception e) {
-            log.debug("skip wechat bill fee: {}", cols[22]);
+            log.warn("wechat bill fee unparsable, treated as missing");
             return null;
         }
     }

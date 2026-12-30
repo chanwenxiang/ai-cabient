@@ -302,9 +302,8 @@ const crud = useCrudTable<OpenApiAnnouncement>({
     if (priorityFilter.value) q.set('priority', priorityFilter.value);
     const res = await get<OpenApiPageResultAnnouncement>(AdminEndpoints.announcementsList(q));
     return res.data;
-  },
-  // 公告编号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按公告编号 升/降序」切换）
-  sort: { prop: 'announceId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const priorityMap: Record<string, string> = Object.fromEntries(

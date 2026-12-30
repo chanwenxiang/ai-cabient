@@ -105,7 +105,13 @@ try {
     assert(hits.length === 0, `注释不应命中：${JSON.stringify(hits)}`);
   }
 } finally {
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(
+      `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${dir}（${e?.message ?? e}）`
+    );
+  }
 }
 
 // 8) 扫描面下限：低于阈值必须判红，真实量级不报（防「0 文件 0 违规 = OK」假绿）

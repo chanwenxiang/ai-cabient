@@ -587,3 +587,29 @@ describe('resolveRechargeAttemptKey · attempt 绑定用户（切账号不复用
     expect(mod.isRechargeTerminalStatus(undefined)).toBe(false);
   });
 });
+
+describe('isTerminalRechargeError 宽泛文案不得误清 attempt（中危）', () => {
+  it('非终态文案保留 attempt', async () => {
+    const mod = await importModule();
+    for (const msg of [
+      '取消失败，请重试',
+      '活动已关闭',
+      '金额 4040 分超过限额',
+      '优惠券不存在',
+      '关闭失败',
+      '网络超时，请重试'
+    ]) {
+      expect(mod.isTerminalRechargeError(new Error(msg)), msg).toBe(false);
+    }
+  });
+  it('锚定终态短语与结构化状态码清 attempt', async () => {
+    const mod = await importModule();
+    for (const msg of ['已取消支付', '订单已取消', '订单已关闭', '已退款', '订单不存在']) {
+      expect(mod.isTerminalRechargeError(new Error(msg)), msg).toBe(true);
+    }
+    const e404 = Object.assign(new Error('请求失败'), { status: 404 });
+    expect(mod.isTerminalRechargeError(e404)).toBe(true);
+    const eCode = Object.assign(new Error('请求失败'), { code: 'CANCELLED' });
+    expect(mod.isTerminalRechargeError(eCode)).toBe(true);
+  });
+});

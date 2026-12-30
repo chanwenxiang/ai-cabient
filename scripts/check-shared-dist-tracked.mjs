@@ -12,9 +12,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitAsync } from './lib/async-spawn.mjs';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具走 evaluate(pkgs, tracked, ignored) 注入。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 纯判据：pkgs = 本地有 dist 的包名；tracked = 有 git 跟踪产物的包；ignored = 显式忽略的包。 */
 export function evaluate(pkgs, tracked, ignored) {

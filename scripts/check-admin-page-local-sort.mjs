@@ -40,7 +40,7 @@ const VIEWS_DIR = 'clients/admin-vue/src/views';
 // check-list-filter-server-side 的 MIN_FETCH_PAGE 同口径。
 export const MIN_VIEW_FILES = 50;
 export const MIN_FETCH_PAGE = 15;
-const ROW_VARS = ['items', 'rows', 'list'];
+const ROW_VARS = ['items', 'rows', 'list', 'content', 'records'];
 
 /**
  * 掩码注释与字符串/模板串为等长空格（保留换行与行号），判据只认代码。
@@ -101,7 +101,8 @@ export function maskCommentsAndStrings(rawSource) {
 /** 从 `fetchPage:` 起截取方法体（与 check-list-filter-server-side 同口径）。 */
 export function extractFetchPageBlocks(maskedSource) {
   const blocks = [];
-  const re = /fetchPage\s*:\s*async\s*\([^)]*\)\s*=>\s*\{/g;
+  // 箭头形态 fetchPage: async (…) => { 与方法简写 async fetchPage(…) { 都认
+  const re = /(?:fetchPage\s*:\s*async\s*\([^)]*\)\s*=>|async\s+fetchPage\s*\([^)]*\))\s*\{/g;
   let m;
   while ((m = re.exec(maskedSource))) {
     const start = m.index + m[0].length - 1; // 指向 '{'
@@ -130,7 +131,7 @@ export function findLocalRowSorts(body) {
   // const pageRows = data.items / let xs = [...data.rows] / const ys = rows
   const rowVars = new Set(ROW_VARS);
   const assignRe =
-    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\[\s*\.\.\.\s*)?(?:data\s*\.\s*)?(items|rows|list)\b/g;
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\[\s*\.\.\.\s*)?(?:data\s*\.\s*)?(items|rows|list|content|records)\b/g;
   let am;
   while ((am = assignRe.exec(body))) rowVars.add(am[1]);
 
@@ -152,6 +153,13 @@ export function findLocalRowSorts(body) {
       'g'
     )
   ];
+  patterns.push(
+    // _.sortBy(data.items) / sortBy(rows) / orderBy(items) —— 工具函数本地排序同罪
+    new RegExp(
+      `(?:^|[^\\w$.])(?:_\\s*\\.\\s*)?(?:sortBy|orderBy)\\s*\\(\\s*((?:data\\s*\\.\\s*)?(?:${names})(?:\\s*\\.\\s*value)?)\\b`,
+      'g'
+    )
+  );
   const hits = [];
   const seenAt = new Set();
   for (const re of patterns) {

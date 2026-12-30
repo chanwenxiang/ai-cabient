@@ -5570,6 +5570,12 @@
       "commit": "10719562",
       "report": "docs/CODE_REVIEW_2026-12.html",
       "totalItems": 1,
+      "laterDeleted": [
+        {
+          "file": "clients/alipay-mp-shell/README.md",
+          "why": "支付宝壳已整批删除（2026-12-30 核实 clients/ 下已无 alipay-mp-shell）；该文件在登记 commit 的 diff 内真实存在，删除后仓内不存在，历史登记保留不抹"
+        }
+      ],
       "items": [
         {
           "id": "模拟器可观测性与商户提现确认面（差异清单/updateModelSure+重连/协议文档化/确认弹窗/test:mp 语义）",
@@ -6942,6 +6948,12 @@
       "commit": "e864484f",
       "report": "docs/PROJECT_KNOWLEDGE.md",
       "totalItems": 12,
+      "laterDeleted": [
+        {
+          "file": "clients/alipay-mp-shell/README.md",
+          "why": "支付宝壳已整批删除（2026-12-30 核实 clients/ 下已无 alipay-mp-shell）；该文件在登记 commit 的 diff 内真实存在，删除后仓内不存在，历史登记保留不抹"
+        }
+      ],
       "items": [
         {
           "id": "批次0A-将邑模拟器移除硬编码真实SN改必填环境变量",

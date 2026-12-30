@@ -9,6 +9,7 @@ import com.aicabinet.trade.domain.RepairTicketEvent;
 import com.aicabinet.trade.mapper.DeviceInfoMapper;
 import com.aicabinet.trade.mapper.RepairTicketEventMapper;
 import com.aicabinet.trade.mapper.RepairTicketMapper;
+import com.aicabinet.trade.support.IdempotencyKeys;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -33,6 +34,14 @@ public class RepairTicketService {
     private static final String PERM_OPS_DEVICE_LIST = "ops:device:list";
     private static final String PERM_OPS_REPAIR_EDIT = "ops:repair:edit";
     private static final String PERM_OPS_REPAIR_LIST = "ops:repair:list";
+    private static final String PERM_MERCHANT_REPAIR_VIEW = "merchant:repair:view";
+    private static final String PERM_MERCHANT_REPAIR_REQUEST = "merchant:repair:request";
+    /** 工单来源词表（repair_ticket.source，V665；字典 repair_ticket_source）。 */
+    public static final String SOURCE_OPS = "OPS";
+    public static final String SOURCE_MERCHANT = "MERCHANT";
+    /** 商户申请故障类型白名单（与字典 repair_fault_type 同值域；平台创建不收紧存量口径）。 */
+    private static final Set<String> MERCHANT_FAULT_TYPES = Set.of(
+            "DOOR", "COOLING", "NETWORK", "PAYMENT", "VISION", "POWER", "OTHER");
     private static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
     private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String STATUS_NORMAL = "NORMAL";
@@ -73,6 +82,32 @@ public class RepairTicketService {
         this.auditService = auditService;
     }
 
+    /**
+     * 商户管理员判定（roleKey=merchant/merchant_admin，与 owner 转让同口径）；
+     * 可选注入不改构造器签名（既有单测直构本类）。为空时管理员代取消一律不放行
+     * （fail-closed，只剩创建人本人可取消），生产 Spring 必然注入。
+     */
+    private MerchantTeamAdminService merchantTeamAdminService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantTeamAdminService(MerchantTeamAdminService merchantTeamAdminService) {
+        this.merchantTeamAdminService = merchantTeamAdminService;
+    }
+
+    private boolean isMerchantAdmin(Long operatorId) {
+        return merchantTeamAdminService != null
+                && merchantTeamAdminService.isMerchantAdmin(operatorId);
+    }
+
+    /** 商户取消资格：商户自报 OPEN 且（创建人本人或商户管理员代取消）。 */
+    private boolean canCancelForMerchant(RepairTicket ticket, Long operatorId,
+                                         boolean operatorIsMerchantAdmin) {
+        return SOURCE_MERCHANT.equals(ticket.getSource())
+                && "OPEN".equals(ticket.getStatus())
+                && (operatorIsMerchantAdmin
+                        || (operatorId != null && operatorId.equals(ticket.getCreatedBy())));
+    }
+
     public RepairTicketService(RepairTicketMapper ticketMapper,
                                RepairTicketEventMapper eventMapper,
                                DeviceInfoMapper deviceInfoMapper,
@@ -111,6 +146,13 @@ public class RepairTicketService {
     public PageResult<RepairTicketDto> list(Long operatorId, String status, String deviceId,
                                             String priority, String faultType, String keyword,
                                             int page, int size) {
+        return list(operatorId, status, deviceId, priority, faultType, keyword, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<RepairTicketDto> list(Long operatorId, String status, String deviceId,
+                                            String priority, String faultType, String keyword,
+                                            String source, int page, int size) {
         permissionService.requireAnyPermission(operatorId, PERM_OPS_REPAIR_LIST, PERM_OPS_DEVICE_LIST);
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
@@ -134,6 +176,11 @@ public class RepairTicketService {
         }
         if (faultType != null && !faultType.isBlank() && !"ALL".equalsIgnoreCase(faultType)) {
             q.eq(RepairTicket::getFaultType, faultType.trim());
+        }
+        if (source != null && !source.isBlank() && !"ALL".equalsIgnoreCase(source)) {
+            // 来源筛选（工作台下钻 source=MERCHANT&status=OPEN 与本口径一致）；
+            // 非法值不放宽为全部，eq 无命中即空页。
+            q.eq(RepairTicket::getSource, source.trim().toUpperCase(Locale.ROOT));
         }
         if (keyword != null && !keyword.isBlank()) {
             // LIKE 通配符转义：%/_ 按字面匹配；关键词组与上方状态/设备范围同为 AND，
@@ -195,11 +242,14 @@ public class RepairTicketService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在");
         }
         return runWithRepairDeviceLock(trimmedDeviceId,
-                () -> doCreate(operatorId, trimmedDeviceId, title, faultType, assignee, priority, remark));
+                () -> doCreate(operatorId, trimmedDeviceId, title, faultType, assignee, priority,
+                        remark, SOURCE_OPS, false, null, null));
     }
 
     private RepairTicketDto doCreate(Long operatorId, String deviceId, String title, String faultType,
-                                     String assignee, String priority, String remark) {
+                                     String assignee, String priority, String remark,
+                                     String source, boolean rejectDuplicate,
+                                     String idempotencyKey, String payloadFingerprint) {
         Instant now = Instant.now();
         if (title.trim().length() > 128) {
             // MA-114：title VARCHAR(128)，超长 22001→500
@@ -210,7 +260,33 @@ public class RepairTicketService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "工单备注最长 512 字");
         }
         requireFaultTypeAndAssigneeLength(faultType, assignee);
+        if (idempotencyKey != null) {
+            // V672 回放在未完结重复拒绝之前：原单仍 OPEN/IN_PROGRESS 时原样重试
+            // 应回放原单而不是 409 假失败；已完结/已取消同样回放原单真相。
+            var replay = ticketMapper.findByCreatedByAndIdempotencyKey(
+                    operatorId, idempotencyKey);
+            if (replay.isPresent()) {
+                return replayMerchantRepair(replay.get(), operatorId, payloadFingerprint);
+            }
+        }
+        if (rejectDuplicate) {
+            // 商户防重复提交：已在 per-device 锁内判定，并发双提串行化后第二单在此命中。
+            // 同柜机 + 同标题（trim 后）+ 同故障类型 + 未完结（OPEN/IN_PROGRESS，含平台建单）。
+            RepairTicket duplicate = ticketMapper.selectOne(new LambdaQueryWrapper<RepairTicket>()
+                    .eq(RepairTicket::getDeviceId, deviceId)
+                    .eq(RepairTicket::getTitle, title.trim())
+                    .eq(RepairTicket::getFaultType, trimToNull(faultType))
+                    .in(RepairTicket::getStatus, List.of("OPEN", STATUS_IN_PROGRESS))
+                    .orderByAsc(RepairTicket::getTicketId)
+                    .last("LIMIT 1"));
+            if (duplicate != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该柜机已有相同故障的未完结维修工单（工单号 " + duplicate.getTicketId()
+                                + "），请勿重复提交");
+            }
+        }
         RepairTicket ticket = new RepairTicket();
+        ticket.setSource(source);
         ticket.setDeviceId(deviceId);
         displaySnapshotHelper.applyRepairSnapshot(ticket);
         ticket.setTitle(title.trim());
@@ -222,9 +298,191 @@ public class RepairTicketService {
         ticket.setCreatedBy(operatorId);
         ticket.setCreatedAt(now);
         ticket.setUpdatedAt(now);
-        ticketMapper.insert(ticket);
+        ticket.setIdempotencyKey(idempotencyKey);
+        ticket.setPayloadFingerprint(payloadFingerprint);
+        if (idempotencyKey != null) {
+            // 工单行即幂等凭证：跨柜同键并发由部分唯一索引兜底，ON CONFLICT
+            // DO NOTHING 返回 0 后回查核对指纹（禁 DuplicateKey 同事务回查）。
+            if (ticketMapper.insertIfAbsent(ticket) == 0) {
+                RepairTicket concurrentExisting = ticketMapper
+                        .findByCreatedByAndIdempotencyKey(operatorId, idempotencyKey)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "维修申请幂等键并发冲突，请重试"));
+                return replayMerchantRepair(concurrentExisting, operatorId, payloadFingerprint);
+            }
+        } else {
+            ticketMapper.insert(ticket);
+        }
         appendEvent(ticket.getTicketId(), null, "OPEN", "CREATE", operatorId, remark);
-        return toDto(ticket);
+        // 商户建单返回带 canCancel：创建人本人刚提交的 OPEN 单可取消。
+        return SOURCE_MERCHANT.equals(source)
+                ? toMerchantDto(ticket, operatorId, false) : toDto(ticket);
+    }
+
+    /** V672 回放核对：同键异载荷 409；同载荷回放原单（不重复写 CREATE 事件）。 */
+    private RepairTicketDto replayMerchantRepair(RepairTicket existing, Long operatorId,
+                                                 String payloadFingerprint) {
+        if (payloadFingerprint == null
+                || !payloadFingerprint.equals(existing.getPayloadFingerprint())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "idempotencyKey 已用于不同维修申请内容（工单号 " + existing.getTicketId()
+                            + "），请更换后重新提交");
+        }
+        return toMerchantDto(existing, operatorId, false);
+    }
+
+    // ------------------------------------------------------------------
+    // 商户端维修申请（V665）：权限码 merchant:repair:*，不复用 ops 校验；
+    // 数据范围一律按商户 allowed device scope 收窄，空/全局 scope fail-closed。
+    // ------------------------------------------------------------------
+
+    @Transactional
+    public RepairTicketDto createForMerchant(Long operatorId, String deviceId, String title,
+                                             String faultType, String priority, String remark) {
+        return createForMerchant(operatorId, deviceId, title, faultType, priority, remark, null);
+    }
+
+    /**
+     * V672 带幂等键创建：同创建人同键同载荷回放原单（含已完结/已取消），
+     * 同键异载荷 409，超长键 400；无键保持未完结重复拒绝旧行为。
+     */
+    @Transactional
+    public RepairTicketDto createForMerchant(Long operatorId, String deviceId, String title,
+                                             String faultType, String priority, String remark,
+                                             String idempotencyKey) {
+        String key = IdempotencyKeys.normalize(idempotencyKey);
+        permissionService.requirePermission(operatorId, PERM_MERCHANT_REPAIR_REQUEST);
+        if (deviceId == null || deviceId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备编号必填");
+        }
+        String trimmedTitle = title == null ? "" : title.trim();
+        if (trimmedTitle.length() < 2 || trimmedTitle.length() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "维修标题需为 2 到 100 字");
+        }
+        String normalizedFaultType = faultType == null ? ""
+                : faultType.trim().toUpperCase(Locale.ROOT);
+        if (!MERCHANT_FAULT_TYPES.contains(normalizedFaultType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "故障类型不合法，请重新选择");
+        }
+        if (remark != null && remark.trim().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "备注最长 500 字");
+        }
+        String trimmedDeviceId = deviceId.trim();
+        merchantScopeService.requireDeviceAccess(operatorId, trimmedDeviceId);
+        if (deviceInfoMapper.selectById(trimmedDeviceId) == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备不存在");
+        }
+        // priority 空/非法归一 NORMAL，与平台建单 normalizePriority 同口径（不拒绝）；
+        // 指纹按归一后意图字段计算，重试时 priority 写 NORMAL/空不误判异载荷。
+        String fingerprint = key == null ? null : IdempotencyKeys.fingerprint(
+                trimmedDeviceId, trimmedTitle, normalizedFaultType,
+                normalizePriority(priority), trimToNull(remark));
+        return runWithRepairDeviceLock(trimmedDeviceId,
+                () -> doCreate(operatorId, trimmedDeviceId, trimmedTitle, normalizedFaultType,
+                        null, priority, remark, SOURCE_MERCHANT, true, key, fingerprint));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<RepairTicketDto> listForMerchant(Long operatorId, String status,
+                                                       String merchantId, int page, int size) {
+        permissionService.requirePermission(operatorId, PERM_MERCHANT_REPAIR_VIEW);
+        int p = Math.max(page, 0);
+        int s = Math.min(Math.max(size, 1), 100);
+        if (merchantId != null && !merchantId.isBlank()) {
+            // 传了 merchantId 必须在 allowedMerchantIds 内，越权直接拒绝（不静默改查全部）。
+            merchantScopeService.requireMerchantAccess(operatorId, merchantId.trim());
+        }
+        Set<String> allowedDevices = merchantScopeService.allowedDeviceIds(operatorId);
+        if (allowedDevices == null || allowedDevices.isEmpty()) {
+            // null 在 ops 口径=全局不限；商户入口绝不返回全量，空 scope 同样 fail-closed 空页。
+            return new PageResult<>(List.of(), p, s, 0);
+        }
+        LambdaQueryWrapper<RepairTicket> q = new LambdaQueryWrapper<>();
+        q.in(RepairTicket::getDeviceId, allowedDevices);
+        if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
+            q.eq(RepairTicket::getStatus, status.trim().toUpperCase(Locale.ROOT));
+        }
+        if (merchantId != null && !merchantId.isBlank()) {
+            q.eq(RepairTicket::getMerchantId, merchantId.trim());
+        }
+        q.orderByDesc(RepairTicket::getCreatedAt);
+        Page<RepairTicket> result = ticketMapper.selectPage(new Page<>(p + 1L, s), q);
+        // 管理员判定整页只查一次（逐行查角色是 N+1）；canCancel 逐行按创建人比对。
+        boolean viewerIsAdmin = isMerchantAdmin(operatorId);
+        List<RepairTicketDto> items = result.getRecords().stream()
+                .map(t -> toMerchantDto(t, operatorId, viewerIsAdmin)).toList();
+        return new PageResult<>(items, p, s, result.getTotal());
+    }
+
+    @Transactional(readOnly = true)
+    public RepairTicketDetailDto detailForMerchant(Long operatorId, long ticketId) {
+        permissionService.requirePermission(operatorId, PERM_MERCHANT_REPAIR_VIEW);
+        RepairTicket ticket = requireTicket(ticketId);
+        merchantScopeService.requireDeviceAccess(operatorId, ticket.getDeviceId());
+        List<RepairTicketEventDto> events = eventMapper.selectList(new LambdaQueryWrapper<RepairTicketEvent>()
+                        .eq(RepairTicketEvent::getTicketId, ticketId)
+                        .orderByDesc(RepairTicketEvent::getCreatedAt))
+                .stream().map(e -> toMerchantEventDto(e, operatorId)).toList();
+        return new RepairTicketDetailDto(
+                toMerchantDto(ticket, operatorId, isMerchantAdmin(operatorId)), events);
+    }
+
+    @Transactional
+    public RepairTicketDto cancelForMerchant(Long operatorId, long ticketId, String reason) {
+        permissionService.requirePermission(operatorId, PERM_MERCHANT_REPAIR_REQUEST);
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取消理由不能为空");
+        }
+        if (reason.trim().length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "取消理由最长 500 字");
+        }
+        return runWithTicketLock(ticketId,
+                () -> doCancelForMerchant(operatorId, ticketId, reason.trim()));
+    }
+
+    private RepairTicketDto doCancelForMerchant(Long operatorId, long ticketId, String reason) {
+        RepairTicket ticket = requireTicketForUpdate(ticketId);
+        merchantScopeService.requireDeviceAccess(operatorId, ticket.getDeviceId());
+        if (!SOURCE_MERCHANT.equals(ticket.getSource())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "平台创建的维修工单不能由商户取消，请联系运营处理");
+        }
+        // 取消限创建人：同 scope 队友此前可取消他人申请，现仅创建人本人可取消，
+        // 商户管理员可代取消（事件+审计注明代取消人与创建人）。判定在幂等返回
+        // 之前：已取消单被队友重复取消同样 403，不借幂等口径放行无权操作。
+        boolean creator = operatorId != null && operatorId.equals(ticket.getCreatedBy());
+        boolean adminProxy = !creator && isMerchantAdmin(operatorId);
+        if (!creator && !adminProxy) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "仅创建人或商户管理员可取消该维修申请");
+        }
+        if (STATUS_CANCELLED.equals(ticket.getStatus())) {
+            // 重复取消幂等返回（与平台 transition 取消口径一致）：超时重试/双击
+            // 第二下不再 409 假失败，也不重复写事件。
+            return toMerchantDto(ticket, operatorId, adminProxy);
+        }
+        if (!"OPEN".equals(ticket.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仅待处理的维修申请可取消，当前状态不可取消");
+        }
+        String from = ticket.getStatus();
+        ticket.setStatus(STATUS_CANCELLED);
+        ticket.setClosedAt(Instant.now());
+        ticket.setUpdatedAt(Instant.now());
+        ticketMapper.updateById(ticket);
+        // 取消理由落事件（不覆盖工单 remark 的故障描述）；审计日志由商户 controller 追加。
+        // 管理员代取消事件备注带「管理员代取消」前缀：创建人在商户详情可见该理由
+        // （toMerchantEventDto 对此前缀放行），代取消人/创建人 id 只进审计不下发商户。
+        appendEvent(ticketId, from, STATUS_CANCELLED, "CANCEL", operatorId,
+                adminProxy ? "管理员代取消：" + reason : reason);
+        if (adminProxy && auditService != null) {
+            auditService.appendLog(operatorId, "MERCHANT_REPAIR_TICKET_CANCEL_BY_ADMIN",
+                    "REPAIR_TICKET", String.valueOf(ticketId),
+                    "deviceId=" + ticket.getDeviceId()
+                            + ",creatorId=" + ticket.getCreatedBy()
+                            + ",adminId=" + operatorId + ",reason=" + reason);
+        }
+        return toMerchantDto(ticket, operatorId, adminProxy);
     }
 
     @Transactional
@@ -512,6 +770,7 @@ public class RepairTicketService {
                 t.getTitle(), t.getFaultType(), t.getStatus(),
                 t.getAssignee(), t.getPriority(), t.getRemark(), t.getCreatedBy(),
                 t.getCreatedAt(), t.getUpdatedAt(), t.getClosedAt(),
+                t.getSource() == null || t.getSource().isBlank() ? SOURCE_OPS : t.getSource(),
                 unlockResult, deviceUnlocked);
     }
 
@@ -519,6 +778,39 @@ public class RepairTicketService {
         return new RepairTicketEventDto(
                 e.getEventId(), e.getTicketId(), e.getFromStatus(), e.getToStatus(),
                 e.getAction(), e.getOperatorId(), e.getRemark(), e.getCreatedAt());
+    }
+
+    /**
+     * 中危23 商户脱敏视图：此前商户列表/详情与运营共用 toDto/toEventDto，平台
+     * 工单内部备注、指派、创建人及事件操作人/备注全量下发商户。口径：
+     * remark 仅商户自建且仍 OPEN（运营未接手、备注仍是商户自填故障描述）时
+     * 可见，平台工单/已接手工单一律隐藏（运营流转会覆盖 remark 为内部备注）；
+     * assignee/createdBy 隐藏（内部人员信息）；事件只保留状态流转，operatorId
+     * 隐藏，事件备注仅本人操作（自建/自取消理由）可见。
+     */
+    private RepairTicketDto toMerchantDto(RepairTicket t, Long viewerId,
+                                          boolean viewerIsMerchantAdmin) {
+        boolean ownOpenRemark = SOURCE_MERCHANT.equals(t.getSource())
+                && "OPEN".equals(t.getStatus());
+        return new RepairTicketDto(
+                t.getTicketId(), t.getDeviceId(), t.getDeviceName(), t.getMerchantId(),
+                t.getMerchantName(), t.getTitle(), t.getFaultType(), t.getStatus(),
+                null, t.getPriority(), ownOpenRemark ? t.getRemark() : null, null,
+                t.getCreatedAt(), t.getUpdatedAt(), t.getClosedAt(),
+                t.getSource() == null || t.getSource().isBlank() ? SOURCE_OPS : t.getSource(),
+                null, null, canCancelForMerchant(t, viewerId, viewerIsMerchantAdmin));
+    }
+
+    private RepairTicketEventDto toMerchantEventDto(RepairTicketEvent e, Long viewerId) {
+        boolean ownEvent = viewerId != null && viewerId.equals(e.getOperatorId());
+        // 管理员代取消理由对同 scope 商户可见（创建人须知道单被谁以何理由取消；
+        // 备注只含「管理员代取消：理由」，不含代取消人 id，id 只在审计日志）。
+        boolean adminProxyCancel = "CANCEL".equals(e.getAction())
+                && e.getRemark() != null && e.getRemark().startsWith("管理员代取消");
+        return new RepairTicketEventDto(
+                e.getEventId(), e.getTicketId(), e.getFromStatus(), e.getToStatus(),
+                e.getAction(), null,
+                ownEvent || adminProxyCancel ? e.getRemark() : null, e.getCreatedAt());
     }
 
     private static String normalizePriority(String priority) {

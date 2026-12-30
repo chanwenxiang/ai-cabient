@@ -47,8 +47,10 @@
  *
  * 用法：
  *   node scripts/check-alipay-mp-leak.mjs
- *     - 无产物（CI 干净检出，不构建小程序）：跳过并 exit 0（对齐 check-mp-release-bundle
- *       的「聚合链无产物就跳过」——CI 不构建，硬红会把「没产物」误报成「有泄漏」）；
+ *     - 无产物（CI 干净检出，不构建小程序）：**不再 SKIP 判绿**（2026-12-30 高危 21）——
+ *       源码面恒查脚本 + .vue 模板 + pages.json 标题 + shared 包源码，零文件/锚点缺失即红；
+ *       产物面无产物时明示未查。CI 若已构建产物，设 ALIPAY_LEAK_REQUIRE_DIST=1
+ *       则无产物直接红（产物面 fail-closed）；
  *     - 有产物：逐 .axml + app.json 判红。
  *   node scripts/check-alipay-mp-leak.mjs <distDir>
  *     - 显式传产物路径：目录缺失即红（构建脚本内联调用，严格档）。
@@ -93,13 +95,19 @@ function isGuardedDeadBranch(text, matchIndex) {
 // 源码脚本面守卫死分支（在产物面判据上扩平台/渠道比较形态）：
 // platform!=='alipay' ? '微信…'、entryChannel==='WECHAT' 时才渲染、
 // payscoreEnabled && !isMpAlipay 才返回等，支付宝端不可达，不判。
+// 方向敏感（2026-12-30 高危 21 豁免冒充收紧）：守卫只豁免其真分支——
+// `isMpWeixin ? x : '微信'`、`channel==='WECHAT' ? x : '微信'`、
+// `!isMpAlipay || '微信'` 在支付宝端都是活分支，不得豁免。故守卫后必须紧跟
+// && 或 ? 且命中前不得出现三元冒号（已进假分支）；|| 一律不豁免。
 const SOURCE_GUARD_RES = [
   ...JS_DEAD_BRANCH_RES,
-  /\bplatform\s*!==?\s*['"]alipay['"][^;{}]*$/,
-  /\bplatform\s*===?\s*['"]weixin['"][^;{}]*$/,
-  /\b(?:entryChannel|channel)(?:\.value)?\s*===?\s*['"]WECHAT['"][^;{}]*$/,
-  /!\s*\b(?:isMpAlipay|isAlipay)\b[^;{}]*$/,
-  /\b(?:isMpWeixin|isWeixin)\b\s*(?:\?|&&)[^;{}]*$/
+  /\bplatform\s*!==?\s*['"]alipay['"]\s*(?:&&|\?)[^;:]*$/,
+  /\bplatform\s*===?\s*['"]weixin['"]\s*(?:&&|\?)[^;:]*$/,
+  /\b(?:entryChannel|channel)(?:\.value)?\s*===?\s*['"]WECHAT['"]\s*(?:&&|\?)[^;:]*$/,
+  /!\s*\b(?:isMpAlipay|isAlipay)\b\s*(?:&&|\?)[^;:]*$/,
+  /\b(?:isMpWeixin|isWeixin)\b\s*(?:&&|\?)[^;:]*$/,
+  // if (守卫) return/赋值 '短语'（同语句段内）
+  /\bif\s*\([^)]*(?:!\s*(?:isMpAlipay|isAlipay)|isMpWeixin|isWeixin|platform\s*!==?\s*['"]alipay['"]|platform\s*===?\s*['"]weixin['"]|(?:entryChannel|channel)(?:\.value)?\s*===?\s*['"]WECHAT['"])[^)]*\)[^;:]*$/
 ];
 
 /**
@@ -270,15 +278,34 @@ export function stripForAlipaySource(text, rel = '') {
 
 const SOURCE_LEAK_RE = /微信|支付分|服务号|不做支付宝/g;
 
+/** 中危 65：解码 \uXXXX 与简单字符串拼接，防转义/拼接绕字面量扫描。
+ * pay-channel-label 收口文件用转义正则拦截品牌词，调用方豁免其解码。 */
+export function decodeLeakEscapes(text) {
+  let out = String(text || '').replace(/\\u([0-9a-fA-F]{4})/g, (_, h) =>
+    String.fromCharCode(parseInt(h, 16))
+  );
+  out = out.replace(/(['"`])\s*\+\s*\1/g, '');
+  return out;
+}
+
 /** 源码脚本面纯判定：普通竞品字面量（条件编译/注释/守卫/字典豁免后）即红。 */
 export function checkSourceLeak(sourceFiles) {
   const problems = [];
   for (const { rel, text } of sourceFiles || []) {
-    const stripped = stripForAlipaySource(text, rel);
+    const raw = stripForAlipaySource(text, rel);
+    const stripped = rel.includes('pay-channel-label') ? raw : decodeLeakEscapes(raw);
     SOURCE_LEAK_RE.lastIndex = 0;
     let m;
     while ((m = SOURCE_LEAK_RE.exec(stripped)) !== null) {
       if (isSourceGuarded(stripped, m.index)) continue;
+      // shared-dict 字典数据条目（KEY: '标签'）本体进包是既定事实，渲染收口在
+      // pay-channel-label / displayLabel 调用方；条目本身不判，调用方直渲染另有禁令。
+      if (
+        rel.includes('packages/shared-dict/') &&
+        DICT_ENTRY_RE.test(stripped.slice(Math.max(0, m.index - 400), m.index))
+      ) {
+        continue;
+      }
       problems.push(
         `${rel}:${lineOf(stripped, m.index)} 支付宝端脚本泄漏竞品字样「${m[0]}」——须条件编译排除、平台/渠道守卫分流、中性化文案或 Unicode 转义`
       );
@@ -288,11 +315,111 @@ export function checkSourceLeak(sourceFiles) {
   return problems;
 }
 
+const DICT_ENTRY_RE = /[A-Z][A-Z0-9_]*\s*:\s*["'`][^"'`]*$/;
+
+/**
+ * .vue 模板面裁剪：只留 <template> 段（script 面另查），条件编译块按
+ * MP-ALIPAY 求值裁掉，HTML 注释抹掉。CI 无产物时模板泄漏靠此面判红，
+ * 不再等产物 .axml（高危 21：SKIP 判绿）。
+ */
+export function stripForAlipayTemplate(text) {
+  let src = String(text || '');
+  const scriptIdx = src.search(/<script\b/i);
+  if (scriptIdx >= 0) src = src.slice(0, scriptIdx);
+  const lines = src.split('\n');
+  const stack = [];
+  const out = lines.map((line) => {
+    const directive = line.match(
+      /#(ifdef|ifndef|endif)\b\s*([^\s*\-][^\n]*?)?\s*(?:-->|\*\/)?\s*$/
+    );
+    if (directive && /(?:\/\/|<!--|\/\*)/.test(line.slice(0, line.indexOf('#')))) {
+      if (directive[1] === 'endif') stack.pop();
+      else {
+        const cond = evalAlipayCondition(directive[2] || '');
+        stack.push(directive[1] === 'ifdef' ? cond : !cond);
+      }
+      return '';
+    }
+    return stack.every(Boolean) ? line : '';
+  });
+  return out.join('\n').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
+}
+
+/** 模板行级守卫：v-if 明确只在非支付宝端渲染的行不判。含 || 的复合条件不豁免
+ * （`v-if="!isMpAlipay || true"` 冒充守卫在支付宝端照样渲染）。 */
+function isTemplateLineGuarded(line) {
+  const vif = /v-(?:if|else-if)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
+  if (vif && (vif[1] || vif[2] || '').includes('||')) return false;
+  return (
+    /v-(?:if|else-if)\s*=\s*"[^"]*(?:!\s*(?:isMpAlipay|isAlipay)\b|\b(?:isMpWeixin|isWeixin)\b|platform\s*!==?\s*'alipay'|entryChannel\s*===?\s*'WECHAT')/.test(
+      line
+    ) ||
+    /v-(?:if|else-if)\s*=\s*'[^']*(?:!\s*(?:isMpAlipay|isAlipay)\b|\b(?:isMpWeixin|isWeixin)\b)/.test(
+      line
+    )
+  );
+}
+
+export function checkTemplateLeak(sourceFiles) {
+  const problems = [];
+  for (const { rel, text } of sourceFiles || []) {
+    if (!/\.vue$/i.test(rel)) continue;
+    const stripped = stripForAlipayTemplate(text);
+    const lines = stripped.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = LEAK_RE.exec(lines[i]);
+      if (!m) continue;
+      if (isTemplateLineGuarded(lines[i])) continue;
+      // {{ }} 表达式里的平台守卫死分支与脚本面同判据
+      const idx = lines.slice(0, i).join('\n').length + (i ? 1 : 0) + m.index;
+      if (isSourceGuarded(stripped, idx)) continue;
+      problems.push(
+        `${rel}:${i + 1} 支付宝端模板泄漏竞品字样「${m[0]}」——须条件编译排除、平台守卫分流或中性化文案`
+      );
+      break;
+    }
+  }
+  return problems;
+}
+
+/** pages.json 标题面：条件编译裁剪后 navigationBarTitleText 不得含竞品字样。 */
+export function checkTitleLeak(titleFiles) {
+  const problems = [];
+  for (const { rel, text } of titleFiles || []) {
+    const lines = String(text || '').split('\n');
+    const stack = [];
+    lines.forEach((line, i) => {
+      const directive = line.match(/#(ifdef|ifndef|endif)\b\s*(\S+)?/);
+      if (directive && line.includes('//')) {
+        if (directive[1] === 'endif') stack.pop();
+        else {
+          const cond = evalAlipayCondition(directive[2] || '');
+          stack.push(directive[1] === 'ifdef' ? cond : !cond);
+        }
+        return;
+      }
+      if (!stack.every(Boolean)) return;
+      const m = /"navigationBarTitleText"\s*:\s*"([^"]*)"/.exec(line);
+      if (m && LEAK_RE.test(m[1])) {
+        problems.push(`${rel}:${i + 1} 页面标题泄漏竞品字样「${m[1]}」——机审会扫标题，须按端分流`);
+      }
+    });
+  }
+  return problems;
+}
+
 // A8/A2：源码禁止字典直渲染支付渠道（必须走 pay-channel-label 收口）
 const SOURCE_BANNED_RE = /\b(?:displayLabel|dictLabel)\(\s*['"]pay_channel['"]/;
+// 唯一收口本身必须调字典再中性化，只豁免其精确路径的直渲染禁令；
+// 脚本/模板泄漏扫描仍覆盖该文件（竞品字面量照样判红），同名文件在别处不豁免。
+const PAY_CHANNEL_LABEL_REL = 'clients/consumer-mp/src/utils/pay-channel-label.ts';
 
 // 防空扫阈值：正常 mp-alipay 产物有几十个 .axml，少于 8 视为产物残缺
 const MIN_AXML = 8;
+// 防空扫阈值（源码面）：真实扫描面是 consumer-mp src + 三个 shared 包 src，
+// .vue/.ts 合计数百；只剩个位数文件 = 路径改错/扫描面塌陷，不得空扫判绿
+// （2026-12-30 负向实证：删掉大半源码面后仅剩 1 个文件，旧判据仍返回空）。
+const MIN_SOURCE_FILES = 8;
 
 /**
  * 递归收集目录下指定扩展名文件。
@@ -325,14 +452,43 @@ function lineOf(text, index) {
  */
 export function checkLeak(input) {
   const problems = [];
-  const { axmls, appJson, hasDist, jsFiles = [], jsonFiles = [], sourceFiles = [] } = input;
+  const {
+    axmls,
+    appJson,
+    hasDist,
+    jsFiles = [],
+    jsonFiles = [],
+    sourceFiles = [],
+    titleFiles = []
+  } = input;
 
+  // 源码面零文件/文件过少 = 扫描面塌陷，fail-closed（不得空扫判绿）
+  if (sourceFiles.length < MIN_SOURCE_FILES) {
+    problems.push(
+      `源码面扫描文件过少：仅 ${sourceFiles.length} 个（< ${MIN_SOURCE_FILES}，含 0 个文件情形）` +
+        '——路径改错/扫描面塌陷时门禁必须红，不得空扫判绿'
+    );
+  }
+  // 标题面零文件同理：pages.json/manifest.json 都没扫到时标题判据恒空转
+  if (!titleFiles.length) {
+    problems.push('标题面扫描到 0 个文件（pages.json/manifest.json 缺失时门禁必须红）');
+  }
   // 源码脚本面普通竞品字面量（无产物/CI 也查，不依赖构建）
   problems.push(...checkSourceLeak(sourceFiles));
+  // 模板面 + 标题面（CI 无产物时替代产物 .axml/app.json 面，不再 SKIP）
+  problems.push(...checkTemplateLeak(sourceFiles));
+  problems.push(...checkTitleLeak(titleFiles));
 
   // A8 源码面：无产物（CI）也要查——字典直渲染是源码缺陷，不依赖构建。
   for (const { rel, text } of sourceFiles) {
-    const m = SOURCE_BANNED_RE.exec(text);
+    if (rel.replaceAll('\\', '/') === PAY_CHANNEL_LABEL_REL) continue;
+    const aliases = [
+      ...text.matchAll(/\b(?:displayLabel|dictLabel)\s+as\s+([A-Za-z_$][\w$]*)/g)
+    ].map((x) => x[1]);
+    const aliasRe = aliases.length
+      ? new RegExp(`\\b(?:${aliases.join('|')})\\(\\s*['"]pay_channel['"]`)
+      : null;
+    const m = SOURCE_BANNED_RE.exec(text) || (aliasRe ? aliasRe.exec(text) : null);
     if (m) {
       problems.push(
         `${rel}:${lineOf(text, m.index)} 字典直渲染 pay_channel（支付宝端会渲染竞品标签）——改走 utils/pay-channel-label 的 payChannelLabel`
@@ -408,23 +564,66 @@ function main() {
     console.error(`${TAG} FAIL: 显式传入的产物目录不存在 app.json：${distDir}`);
     process.exit(1);
   }
-  // A8 源码面恒查（CI 无产物也查字典直渲染）；产物面无产物才跳过。
-  const srcDir = join(ROOT, 'clients', 'consumer-mp', 'src');
-  const sourceFiles = walk(srcDir, /\.(vue|ts)$/)
-    .filter((p) => !/\.test\.ts$/.test(p) && !p.endsWith('pay-channel-label.ts'))
+  // 源码面恒查（高危 21）：消费者端 src + 进支付宝包的 shared 包源码
+  // （shared-uni/shared-dict/shared-rbac）。pay-channel-label 不整文件豁免——
+  // 它的竞品词在注释（掩码后不判）与 unicode 转义正则里，源码面必须能扫它本身；
+  // 仅字典直渲染禁令按精确路径豁免收口本身（见 PAY_CHANNEL_LABEL_REL）。
+  const SOURCE_DIRS = [
+    join(ROOT, 'clients', 'consumer-mp', 'src'),
+    join(ROOT, 'packages', 'shared-uni', 'src'),
+    join(ROOT, 'packages', 'shared-dict', 'src'),
+    join(ROOT, 'packages', 'shared-rbac', 'src')
+  ];
+  const sourceFiles = SOURCE_DIRS.flatMap((dir) =>
+    walk(dir, /\.(vue|ts)$/)
+      .filter((p) => !/\.(test|spec)\.ts$/.test(p))
+      .map((p) => ({
+        rel: relative(ROOT, p).replaceAll('\\', '/'),
+        text: readFileSync(p, 'utf8')
+      }))
+  );
+  const titleFiles = [
+    join(ROOT, 'clients', 'consumer-mp', 'src', 'pages.json'),
+    join(ROOT, 'clients', 'consumer-mp', 'src', 'manifest.json')
+  ]
+    .filter((p) => existsSync(p))
     .map((p) => ({
       rel: relative(ROOT, p).replaceAll('\\', '/'),
       text: readFileSync(p, 'utf8')
     }));
+  // 扫描面锚：每个源码根都必须扫到文件，塌陷即红（fail-closed）
+  for (const dir of SOURCE_DIRS) {
+    const relDir = relative(ROOT, dir).replaceAll('\\', '/');
+    if (!sourceFiles.some((f) => f.rel.startsWith(`${relDir}/`))) {
+      console.error(`${TAG} FAIL: 源码扫描根 ${relDir} 扫到 0 个文件（路径改错/塌陷）`);
+      process.exit(1);
+    }
+  }
+  if (!titleFiles.length) {
+    console.error(`${TAG} FAIL: pages.json/manifest.json 标题面扫到 0 个文件`);
+    process.exit(1);
+  }
 
   if (!arg && !hasDist) {
-    const problems = checkLeak({ axmls: [], appJson: null, hasDist: false, sourceFiles });
+    if (process.env.ALIPAY_LEAK_REQUIRE_DIST === '1') {
+      console.error(
+        `${TAG} FAIL: ALIPAY_LEAK_REQUIRE_DIST=1 但无 mp-alipay 产物（产物面 fail-closed）`
+      );
+      process.exit(1);
+    }
+    const problems = checkLeak({
+      axmls: [],
+      appJson: null,
+      hasDist: false,
+      sourceFiles,
+      titleFiles
+    });
     if (problems.length) {
       console.error(`${TAG} FAIL:\n  ${problems.join('\n  ')}\n`);
       process.exit(1);
     }
     console.log(
-      `${TAG} SKIP 产物面：无 mp-alipay 产物（CI 不构建小程序）；源码面 ${sourceFiles.length} 文件零字典直渲染`
+      `${TAG} OK（源码面）：${sourceFiles.length} 文件脚本+模板+标题零泄漏；产物面无 mp-alipay 产物未查（构建后重跑或设 ALIPAY_LEAK_REQUIRE_DIST=1）`
     );
     return;
   }
@@ -451,14 +650,15 @@ function main() {
     hasDist: true,
     jsFiles,
     jsonFiles,
-    sourceFiles
+    sourceFiles,
+    titleFiles
   });
   if (problems.length) {
     console.error(`${TAG} FAIL:\n  ${problems.join('\n  ')}\n`);
     process.exit(1);
   }
   console.log(
-    `${TAG} OK：mp-alipay 产物 ${axmlFiles.length} 个 .axml + ${jsFiles.length} 个 .js + 页面 .json（defaultTitle）零竞品字样泄漏，源码零字典直渲染`
+    `${TAG} OK：mp-alipay 产物 ${axmlFiles.length} 个 .axml + ${jsFiles.length} 个 .js + 页面 .json（defaultTitle）零竞品字样泄漏，源码 ${sourceFiles.length} 文件脚本+模板+标题零泄漏`
   );
 }
 

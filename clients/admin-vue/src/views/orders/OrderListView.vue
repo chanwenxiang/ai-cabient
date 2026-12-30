@@ -1238,6 +1238,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictLabel, dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -1335,6 +1336,8 @@ const hideZeroOrders = ref(readHideZeroPreference());
 /** 本屏因「隐藏零元单」而被挡掉的笔数，仅用于空态解释 */
 const hiddenZeroCount = ref(0);
 const focusOrderId = ref('');
+let openedFocusOrderId = '';
+const appliedExportQuery = ref('');
 
 const orderEmptyText = computed(() => {
   if (statusTab.value === 'PENDING' && overdueOnly.value) return '无超时未付订单';
@@ -1366,6 +1369,10 @@ const crud = useCrudTable<OrderRow>({
     } else if (status.value) {
       q.set('status', status.value);
     }
+    const exportQ = new URLSearchParams(q);
+    exportQ.delete('page');
+    exportQ.delete('size');
+    appliedExportQuery.value = exportQ.toString();
     const data = await api.request<PageResult<OpenApiOrderReadModelAdmin>>(
       AdminEndpoints.ordersList(q),
       'GET'
@@ -1382,6 +1389,7 @@ const crud = useCrudTable<OrderRow>({
 
 const { onExport: exportSelectedCsv } = useListCsv({
   filePrefix: '订单',
+  scope: () => ({ total: crud.total, selected: crud.hasSelection }),
   headers: [
     '订单号',
     '会话',
@@ -1408,7 +1416,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
       row.orderId,
       row.sessionId,
       enrichedUserDisplay(row).primary,
-      row.userPhone || '',
+      (row.userPhone || '').replace(/(\d{3})\d{4}(\d{4})/, '$1****$2'),
       row.userId,
       enrichedNameDisplay(row.deviceDisplayName, row.deviceName, row.deviceId).primary,
       enrichedNameDisplay(row.merchantDisplayName, row.merchantName, row.merchantId).primary,
@@ -1462,33 +1470,26 @@ async function probeHiddenZeroOrders(base: URLSearchParams): Promise<number> {
 }
 
 async function onExportMode(mode: string) {
-  const selected = crud.pickSelected(crud.items);
-  // 🔴 有勾选就导勾选：原判据 `selected.length < crud.items.length` 在「全选本页」时落空，
-  // 按钮写着「导出选中 (N)」却走服务端全量导出（页头 HelpTip 承诺勾选=前端导出）
-  if (mode === 'orders' && selected.length) {
+  // 🔴 判据必须是 hasSelection：pickSelected 空选返回整页，拿它判「有勾选」
+  // 会让无勾选也只导当前页、服务端全量永远走不到（截断导出）；全选本页则导勾选。
+  if (mode === 'orders' && crud.hasSelection) {
     exportSelectedCsv();
     return;
   }
-  if (mode === 'lines' && selected.length) {
+  if (mode === 'lines' && crud.hasSelection) {
     ElMessage.warning('按商品行导出暂不支持只导勾选，本次导出当前筛选全量');
   }
   try {
-    const q = new URLSearchParams();
-    appendOrderFilters(q);
-    if (overdueOnly.value && statusTab.value === 'PENDING') {
-      // 与列表同口径：导出接口已支持 overdue，不再导出全部待支付冒充超时未付
-      q.set('status', 'PENDING');
-      q.set('overdue', '1');
-    } else if (status.value) {
-      q.set('status', status.value);
-    }
+    // 导出只认已生效筛选快照，不读未点查询的关键词/渠道/时间活值
+    const q = new URLSearchParams(appliedExportQuery.value);
     q.set('mode', mode === 'lines' ? 'lines' : 'orders');
     const qs = q.toString();
-    await downloadAuthFile(
-      AdminEndpoints.ordersExport(qs),
-      csvFileName(mode === 'lines' ? '订单商品行' : '订单')
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.ordersExport(qs),
+        csvFileName(mode === 'lines' ? '订单商品行' : '订单')
+      )
     );
-    ElMessage.success('已导出');
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') {
       ElMessage.error(e instanceof Error ? e.message : '导出失败');
@@ -2461,6 +2462,7 @@ function reset() {
   hideZeroOrders.value = true;
   persistHideZeroPreference(true);
   focusOrderId.value = '';
+  openedFocusOrderId = '';
   syncRouteQuery();
   void crud.search();
 }
@@ -2540,9 +2542,18 @@ function syncHideZeroFromRoute(changed: boolean): boolean {
 }
 
 function syncFocusOrderFromRoute(changed: boolean): boolean {
-  if (typeof route.query.orderId === 'string') {
-    if (route.query.orderId === focusOrderId.value) return changed;
-    focusOrderId.value = route.query.orderId;
+  if (typeof route.query.orderId === 'string' && route.query.orderId) {
+    const oid = route.query.orderId;
+    if (oid === focusOrderId.value && keyword.value === oid) return changed;
+    focusOrderId.value = oid;
+    // 深链必须落到当前记录：列表按订单号关键词筛选，并清掉会把该单挡住的状态/渠道/时间/零元过滤
+    keyword.value = oid;
+    status.value = '';
+    statusTab.value = 'ALL';
+    payChannel.value = '';
+    createdRange.value = null;
+    overdueOnly.value = false;
+    hideZeroOrders.value = false;
     return true;
   }
   if (!focusOrderId.value) return changed;
@@ -2563,16 +2574,10 @@ function applyRouteQuery() {
 
 async function maybeOpenFocusedOrder(rows: OrderSummary[]) {
   const oid = focusOrderId.value.trim();
-  if (!oid) return;
-  // 深链 focus 一次性消费：清内存值还不够——URL 里 orderId 还在，onActivated/
-  // watch 重新 applyRouteQuery 会把它灌回来，切回本页就自动重开详情抽屉。
-  // 消费时同步把 orderId 从 URL 摘掉，下一次深链带新 orderId 仍可定位。
-  focusOrderId.value = '';
-  if (typeof route.query.orderId === 'string') {
-    const query = { ...route.query };
-    delete query.orderId;
-    void router.replace({ query });
-  }
+  if (!oid || oid === openedFocusOrderId) return;
+  // 同一深链只自动开一次详情（翻页/刷新不重开）；URL 与列表关键词保留，
+  // 刷新后仍定位到该单，不再打开全部数据。
+  openedFocusOrderId = oid;
   const hit = rows.find((r) => r.orderId === oid);
   if (hit) {
     await openDetail(hit);

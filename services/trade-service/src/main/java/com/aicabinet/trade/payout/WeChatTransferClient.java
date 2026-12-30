@@ -465,7 +465,10 @@ public class WeChatTransferClient {
         String state = resp.path("state").asText(null);
         String billNo = resp.path("transfer_bill_no").asText(null);
         String failReason = resp.path("fail_reason").asText(null);
-        return new TransferResponse(state, billNo, failReason, resp.toString());
+        Long amountCents = resp.path("transfer_amount").isNumber()
+                ? resp.path("transfer_amount").asLong() : null;
+        String openid = resp.path("openid").asText(null);
+        return new TransferResponse(state, billNo, failReason, resp.toString(), amountCents, openid);
     }
 
     private Map<String, String> report(String type, String content) {
@@ -483,7 +486,12 @@ public class WeChatTransferClient {
      * 其余一律 {@link #isPending()} —— 未知/缺失 state 按「结果未定」处理（MA-409）。
      */
     public record TransferResponse(String state, String transferBillNo, String failReason,
-                                    String rawResponse) {
+                                    String rawResponse, Long transferAmountCents, String openid) {
+        /** 兼容构造：建单应答等无金额/收款人场景为 null。 */
+        public TransferResponse(String state, String transferBillNo, String failReason,
+                                String rawResponse) {
+            this(state, transferBillNo, failReason, rawResponse, null, null);
+        }
         public boolean isSuccess() {
             return isSuccessState(state);
         }

@@ -253,6 +253,14 @@ const BASE_NAV: NavItem[] = [
     keywords: ['仓储履约', '月结', '月结单', '台账', 'close-sheet']
   },
   {
+    path: '/warehouse/inbound-adjustments',
+    title: '入库调整单',
+    group: '补货与仓储',
+    perm: 'ops:warehouse:list',
+    keywords: ['仓储履约', '入库', '调整单', '审批', 'inbound-adjustments'],
+    searchKeywordQuery: true
+  },
+  {
     path: '/warehouse/claims',
     title: '待索赔台账',
     group: '补货与仓储',
@@ -534,6 +542,19 @@ const BASE_NAV: NavItem[] = [
     group: '数据报表',
     perm: 'ops:marketing-roi:view',
     keywords: ['增长风控', '活动', 'ROI', '营销', '核销', 'marketing-roi']
+  },
+  {
+    path: '/growth-reports',
+    title: '增长报表',
+    group: '数据报表',
+    // 五 tab 各认各的后端权限（积分/营销报表/用户分析/争议），任一菜单级权限可进，页内按权限显隐 tab
+    perms: [
+      'ops:points:list',
+      'ops:marketing-roi:view',
+      'ops:user-analysis:view',
+      'ops:dispute:satisfaction'
+    ],
+    keywords: ['增长风控', '积分负债', '增长成本', '漏斗', '召回', '满意度', 'growth-reports']
   },
 
   {

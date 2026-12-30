@@ -341,11 +341,16 @@ public class MqttEventListener implements MqttCallbackExtended {
 
     /**
      * 审计 P2-12：body.deviceId 与 topic 来源不符时丢弃事件（对齐 {@link #handleDoorEvent} 的口径）。
-     * topic 来源解析不出（"unknown"）时保持旧行为放行——ACL 已把设备限定在 {@code cabinet/<自身>/#}。
+     * topic 来源解析不出（"unknown"）时 fail-closed 丢弃（中危：旧放行口径已废弃，
+     * 不靠 ACL 假设兜底；与 handleDoorEvent 同口径）。
      */
     private static boolean rejectDeviceIdMismatch(String topic, JsonNode node, String topicDeviceId, String kind) {
         String bodyDeviceId = node.path("deviceId").asText("");
-        if (bodyDeviceId.isBlank() || "unknown".equals(topicDeviceId) || bodyDeviceId.equals(topicDeviceId)) {
+        if ("unknown".equals(topicDeviceId)) {
+            log.warn("{} event unknown topic device dropped topic={}", kind, topic);
+            return true;
+        }
+        if (bodyDeviceId.isBlank() || bodyDeviceId.equals(topicDeviceId)) {
             return false;
         }
         log.warn("{} event deviceId mismatch topic={} body={} — dropped", kind, topicDeviceId, bodyDeviceId);
@@ -442,8 +447,13 @@ public class MqttEventListener implements MqttCallbackExtended {
         String topicDeviceId = extractDeviceId(topic);
         String bodyDeviceId = textOrNull(node, "deviceId");
         String deviceId = topicDeviceId;
+        if ("unknown".equals(topicDeviceId)) {
+            log.warn("door event unknown topic device dropped topic={}", topic);
+            acknowledgeMessage(topic, message);
+            return;
+        }
         if (bodyDeviceId != null && !bodyDeviceId.isBlank()) {
-            if (!"unknown".equals(topicDeviceId) && !bodyDeviceId.equals(topicDeviceId)) {
+            if (!bodyDeviceId.equals(topicDeviceId)) {
                 log.warn("door event deviceId mismatch topic={} body={} session={}",
                         topicDeviceId, bodyDeviceId, node.path("sessionId").asText(null));
                 acknowledgeMessage(topic, message);
@@ -572,10 +582,10 @@ public class MqttEventListener implements MqttCallbackExtended {
             t = shareParts.length >= 3 ? shareParts[2] : t;
         }
         String[] parts = t.split("/");
-        if (parts.length >= 2 && "cabinet".equals(parts[0])) {
+        if (parts.length >= 2 && "cabinet".equals(parts[0]) && !parts[1].isBlank()) {
             return parts[1];
         }
-        return parts.length >= 2 ? parts[1] : "unknown";
+        return "unknown";
     }
 
     @Override

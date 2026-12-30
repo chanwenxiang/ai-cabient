@@ -98,6 +98,49 @@ class MerchantInventoryPortalServiceTest {
     }
 
     @Test
+    void listReplenishmentTasks_assignedOpenTaskVisibleWhenFieldPackScopeEmpty() {
+        // FIELD 包范围为空（货柜收窄/单商户未开包）时，指派给当前账号、柜机在
+        // 商户范围内的待执行任务（含跨日未完成）仍可见；跨商户与已完成不并入。
+        when(merchantFeaturePackService.allowedDeviceIdsForPack(9L, MerchantFeaturePacks.FIELD))
+                .thenReturn(Set.of());
+        when(merchantFeaturePackService.merchantScopedDeviceIds(9L))
+                .thenReturn(Set.of("CAB-MINE"));
+        com.aicabinet.trade.domain.ReplenishmentTask mine =
+                new com.aicabinet.trade.domain.ReplenishmentTask();
+        mine.setTaskId(101L);
+        mine.setDeviceId("CAB-MINE");
+        mine.setStatus("PENDING");
+        mine.setAssigneeUserId(9L);
+        mine.setCreatedAt(java.time.Instant.now().minusSeconds(86400));
+        com.aicabinet.trade.domain.ReplenishmentTask foreign =
+                new com.aicabinet.trade.domain.ReplenishmentTask();
+        foreign.setTaskId(102L);
+        foreign.setDeviceId("CAB-OTHER");
+        foreign.setStatus("PENDING");
+        foreign.setAssigneeUserId(9L);
+        foreign.setCreatedAt(java.time.Instant.now());
+        com.aicabinet.trade.domain.ReplenishmentTask done =
+                new com.aicabinet.trade.domain.ReplenishmentTask();
+        done.setTaskId(103L);
+        done.setDeviceId("CAB-MINE");
+        done.setStatus("COMPLETED");
+        done.setAssigneeUserId(9L);
+        done.setCreatedAt(java.time.Instant.now());
+        when(replenishmentTaskRepository.findByStatusIn(
+                List.of("PENDING", "IN_PROGRESS", "COMPLETED")))
+                .thenReturn(List.of(mine, foreign, done));
+        when(fileAttachmentService.countReplenishmentEvidenceByTaskIds(Set.of(101L)))
+                .thenReturn(java.util.Map.of());
+        when(replenishmentTaskLineRepository.findByTaskIdIn(Set.of(101L)))
+                .thenReturn(List.of());
+
+        var rows = service.listReplenishmentTasks(9L, null, null, 0, 100);
+
+        assertEquals(1, rows.size());
+        assertEquals(101L, rows.get(0).taskId());
+    }
+
+    @Test
     void haversineCheckInDistanceM_samePointIsNearZero() {
         DeviceInfo device = new DeviceInfo();
         device.setLatitude(31.2304);
@@ -271,18 +314,24 @@ class MerchantInventoryPortalServiceTest {
         com.aicabinet.trade.domain.WarehouseOutbound outbound = new com.aicabinet.trade.domain.WarehouseOutbound();
         outbound.setOutboundId(70L);
         outbound.setWarehouseId("WH-1");
-        when(outboundRepository.selectById(70L)).thenReturn(outbound);
+        // 主代码已改批量预取（selectBatchIds + selectList 按 outboundId/deviceId 分组），夹具同步
+        when(outboundRepository.selectBatchIds(java.util.Set.of(70L)))
+                .thenReturn(java.util.List.of(outbound));
         com.aicabinet.trade.domain.WarehouseOutboundLine pick = new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        pick.setOutboundId(70L);
+        pick.setDeviceId("EG-1");
         pick.setSkuId("100013");
         pick.setQuantity(26);
         pick.setHandoverStatus("PENDING");
         pick.setPicked(false);
         com.aicabinet.trade.domain.WarehouseOutboundLine cancelled = new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        cancelled.setOutboundId(70L);
+        cancelled.setDeviceId("EG-1");
         cancelled.setSkuId("100014");
         cancelled.setQuantity(4);
         cancelled.setHandoverStatus("CANCELLED");
         cancelled.setPicked(false);
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(70L, "EG-1"))
+        when(outboundLineRepository.selectList(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.List.of(pick, cancelled));
         com.aicabinet.trade.domain.SkuCatalog catalog = new com.aicabinet.trade.domain.SkuCatalog();
         catalog.setSkuId("100013");
@@ -352,18 +401,26 @@ class MerchantInventoryPortalServiceTest {
                 new com.aicabinet.trade.domain.WarehouseOutbound();
         ob2.setOutboundId(820L);
         ob2.setWarehouseId("WH-1");
-        when(outboundRepository.selectById(810L)).thenReturn(ob1);
-        when(outboundRepository.selectById(820L)).thenReturn(ob2);
+        when(outboundRepository.selectBatchIds(java.util.Set.of(810L, 820L)))
+                .thenReturn(java.util.List.of(ob1, ob2));
         com.aicabinet.trade.domain.WarehouseOutboundLine line =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        line.setOutboundId(810L);
+        line.setDeviceId("EG-1");
         line.setSkuId("100013");
         line.setQuantity(2);
         line.setHandoverStatus("PENDING");
         line.setPicked(false);
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(810L, "EG-1"))
-                .thenReturn(java.util.List.of(line));
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(820L, "EG-1"))
-                .thenReturn(java.util.List.of(line));
+        com.aicabinet.trade.domain.WarehouseOutboundLine line2 =
+                new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        line2.setOutboundId(820L);
+        line2.setDeviceId("EG-1");
+        line2.setSkuId("100013");
+        line2.setQuantity(2);
+        line2.setHandoverStatus("PENDING");
+        line2.setPicked(false);
+        when(outboundLineRepository.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(line, line2));
         com.aicabinet.trade.domain.SkuCatalog catalog =
                 new com.aicabinet.trade.domain.SkuCatalog();
         catalog.setSkuId("100013");
@@ -411,24 +468,26 @@ class MerchantInventoryPortalServiceTest {
         com.aicabinet.trade.domain.WarehouseOutbound whB = new com.aicabinet.trade.domain.WarehouseOutbound();
         whB.setOutboundId(701L);
         whB.setWarehouseId("WH-B");
-        when(outboundRepository.selectById(700L)).thenReturn(whA);
-        when(outboundRepository.selectById(701L)).thenReturn(whB);
+        when(outboundRepository.selectBatchIds(java.util.Set.of(700L, 701L)))
+                .thenReturn(java.util.List.of(whA, whB));
         com.aicabinet.trade.domain.WarehouseOutboundLine lineA =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        lineA.setOutboundId(700L);
+        lineA.setDeviceId("EG-1");
         lineA.setSkuId("100013");
         lineA.setQuantity(2);
         lineA.setHandoverStatus("PENDING");
         lineA.setPicked(false);
         com.aicabinet.trade.domain.WarehouseOutboundLine lineB =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        lineB.setOutboundId(701L);
+        lineB.setDeviceId("EG-2");
         lineB.setSkuId("100013");
         lineB.setQuantity(24);
         lineB.setHandoverStatus("PENDING");
         lineB.setPicked(false);
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(700L, "EG-1"))
-                .thenReturn(java.util.List.of(lineA));
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(701L, "EG-2"))
-                .thenReturn(java.util.List.of(lineB));
+        when(outboundLineRepository.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(lineA, lineB));
         com.aicabinet.trade.domain.DeviceInfo d1 = new com.aicabinet.trade.domain.DeviceInfo();
         d1.setDeviceId("EG-1");
         d1.setDeviceName("一号柜");
@@ -483,29 +542,37 @@ class MerchantInventoryPortalServiceTest {
         t2.setStatus("IN_PROGRESS");
         when(replenishmentTaskRepository.findByStatusIn(java.util.List.of("PENDING", "IN_PROGRESS")))
                 .thenReturn(java.util.List.of(t1, t2));
-        com.aicabinet.trade.domain.WarehouseOutbound wh = new com.aicabinet.trade.domain.WarehouseOutbound();
-        wh.setWarehouseId("WH-1");
-        when(outboundRepository.selectById(810L)).thenReturn(wh);
-        when(outboundRepository.selectById(820L)).thenReturn(wh);
+        com.aicabinet.trade.domain.WarehouseOutbound wh1 = new com.aicabinet.trade.domain.WarehouseOutbound();
+        wh1.setOutboundId(810L);
+        wh1.setWarehouseId("WH-1");
+        com.aicabinet.trade.domain.WarehouseOutbound wh2 = new com.aicabinet.trade.domain.WarehouseOutbound();
+        wh2.setOutboundId(820L);
+        wh2.setWarehouseId("WH-1");
+        when(outboundRepository.selectBatchIds(java.util.Set.of(810L, 820L)))
+                .thenReturn(java.util.List.of(wh1, wh2));
         com.aicabinet.trade.domain.WarehouseOutboundLine lineA =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        lineA.setOutboundId(810L);
+        lineA.setDeviceId("EG-1");
         lineA.setSkuId("100014");
         lineA.setQuantity(3);
         lineA.setHandoverStatus("PENDING");
         com.aicabinet.trade.domain.WarehouseOutboundLine lineB =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        lineB.setOutboundId(820L);
+        lineB.setDeviceId("EG-1");
         lineB.setSkuId("100014");
         lineB.setQuantity(3);
         lineB.setHandoverStatus("PENDING");
         com.aicabinet.trade.domain.WarehouseOutboundLine lineC =
                 new com.aicabinet.trade.domain.WarehouseOutboundLine();
+        lineC.setOutboundId(810L);
+        lineC.setDeviceId("EG-1");
         lineC.setSkuId("100015");
         lineC.setQuantity(3);
         lineC.setHandoverStatus("PENDING");
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(810L, "EG-1"))
-                .thenReturn(java.util.List.of(lineA, lineC));
-        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(820L, "EG-1"))
-                .thenReturn(java.util.List.of(lineB));
+        when(outboundLineRepository.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(lineA, lineC, lineB));
         com.aicabinet.trade.domain.SkuCatalog catalog = new com.aicabinet.trade.domain.SkuCatalog();
         catalog.setSkuId("100014");
         catalog.setSkuName("加多宝凉茶植物饮料");

@@ -48,6 +48,19 @@ export function clearSession() {
   clearAuthStorage();
 }
 
+/**
+ * 401 跳登录必须带回跳深链（中危：此前 assign('/admin/login') 把当前页+筛选全丢，
+ * 重新登录落首页，运营找不到刚才那条记录）。redirect 口径与 router 守卫一致：
+ * SPA 内路径（剥 /admin 前缀）+ query，登录页 safeRedirectPath 再校验同源。
+ */
+export function redirectToLoginPreservingDeepLink() {
+  const { pathname, search } = globalThis.location;
+  if (pathname.includes('/login')) return;
+  const spaPath = pathname.replace(/^\/admin(?=\/|$)/, '') || '/dashboard';
+  const redirect = `${spaPath}${search || ''}`;
+  globalThis.location.assign(`/admin/login?redirect=${encodeURIComponent(redirect)}`);
+}
+
 /** Cookie 会话或 Bearer：统一鉴权头（写操作必须带 X-Requested-With）。 */
 export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = {
@@ -99,9 +112,7 @@ export const api = new ApiClient({
   clearSession,
   onUnauthorized: () => {
     if (loggingOut) return;
-    if (!globalThis.location.pathname.includes('/login')) {
-      globalThis.location.assign('/admin/login');
-    }
+    redirectToLoginPreservingDeepLink();
   }
 });
 
@@ -214,9 +225,7 @@ export async function postJsonKeepErrorData<T = unknown>(
     if (outcome.kind === 'ok') return postJsonKeepErrorData<T>(path, body, true);
     if (outcome.kind === 'invalid') {
       clearSession();
-      if (!globalThis.location.pathname.includes('/login')) {
-        globalThis.location.assign('/admin/login');
-      }
+      redirectToLoginPreservingDeepLink();
       throw new Error(json.message || '登录已失效');
     }
     throw new Error(json.message || '请先登录');
@@ -304,18 +313,14 @@ async function downloadAuthFileWithSignal(
       return downloadAuthFileWithSignal(path, fallbackName, true, controller);
     if (outcome.kind === 'invalid') {
       clearSession();
-      if (!globalThis.location.pathname.includes('/login')) {
-        globalThis.location.assign('/admin/login');
-      }
+      redirectToLoginPreservingDeepLink();
       throw new Error('登录已失效');
     }
     throw new Error('下载失败，请稍后重试');
   }
   if (res.status === 401) {
     clearSession();
-    if (!globalThis.location.pathname.includes('/login')) {
-      globalThis.location.assign('/admin/login');
-    }
+    redirectToLoginPreservingDeepLink();
     throw new Error('登录已失效');
   }
   if (res.status === 403) {

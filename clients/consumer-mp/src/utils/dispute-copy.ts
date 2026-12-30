@@ -215,6 +215,64 @@ export function consumerDisputeStatusLabel(
   return displayLabel('dispute_status', ticket?.status);
 }
 
+export interface DisputeWithdrawCopy {
+  canWithdraw: boolean;
+  paid: boolean;
+  chargeAmountCents: number;
+  /** 不可撤回时的说明（canWithdraw=false 时展示）；可撤回时为空 */
+  hint: string;
+  title: string;
+  content: string;
+  confirmText: string;
+}
+
+/**
+ * 消费者撤回争议入口/二次确认文案（口径与后端 billPaid 同源，前端不自行判已付）：
+ * 已付撤回不动钱；未付撤回即确认账单扣款，确认框必须明示金额与后果。
+ * billPaid 缺失/null（旧后端或无确认清单）一律不给入口，避免误导零扣款撤回。
+ * 非 OPEN 返回 null（不展示撤回区）。
+ */
+export function disputeWithdrawCopy(
+  ticket?: Pick<DisputeTicketDto, 'status' | 'billPaid' | 'withdrawChargeAmountCents'> | null
+): DisputeWithdrawCopy | null {
+  if (!ticket || (ticket.status || '').toUpperCase() !== 'OPEN') return null;
+  const charge = Number(ticket.withdrawChargeAmountCents ?? 0);
+  const chargeAmountCents = Number.isFinite(charge) ? Math.max(0, Math.trunc(charge)) : 0;
+  if (ticket.billPaid === true) {
+    return {
+      canWithdraw: true,
+      paid: true,
+      chargeAmountCents: 0,
+      hint: '',
+      title: '撤回争议',
+      content: '撤回后争议将结案，维持原账单，不会再扣款或退款。确定撤回吗？',
+      confirmText: '确认撤回'
+    };
+  }
+  if (ticket.billPaid === false && chargeAmountCents > 0) {
+    return {
+      canWithdraw: true,
+      paid: false,
+      chargeAmountCents,
+      hint: '',
+      title: '撤回争议并确认账单',
+      content:
+        `本单尚未付款。撤回即确认账单，将扣款 ${fmtMoney(chargeAmountCents)}` +
+        '（如有会员/优惠抵扣，实扣以账单为准），争议随即结案。确定撤回并扣款吗？',
+      confirmText: '确认撤回并扣款'
+    };
+  }
+  return {
+    canWithdraw: false,
+    paid: false,
+    chargeAmountCents: 0,
+    hint: '本单暂不能自助撤回，请等待客服核实处理；如需帮助可联系客服。',
+    title: '撤回争议',
+    content: '',
+    confirmText: '确认撤回'
+  };
+}
+
 /** 消费者提交申诉/退款失败时的友好文案（覆盖后端 409 等冲突提示） */
 export function consumerAppealErrorMessage(error: unknown, fallback = '提交失败'): string {
   let raw = '';
@@ -236,4 +294,14 @@ export function consumerAppealErrorMessage(error: unknown, fallback = '提交失
   }
   if (/[\u4e00-\u9fff]/.test(msg)) return msg;
   return fallback;
+}
+
+/** 争议补充证据入口：仅本人 OPEN 工单可补充，结案后关闭。 */
+export function canSupplementDispute(status?: string | null): boolean {
+  return String(status || '').toUpperCase() === 'OPEN';
+}
+
+/** 补充证据剩余可加张数：总量（含已有附图）上限 5，不为负。 */
+export function supplementEvidenceRemain(existingCount: number, pendingCount: number): number {
+  return Math.max(0, 5 - (existingCount || 0) - (pendingCount || 0));
 }

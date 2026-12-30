@@ -7,7 +7,7 @@
  */
 import { writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createSandbox, expectGreen, expectRed } from './lib/gate-sandbox.mjs';
+import { createSandbox, expectGreen, expectRed, runGateWithEnv } from './lib/gate-sandbox.mjs';
 
 const TAG = '[check-replenishment-checkin-contract.test]';
 /** 门禁读取的全部文件名（从其常量段抄录；路径由沙箱按名自动寻径） */
@@ -52,6 +52,17 @@ try {
   src = src.replace(anchor, 'return !STATUS_COMPLETED.equals(status);');
   writeFileSync(svcFile, src);
   await expectRed('check-replenishment-checkin-contract.mjs', sb.root, '黑名单写法');
+  checks++;
+
+  // 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得把违规洗绿
+  const envR = await runGateWithEnv('check-replenishment-checkin-contract.mjs', sb.root, {
+    GATE_ROOT: sb.root + '/__decoy_missing__'
+  });
+  if (envR.status !== 1 || !(envR.stderr || '').includes('黑名单写法')) {
+    throw new Error(
+      `旧 GATE_ROOT 不得改扫描根（应仍红并报黑名单写法）：exit=${envR.status} ${envR.stderr || ''}`
+    );
+  }
   checks++;
 
   // 2026-12-14 CB-104：prep-list 已迁移到「生成=DRAFT 备货单、锁定才建任务」；

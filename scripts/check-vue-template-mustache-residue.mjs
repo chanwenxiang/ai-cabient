@@ -9,7 +9,7 @@
  *
  * 判据（纯静态、零白名单）：
  *   1. 扫 admin / consumer-mp / merchant-mp 三端 src 下全部 .vue 的
- *      <template> 段 + alipay-mp-shell 全部 .axml（整文件即模板）；
+ *      <template> 段（整文件即模板）；
  *   2. 文本节点里出现未配对的 `}}` ⇒ 红（残留尾巴）；
  *   3. `{{` 未闭合、空插值 `{{}}` / `{{ }}`、插值内孤立单 `}` ⇒ 红；
  *   4. AXML 属性值里的 `{{…}}` 是合法绑定，只判其配平；Vue 属性值里的
@@ -36,8 +36,7 @@ const TAG = '[check-vue-template-mustache-residue]';
 export const SCAN_AREAS = [
   { dir: 'clients/admin-vue/src', ext: '.vue', minFiles: 100 },
   { dir: 'clients/consumer-mp/src', ext: '.vue', minFiles: 30 },
-  { dir: 'clients/merchant-mp/src', ext: '.vue', minFiles: 40 },
-  { dir: 'clients/alipay-mp-shell', ext: '.axml', minFiles: 2 }
+  { dir: 'clients/merchant-mp/src', ext: '.vue', minFiles: 40 }
 ];
 export const MIN_TEMPLATES = 180;
 export const MIN_INTERPOLATIONS = 800;

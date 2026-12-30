@@ -34,4 +34,16 @@ function assert(cond, message) {
   assert(r.status === 0, `真实树应绿：${(r.stderr || '').slice(-300)}`);
 }
 
+// 4) 2026-12-30 gate-root-env-ban：旧 GATE_ROOT 指空树不得改扫描根（仍按固定仓根判绿）
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const { dirname, resolve } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const r = await runAsync(process.execPath, [resolve(dir, 'check-open-timeout-contract.mjs')], {
+    env: { ...process.env, GATE_ROOT: resolve(dir, '__decoy_missing__') }
+  });
+  assert(r.status === 0, `旧 GATE_ROOT 改根不得生效（应仍绿）：${(r.stderr || '').slice(-200)}`);
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

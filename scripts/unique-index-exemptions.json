@@ -1,1 +1,8 @@
-{}
+{
+  "V672__repair_dispute_fault_writeoff_idempotency.sql::uk_repair_ticket_creator_idempotency_key": {
+    "why": "V672 已在本地容器执行、不改文件免 checksum 不一致；created_by 可空且不在谓词内的定义已被前向迁移 V674 取代（DROP 后按 WHERE created_by IS NOT NULL AND idempotency_key IS NOT NULL 重建同名索引），测试服按 V672→V674 顺序执行终态为收窄谓词。NULL 主体带键行不防重为已知残留，待后端确认带键主体必填后补 CHECK 收口，见 V674 头注释。"
+  },
+  "V672__repair_dispute_fault_writeoff_idempotency.sql::uk_device_fault_report_user_idempotency_key": {
+    "why": "V672 已在本地容器执行、不改文件免 checksum 不一致；user_id 可空且不在谓词内的定义已被前向迁移 V674 取代（DROP 后按 WHERE user_id IS NOT NULL AND idempotency_key IS NOT NULL 重建同名索引），测试服按 V672→V674 顺序执行终态为收窄谓词。NULL 主体带键行不防重为已知残留，待后端确认带键主体必填/无匿名带键路径后补 CHECK 收口，见 V674 头注释。"
+  }
+}

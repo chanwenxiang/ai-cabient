@@ -973,11 +973,11 @@ const crud = useCrudTable<OpsException>({
     }
     await refreshStatusCounts();
     return data;
-  },
+  }
   // 排序走壳内「升/降序」工具条（全站无表头箭头）。异常编号 = BizIds 13 位毫秒 + 9 位随机，
   // 定长纯数字 ⇒ 编号序即发生时间序；默认降序对齐后端 findFiltered 的 createdAt desc，
   // 否则本页会把最新一条压到最下（2026-10-21 真机反馈「异常中心没按时间排」）。
-  sort: { prop: 'exceptionId', mode: 'local', defaultDir: 'desc' }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const pageOverdueCount = computed(() => crud.items.filter((r) => r.slaOverdue).length);

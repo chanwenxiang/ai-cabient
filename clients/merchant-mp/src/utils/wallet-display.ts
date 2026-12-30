@@ -117,10 +117,10 @@ export function withdrawExpectedNetCents(
   return validNetCents(amountCents, feeCents);
 }
 
-/** 批次2 提现撤回可见性：仅商户钱包待审核单（线长提现无撤回端点）。 */
+/** 提现撤回可见性：商户/线长钱包待审核单均可撤回（后端同构校验）。 */
 export function canWithdrawMerchantWithdraw(role: string, status?: string | null): boolean {
   return (
-    role === 'merchant' &&
+    (role === 'merchant' || role === 'line') &&
     String(status || '')
       .trim()
       .toUpperCase() === 'PENDING_REVIEW'

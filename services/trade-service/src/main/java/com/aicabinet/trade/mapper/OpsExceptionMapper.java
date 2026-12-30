@@ -253,6 +253,37 @@ public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
     }
 
     /**
+     * 中危20 KPI 口径：按类型+标题前缀计数（自动锁机卡标题前缀
+     * OpsExceptionService.OFFLINE_AUTO_LOCK_TITLE；此前 autoLockCount 统计全部
+     * DEVICE_FAULT 含消费者报修，名实不符）。
+     */
+    default long countByTypeAndTitlePrefixAndCreatedAtBetween(
+            String exceptionType, String titlePrefix, Instant start, Instant end) {
+        Long c = selectCount(Wrappers.<OpsException>lambdaQuery()
+                .eq(OpsException::getExceptionType, exceptionType)
+                .likeRight(OpsException::getTitle, titlePrefix)
+                .ge(OpsException::getCreatedAt, start)
+                .lt(OpsException::getCreatedAt, end));
+        return c == null ? 0 : c;
+    }
+
+    /** 同上口径的平均解决时长（小时）；无已解决样本返回 null。 */
+    default Double avgResolutionHoursByTypeAndTitlePrefixAndCreatedAtBetween(
+            String exceptionType, String titlePrefix, Instant start, Instant end) {
+        List<Object> rows = selectObjs(Wrappers.<OpsException>query()
+                .select("AVG(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 3600.0)")
+                .eq("exception_type", exceptionType)
+                .likeRight("title", titlePrefix)
+                .ge("created_at", start)
+                .lt("created_at", end)
+                .isNotNull("resolved_at"));
+        if (rows == null || rows.isEmpty() || rows.get(0) == null) {
+            return null;
+        }
+        return ((Number) rows.get(0)).doubleValue();
+    }
+
+    /**
      * CB-018 ②：与日窗 [windowStart, windowEnd) 相交的离线区间（半开 [created_at, resolved_at)；
      * resolved_at 为 null 表示仍在离线中，视为右端开放）。裁剪到窗口由调用方完成。
      */

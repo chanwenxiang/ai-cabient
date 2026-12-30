@@ -543,7 +543,8 @@ public class ReplenishmentService {
     /**
      * 补货页 KPI：pendingTaskCount 按设备范围下推（null=全局不限，空集=0），
      * 状态集与履约列表 status=OPEN / 工作台计数共用 OPEN_STATUSES 单源。
-     * fulfilled/plannedRoutes 仍为全量口径（路线无设备归属列，未在本批收窄）。
+     * fulfilled 按 deviceIds 收窄；plannedRoutes 经任务 route_id 反查范围内路线再计数
+     *（null=全局，空集=0）。
      */
     @Transactional(readOnly = true)
     public ReplenishmentOpsSummaryDto opsSummary(java.util.Collection<String> deviceIds) {
@@ -552,10 +553,32 @@ public class ReplenishmentService {
                 : deviceIds.isEmpty() ? 0L
                 : taskRepository.countByStatusInAndDeviceIdIn(
                         ReplenishmentTaskMapper.OPEN_STATUSES, deviceIds);
-        long fulfilled = taskRepository.countByStatusIn(List.of(STATUS_COMPLETED));
-        Long planned = routeRepository.selectCount(Wrappers.<ReplenishmentRoute>lambdaQuery()
-                .in(ReplenishmentRoute::getStatus, PLANNED, STATUS_IN_PROGRESS));
-        long plannedRoutes = planned == null ? 0 : planned;
+        // 中危：运营汇总三项同范围——fulfilled/plannedRoutes 此前恒全量，范围账号
+        // 看到全平台完成数/路线数与 pending 口径不一致且泄漏他商户规模。
+        long fulfilled = deviceIds == null
+                ? taskRepository.countByStatusIn(List.of(STATUS_COMPLETED))
+                : deviceIds.isEmpty() ? 0L
+                : taskRepository.countByStatusInAndDeviceIdIn(
+                        List.of(STATUS_COMPLETED), deviceIds);
+        long plannedRoutes;
+        if (deviceIds == null) {
+            Long planned = routeRepository.selectCount(Wrappers.<ReplenishmentRoute>lambdaQuery()
+                    .in(ReplenishmentRoute::getStatus, PLANNED, STATUS_IN_PROGRESS));
+            plannedRoutes = planned == null ? 0 : planned;
+        } else if (deviceIds.isEmpty()) {
+            plannedRoutes = 0L;
+        } else {
+            java.util.Collection<Long> scopedRouteIds =
+                    taskRepository.findDistinctRouteIdsByDeviceIds(deviceIds);
+            if (scopedRouteIds == null || scopedRouteIds.isEmpty()) {
+                plannedRoutes = 0L;
+            } else {
+                Long planned = routeRepository.selectCount(Wrappers.<ReplenishmentRoute>lambdaQuery()
+                        .in(ReplenishmentRoute::getRouteId, scopedRouteIds)
+                        .in(ReplenishmentRoute::getStatus, PLANNED, STATUS_IN_PROGRESS));
+                plannedRoutes = planned == null ? 0 : planned;
+            }
+        }
         // 要货申请已下线（V346）：字段保留以稳定 API 形状，恒为 0
         long pendingRequests = 0L;
         return new ReplenishmentOpsSummaryDto(pending, fulfilled, plannedRoutes, pendingRequests);
@@ -674,7 +697,12 @@ public class ReplenishmentService {
         }
     }
 
-    private void generateLinesForTask(ReplenishmentTask task, Long outboundId) {
+    private void generateLinesForTask(ReplenishmentTask staleTask, Long outboundId) {
+        // 高危10：先锁任务行再判「已有未应用行」——旧实现无锁 check-then-insert，
+        // 并发两次发运/建单事件都查到空行、双双生成明细（数量翻倍）。行锁使第二笔
+        // 等第一笔提交后重读，届时能看到已生成行并跳过；状态判据也以锁后最新行为准。
+        ReplenishmentTask task = taskRepository.findByIdForUpdate(staleTask.getTaskId())
+                .orElse(staleTask);
         // R20 P2-1（2026-11-12）：终态一律不复活。旧判据只挡 COMPLETED，于是已被运营
         // 「按空任务取消」的任务会在发运事件到达时被重新生成明细并打回 IN_PROGRESS ——
         // 取消是运营解冻柜机（status=IN_PROGRESS 且 check_in_at≠null 即冻结售卖）的正规手段，
@@ -916,6 +944,15 @@ public class ReplenishmentService {
         // 小程序数量却能加到 9）。货道柜有 validateRestockLine/自动分配截断两层钳制，
         // 开门柜此前提交与生成两层都不设限，这是缺口不是设计。
         if (deviceSlotService.isDoorCabinet(task.getDeviceId())) {
+            // 中危：容量闸并发——只锁本任务时同柜两任务可同时读到同一 room 并双双提交
+            // 越容量。加设备级容量锁串行化「读 headroom + 落任务行」，锁延后到事务
+            // 完成再释放（unlockAfterTransaction），第二笔在第一笔提交后重读。
+            String capacityLockKey = "replenishment:capacity:" + task.getDeviceId();
+            if (!distributedLockService.tryLock(capacityLockKey, 60, 5)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "补货容量校验中，请稍后重试");
+            }
+            distributedLockService.unlockAfterTransaction(capacityLockKey,
+                    distributedLockService.startHeartbeat(capacityLockKey, 60));
             assertDoorCabinetHeadroom(task, request);
         }
         // 2026-12-23 P0：补货清单不得凭空追加商品/放大数量——RESTOCK 必须受本任务出库单按 SKU 限额约束
@@ -1033,8 +1070,8 @@ public class ReplenishmentService {
 
     /**
      * 开门柜提交数量台账封顶（2026-10-28）：口径见 {@link #doorCabinetHeadroomBySku}，
-     * 同 SKU 多行（多批次）按合计校验。并发口子：submitTaskLines 只锁任务不锁设备，两任务并发提交
-     * 同一 SKU 理论可合计越界；商户端单操作员场景下窗口极小，完成链入库仍以实际清点为准。
+     * 同 SKU 多行（多批次）按合计校验。并发由 doSubmitTaskLines 的设备级容量锁串行化
+     * （锁延后到事务完成释放）；完成链入库仍以实际清点为准。
      */
     private void assertDoorCabinetHeadroom(ReplenishmentTask task, SubmitReplenishmentLinesRequest request) {
         if (request.lines() == null || request.lines().isEmpty()) {
@@ -1314,10 +1351,11 @@ public class ReplenishmentService {
         }
         for (DeviceSkuInventory inv : inventoryRepository.findByIdDeviceId(deviceId)) {
             if (skuIds.contains(inv.getSkuId())) {
-                inv.setLastRestockQty(inv.getQuantity());
-                // 复合主键实体禁 updateById（Invalid bound statement）——wrapper 更新
-                inventoryRepository.update(inv, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                // 中危：只 set 快照列——整实体 update 会把读时旧 quantity/capacity
+                // 覆盖并发写入。复合主键实体禁 updateById，wrapper 定向更新。
+                inventoryRepository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
                         .<DeviceSkuInventory>lambdaUpdate()
+                        .set(DeviceSkuInventory::getLastRestockQty, inv.getQuantity())
                         .eq(DeviceSkuInventory::getDeviceId, deviceId)
                         .eq(DeviceSkuInventory::getSkuId, inv.getSkuId()));
             }
@@ -2102,12 +2140,15 @@ public class ReplenishmentService {
         if (STATUS_COMPLETED.equals(task.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_TASK_ALREADY_COMPLETED);
         }
-        if (!alreadyCancelled) {
-            assertTaskCancellableEmpty(task);
-        }
+        // 已取消任务的脏出库收口同样过上架闸：本任务/同出库同柜兄弟任务已有
+        // 已应用明细时回滚出库会把已上架货再回仓造假账，必须 fail-closed。
+        assertTaskCancellableEmpty(task);
         if (task.getOutboundId() != null) {
-            warehouseService.cancelUnreceivedOutboundForDevice(task.getOutboundId(), task.getDeviceId(), operatorId);
-        }
+            // 未上架可取消回滚：已签收未上柜的出库行按实收量回仓（见 WarehouseService
+            // cancelOutboundForDeviceForUnappliedTask），不再因有明细/已签收取消不了。
+            warehouseService.cancelOutboundForDeviceForUnappliedTask(
+                    task.getOutboundId(), task.getDeviceId(), operatorId);
+        } 
         if (!alreadyCancelled) {
             task.setStatus(STATUS_CANCELLED);
             task = taskRepository.save(task);
@@ -2352,22 +2393,43 @@ public class ReplenishmentService {
     }
 
     private void cleanupOrphanOutboundsForTasks(Long operatorId, List<ReplenishmentTask> tasks) {
-        for (ReplenishmentTask task : tasks) {
+        // CONCURRENCY: 同 cancelOpenTasksOnRoute——任务逐条按 taskId 升序行锁重读后
+        // 再判/回收出库，与签到/上架串行，防回收与上架并发双写库存。
+        List<ReplenishmentTask> ordered = tasks.stream()
+                .sorted(java.util.Comparator.comparing(ReplenishmentTask::getTaskId))
+                .toList();
+        for (ReplenishmentTask snapshot : ordered) {
+            ReplenishmentTask task = requireTaskForUpdate(snapshot.getTaskId());
             if (task.getOutboundId() != null && !STATUS_COMPLETED.equals(task.getStatus())) {
-                warehouseService.cancelUnreceivedOutboundForDevice(
+                // 终态路线脏出库收口同过上架闸：已上架不回滚（报损/盘点处理），
+                // 未上架含已签收未上柜回仓，与单任务取消同口径。
+                assertTaskCancellableEmpty(task);
+                warehouseService.cancelOutboundForDeviceForUnappliedTask(
                         task.getOutboundId(), task.getDeviceId(), operatorId);
             }
         }
-    }
+    } 
 
     private void cancelOpenTasksOnRoute(Long operatorId, List<ReplenishmentTask> tasks) {
-        for (ReplenishmentTask task : tasks) {
+        // CONCURRENCY: 调用方 doCancelEmptyRoute 持 runWithRouteLock + 路线行 FOR UPDATE；
+        // 任务逐条按 taskId 升序 findByIdForUpdate 行锁重读后再判状态/已上架/取消，
+        // 与签到/上架（requireTaskForUpdate 同行锁）串行，防取消与上架并发双写库存。
+        List<ReplenishmentTask> ordered = tasks.stream()
+                .sorted(java.util.Comparator.comparing(ReplenishmentTask::getTaskId))
+                .toList();
+        for (ReplenishmentTask snapshot : ordered) {
+            ReplenishmentTask task = requireTaskForUpdate(snapshot.getTaskId());
             if (STATUS_COMPLETED.equals(task.getStatus())) {
                 continue;
             }
             if (STATUS_CANCELLED.equals(task.getStatus())) {
+                try {
+                    assertTaskCancellableEmpty(task);
+                } catch (ResponseStatusException ex) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_ROUTE_CANCEL_BLOCKED);
+                }
                 cancelTaskOutboundIfPresent(operatorId, task);
-            } else {
+            } else { 
                 try {
                     assertTaskCancellableEmpty(task);
                 } catch (ResponseStatusException ex) {
@@ -2385,19 +2447,48 @@ public class ReplenishmentService {
 
     private void cancelTaskOutboundIfPresent(Long operatorId, ReplenishmentTask task) {
         if (task.getOutboundId() != null) {
-            warehouseService.cancelUnreceivedOutboundForDevice(
+            // 调用方已过 assertTaskCancellableEmpty（已取消任务在路线取消内同样先过闸），
+            // 未上架含已签收未上柜一律回仓回滚，与单任务取消同口径。
+            warehouseService.cancelOutboundForDeviceForUnappliedTask(
                     task.getOutboundId(), task.getDeviceId(), operatorId);
         }
-    }
+    } 
 
     private void assertTaskCancellableEmpty(ReplenishmentTask task) {
-        // 已签到但尚未上架：允许取消以解除消费者冻柜（BUG-010）；已上架则禁止。
+        // 已签到但尚未上架：允许取消以解除消费者冻柜（BUG-010）；已上架则禁止，
+        // 已上架商品后续走报损/柜机盘点，不靠取消任务回滚库存真值。
         boolean hasApplied = taskLineRepository.findByTaskIdOrderByLineIdAsc(task.getTaskId()).stream()
                 .anyMatch(ReplenishmentTaskLine::isApplied);
         if (hasApplied) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_CANCEL_NOT_EMPTY);
         }
-    }
+        // 同出库单同柜的兄弟任务已上架：取消本任务会回滚共用出库行，
+        // 把兄弟任务已上架的货再回仓（柜内+仓内双计），同样禁止。
+        // 中危19：兄弟行必须 FOR UPDATE 行锁重读后再查 applied——此前普通读，
+        // 并发上架（持兄弟任务行锁写 applied）可穿透本闸；且 CANCELLED 兄弟
+        // 此前被跳过，已取消兄弟留有 applied 明细时回滚同样双计，一并阻断。
+        // 兄弟按 taskId 升序取锁与路线取消同序；与并发上架串行后 applied 必可见。
+        if (task.getOutboundId() != null) {
+            List<ReplenishmentTask> siblings = taskRepository.findByOutboundId(task.getOutboundId())
+                    .stream()
+                    .filter(sibling -> sibling != null && sibling.getTaskId() != null
+                            && !sibling.getTaskId().equals(task.getTaskId())
+                            && task.getDeviceId() != null
+                            && task.getDeviceId().equals(sibling.getDeviceId()))
+                    .sorted(java.util.Comparator.comparing(ReplenishmentTask::getTaskId))
+                    .toList();
+            for (ReplenishmentTask snapshot : siblings) {
+                ReplenishmentTask sibling = requireTaskForUpdate(snapshot.getTaskId());
+                boolean siblingApplied = taskLineRepository
+                        .findByTaskIdOrderByLineIdAsc(sibling.getTaskId()).stream()
+                        .anyMatch(ReplenishmentTaskLine::isApplied);
+                if (siblingApplied) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            ApiMessages.REPLENISHMENT_CANCEL_NOT_EMPTY);
+                }
+            }
+        }
+    } 
 
     /** 路线任务均终态时收口：全取消→CANCELLED；含完成→COMPLETED。 */
     private void finalizeRouteIfReady(Long routeId) {
@@ -2500,7 +2591,14 @@ public class ReplenishmentService {
 
     @Transactional
     public PullOffTaskDto ensurePullOffFromLot(String lotId) {
-        return toPullOffDto(inventoryLotService.ensureOpenPullOffTask(lotId));
+        return ensurePullOffFromLot(lotId, null);
+    }
+
+    /** @param allowedDeviceIds 运营数据范围（null=全局）；批次柜机范围外拒绝（中危22） */
+    @Transactional
+    public PullOffTaskDto ensurePullOffFromLot(String lotId,
+                                               java.util.Collection<String> allowedDeviceIds) {
+        return toPullOffDto(inventoryLotService.ensureOpenPullOffTask(lotId, allowedDeviceIds));
     }
 
 
@@ -2598,8 +2696,11 @@ public class ReplenishmentService {
         // 先按柜分组（只读查 deviceId；行锁与状态判据在逐柜事务内复核）
         Map<String, List<Long>> byDevice = new java.util.LinkedHashMap<>();
         Map<Long, String> missing = new java.util.HashMap<>();
+        // 批量点查（禁逐 id selectById N+1）；分组/缺失判定仍按入参序。
+        Map<Long, PullOffTask> pullById = pullOffTaskRepository.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(PullOffTask::getTaskId, p -> p, (a, b) -> a));
         for (Long id : ids) {
-            var pull = pullOffTaskRepository.selectById(id);
+            var pull = pullById.get(id);
             if (pull == null) {
                 missing.put(id, "临期告警不存在");
             } else {
@@ -2723,13 +2824,15 @@ public class ReplenishmentService {
         // available 被吃两次，真实出库时报「可用库存不足」；而清理只收空草稿，
         // 活跃路线的重复 DRAFT 不会被回收，缺口就此固化。
         // 只复用 notes=from-suggest: 开头的任务：手工建的补货任务可能是有意并行的另一条路线。
-        for (ReplenishmentTask active : taskRepository.findByDeviceIdAndStatusIn(
-                dev, List.of(STATUS_PENDING, STATUS_IN_PROGRESS))) {
+        var activeTasks = taskRepository.findByDeviceIdAndStatusIn(
+                dev, List.of(STATUS_PENDING, STATUS_IN_PROGRESS));
+        Map<Long, ReplenishmentRoute> activeRoutes = prefetchRoutes(activeTasks);
+        for (ReplenishmentTask active : activeTasks) {
             String notes = active.getNotes();
             if (notes == null || !notes.startsWith("from-suggest:")) {
                 continue;
             }
-            ReplenishmentRoute existing = routeRepository.selectById(active.getRouteId());
+            ReplenishmentRoute existing = activeRoutes.get(active.getRouteId());
             if (existing != null) {
                 log.info("createTaskFromSuggestion 复用既有任务 task={} route={} device={}",
                         active.getTaskId(), existing.getRouteId(), dev);
@@ -2775,6 +2878,11 @@ public class ReplenishmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, ApiMessages.REPLENISHMENT_WAREHOUSE_STOCK_INSUFFICIENT);
         }
         warehouseService.assertOutboundCoversRequest(outboundId, dev, skuQty);
+        // 高危7：必须回写 task.outbound_id 再生成明细——generateLinesFromOutbound 按
+        // outbound_id 反查任务，未回写时查不到本任务，明细永不生成（与临期/要货两条
+        // 同族链路一致：先 setOutboundId+save，再 generate）。
+        task.setOutboundId(outboundId);
+        task = taskRepository.save(task);
         self.generateLinesFromOutbound(outboundId);
         notifyTaskAssigned(task);
         return toRouteDto(route);
@@ -2799,7 +2907,13 @@ public class ReplenishmentService {
     private record PullOffTaskPlan(int qty, List<DeviceSlotService.SlotRestockAllocation> restockAllocs) {}
 
     private PullOffTaskPlan preparePullOffTaskPlan(PullOffTask pull, String lineType) {
-        int qty = Math.max(1, pull.getQuantity());
+        // 中危：临期量为 0 时不得 Math.max(1,0) 造出 1 件任务行/出库量——柜内已无此货，
+        // 造 1 会虚增下架/补货并可能扣错批次。明确拒绝，由运营关闭该告警。
+        if (pull.getQuantity() <= 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "临期告警数量为 0，无法生成任务：sku=" + pull.getSkuId());
+        }
+        int qty = pull.getQuantity();
         List<DeviceSlotService.SlotRestockAllocation> restockAllocs = List.of();
         if (!RESTOCK.equals(lineType)) {
             return new PullOffTaskPlan(qty, restockAllocs);
@@ -3013,16 +3127,23 @@ public class ReplenishmentService {
     }
 
     private double distanceFromTaskDevices(List<ReplenishmentTaskDto> tasks) {
+        // 批量点查（禁逐任务 findById N+1）；里程点序仍按任务序（含同柜重复点）。
+        Set<String> deviceIds = tasks.stream()
+                .map(ReplenishmentTaskDto::deviceId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        Map<String, DeviceInfo> deviceById = deviceIds.isEmpty() ? Map.of()
+                : deviceRepository.findByDeviceIdIn(deviceIds).stream()
+                        .collect(Collectors.toMap(DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
         java.util.List<DeviceInfo> ordered = new java.util.ArrayList<>();
         for (ReplenishmentTaskDto t : tasks) {
             if (t.deviceId() == null || t.deviceId().isBlank()) {
                 continue;
             }
-            deviceRepository.findById(t.deviceId()).ifPresent(d -> {
-                if (DeviceLocationSupport.hasCoords(d)) {
-                    ordered.add(d);
-                }
-            });
+            DeviceInfo device = deviceById.get(t.deviceId());
+            if (device != null && DeviceLocationSupport.hasCoords(device)) {
+                ordered.add(device);
+            }
         }
         double dist = 0;
         for (int i = 1; i < ordered.size(); i++) {

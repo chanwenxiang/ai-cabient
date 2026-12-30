@@ -54,6 +54,9 @@ public class AdminDataManageService {
     if (pks.size() > 1) { throw new RuntimeException(); }
     return pks.get(0);
   }
+  private static Set<String> derivedColumns(String table) {
+    return DERIVED_COLUMNS.getOrDefault(table, Set.of());
+  }
   private static Set<String> excludedForWrite(String table, String pkColumn) {
     Set<String> out = new LinkedHashSet<>(derivedColumns(table));
     if (pkColumn != null) out.add(pkColumn);
@@ -68,6 +71,11 @@ assert(problemsInSource('').length > 0, '空源码必须红（fail-closed）');
 assert(problemsInSource('// 只有注释 requireWritable(table)').length > 0, '注释里的锚点不算数');
 
 const mutations = [
+  [
+    'derivedColumns 空转不读登记表（子串假绿）',
+    GOOD.replace('return DERIVED_COLUMNS.getOrDefault(table, Set.of());', 'return Set.of();'),
+    /derivedColumns 未读取/
+  ],
   [
     '复合主键只按首列',
     GOOD.replace('findPrimaryKeys(table)', 'findPrimaryKey(table)'),
@@ -111,6 +119,30 @@ const mutations = [
     'updateRow 不经 excludedForWrite',
     GOOD.replace('excludedForWrite(table, pk.name())', 'Set.of(pk.name())'),
     /excludedForWrite/
+  ],
+  [
+    'derivedColumns 读登记表却恒返回空集（2026-12-30 语义补）',
+    GOOD.replace(
+      'return DERIVED_COLUMNS.getOrDefault(table, Set.of());',
+      'DERIVED_COLUMNS.size(); return Set.of();'
+    ),
+    /未回传 DERIVED_COLUMNS/
+  ],
+  [
+    'requireWritable 塞进 if(false) 死分支',
+    GOOD.replace(
+      'requireManaged(table);\n    requireWritable(table);\n    if (deleteProtectedTables()',
+      'requireManaged(table);\n    if (false) { requireWritable(table); }\n    if (deleteProtectedTables()'
+    ),
+    /if\(false\)/
+  ],
+  [
+    'primaryKey 复合主键抛错塞进 if(false)',
+    GOOD.replace(
+      'if (pks.size() > 1) { throw new RuntimeException(); }',
+      'if (false) { if (pks.size() > 1) { throw new RuntimeException(); } }'
+    ),
+    /if\(false\)/
   ]
 ];
 for (const [name, mutated, expect] of mutations) {
@@ -133,5 +165,18 @@ const real = readFileSync(
 );
 assert(real.length > 10000, '真实 AdminDataManageService 过小（扫描面塌陷）');
 assert(problemsInSource(real).length === 0, `真实仓面应绿：${problemsInSource(real).join('；')}`);
+
+// 2026-12-30 语义补齐行负向：if(false) 死分支放在 excludedForWrite 也必须判红
+{
+  const deadHelper = GOOD.replace(
+    'if (pkColumn != null) out.add(pkColumn);',
+    'if (false) { out.add(pkColumn); }'
+  );
+  assert(deadHelper !== GOOD, '注入必须真生效');
+  assert(
+    problemsInSource(deadHelper).some((p) => p.includes('if(false)')),
+    'excludedForWrite 含 if(false) 死分支必须判红'
+  );
+}
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

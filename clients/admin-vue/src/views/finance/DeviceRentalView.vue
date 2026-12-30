@@ -55,6 +55,16 @@
               />
             </el-select>
           </el-form-item>
+          <el-form-item label="逾期" class="filter-item-sm">
+            <el-select
+              v-model="billOverdue"
+              clearable
+              placeholder="全部"
+              @change="billsCrud.search()"
+            >
+              <el-option label="仅逾期（欠租判据）" value="1" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="关键词" class="filter-item-grow">
             <el-input
               v-model="billDeviceId"
@@ -71,6 +81,7 @@
         </el-form>
         <CrudTable
           :table="billsCrud"
+          pref-key="bills"
           row-key="billId"
           selectable
           :csv="billCsvOptions"
@@ -159,6 +170,7 @@
         </el-form>
         <CrudTable
           :table="depositsCrud"
+          pref-key="deposits"
           row-key="depositId"
           selectable
           :csv="depositCsvOptions"
@@ -334,6 +346,7 @@
     <el-dialog v-model="eventsVisible" :title="`押金流水 — ${eventsDeviceLabel}`" width="760px">
       <CrudTable
         :table="eventsCrud"
+        pref-key="deposit-events"
         row-key="eventId"
         :show-refresh="false"
         max-height="440"
@@ -390,6 +403,7 @@
 import InlineNotice from '@/components/InlineNotice.vue';
 import { yuanText as yuan, centsToYuanCsv, yuanToCents } from '@/utils/display';
 import { computed, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { CircleCheck, CircleClose, Money, Refresh, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -462,6 +476,9 @@ function reload() {
 // ── 月租账单（CrudTable 化：分页/空态/操作列统一收口） ───────────────────
 const billMonth = ref('');
 const billStatus = ref('');
+// 工作台下钻 ?overdue=1：后端逾期判据与欠租锁柜同源，计数与列表同口径
+const route = useRoute();
+const billOverdue = ref(route.query.overdue === '1' ? '1' : '');
 // 端点词表以 SysDictBootstrap 为准（UNPAID=待付 / PAID=已付 / VOID=已作废）。
 const billStatusOptions = useDictOptions('device_rental_bill_status');
 // 筛选框已扩为关键词（设备名称/编号/商户/账单号，后端 keyword）；变量名沿用 billDeviceId。
@@ -475,6 +492,7 @@ const billsCrud = useCrudTable<RentalBill>({
     const q = new URLSearchParams();
     if (billMonth.value) q.set('billMonth', billMonth.value);
     if (billStatus.value) q.set('status', billStatus.value);
+    if (billOverdue.value) q.set('overdue', billOverdue.value);
     if (billDeviceId.value.trim()) q.set('keyword', billDeviceId.value.trim());
     // 账单接口 page 从 1 起（其余列表多为 0 基），useCrudTable 给的是 page-1
     q.set('page', String(p.page + 1));
@@ -486,6 +504,18 @@ const billsCrud = useCrudTable<RentalBill>({
   },
   errorMessage: '账单加载失败，请重试'
 });
+
+watch(
+  () => route.query.overdue,
+  (v) => {
+    const next = v === '1' ? '1' : '';
+    if (next !== billOverdue.value) {
+      billOverdue.value = next;
+      tab.value = 'bills';
+      void billsCrud.search();
+    }
+  }
+);
 
 // MA-131：原先本地 map 把作废写成 `VOIDED`，而后端常量是 FEE_BILL_STATUS_VOID=`VOID`
 // ⇒ 状态列裸显 "VOID"、且「已作废」筛选值传到 mapper 的 eq(status) 后恒查空。

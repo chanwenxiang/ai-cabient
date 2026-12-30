@@ -2,8 +2,10 @@
 /**
  * `check-session-refresh-contract` 的负向验证（证明门禁**真的能红**）。
  *
- * 做法：在 `.tmp/session-refresh-gate/` 沙箱里复制两份源文件，逐个注入违规形态，
- * 用 `SESSION_REFRESH_GATE_ROOT` 让门禁只扫沙箱；每次断言 exit=1 且 stderr 命中预期规则号。
+ * 做法：在 `.tmp/session-refresh-gate/` 沙箱里按仓内相对结构复制两份源文件，
+ * 逐个注入违规形态；门禁本体复制进沙箱 scripts/ 后 spawn 副本只扫沙箱
+ * （2026-12-30 gate-root-env-ban，不用环境变量改扫描根）；每次断言 exit=1
+ * 且 stderr 命中预期规则号。
  *
  * 三条硬要求（同 `check-mp-defect-classes` 负向脚本口径）：
  *   ① 仓库源文件只读不写 —— 收尾用 md5 证明零残留；
@@ -23,7 +25,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,6 +34,7 @@ const TAG = '[verify-session-refresh-contract]';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE = join(root, 'scripts', 'check-session-refresh-contract.mjs');
 const SANDBOX = join(root, '.tmp', 'session-refresh-gate');
+const GATE_SB = join(SANDBOX, 'scripts', 'check-session-refresh-contract.mjs');
 
 const REL_DICT = join('clients', 'merchant-mp', 'src', 'utils', 'dict-runtime.ts');
 const REL_REQUEST = join('packages', 'shared-uni', 'src', 'request.ts');
@@ -52,6 +55,8 @@ const repoRequestMd5 = md5(repoRequest);
 
 mkdirSync(join(SANDBOX, dirname(REL_DICT)), { recursive: true });
 mkdirSync(join(SANDBOX, dirname(REL_REQUEST)), { recursive: true });
+mkdirSync(dirname(GATE_SB), { recursive: true });
+copyFileSync(GATE, GATE_SB);
 
 function writeSandbox(dict, request) {
   writeFileSync(join(SANDBOX, REL_DICT), dict);
@@ -59,11 +64,7 @@ function writeSandbox(dict, request) {
 }
 
 function runGate() {
-  const res = spawnSync(process.execPath, [GATE], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, SESSION_REFRESH_GATE_ROOT: SANDBOX }
-  });
+  const res = spawnSync(process.execPath, [GATE_SB], { cwd: root, encoding: 'utf8' });
   return {
     code: res.status ?? -1,
     out: `${res.stdout || ''}${res.stderr || ''}`
@@ -152,6 +153,26 @@ if (green.code !== 0) {
 } else {
   console.log(`${TAG} ok  还原原样 → exit 0`);
 }
+
+// 2026-12-30 gate-root-env-ban 负向：旧 SESSION_REFRESH_GATE_ROOT 指空树不得把注入红洗绿
+writeSandbox(cases[0].dict(repoDict), cases[0].request(repoRequest));
+{
+  const res = spawnSync(process.execPath, [GATE_SB], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, SESSION_REFRESH_GATE_ROOT: join(SANDBOX, '__decoy_missing__') }
+  });
+  const out = `${res.stdout || ''}${res.stderr || ''}`;
+  if ((res.status ?? -1) !== 1 || !out.includes(cases[0].rule)) {
+    console.error(
+      `${TAG} FAIL: 旧 SESSION_REFRESH_GATE_ROOT 负向：不得改扫描根（应仍红 ${cases[0].rule}）`
+    );
+    failed += 1;
+  } else {
+    console.log(`${TAG} ok  旧 env 改根不得洗白 → exit 1 / ${cases[0].rule}`);
+  }
+}
+writeSandbox(repoDict, repoRequest);
 
 // 零残留：门禁/本脚本都不得改动仓库源文件
 if (md5(readFileSync(join(root, REL_DICT), 'utf8')) !== repoDictMd5) {

@@ -383,7 +383,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return replenishmentService.listTaskLines(taskId);
     }
 
@@ -397,7 +398,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return replenishmentService.taskHeadroom(task);
     }
 
@@ -445,11 +447,15 @@ public class MerchantReplenishmentService {
     @Transactional
     public ReplenishmentTaskDto cancelEmptyTask(Long userId, Long taskId) {
         ReplenishmentTask task = requireScopedTask(userId, taskId);
+        boolean alreadyCancelled = "CANCELLED".equals(task.getStatus());
         ReplenishmentTaskDto result = replenishmentService.cancelEmptyTask(userId, taskId);
-        auditService.appendLog(userId, "MERCHANT_REPLENISHMENT_CANCEL", REPLENISHMENT_TASK,
-                String.valueOf(taskId), DEVICEID + task.getDeviceId());
+        // 幂等重取消（脏出库收口）不重复审计，避免同一取消动作多条留痕
+        if (!alreadyCancelled) {
+            auditService.appendLog(userId, "MERCHANT_REPLENISHMENT_CANCEL", REPLENISHMENT_TASK,
+                    String.valueOf(taskId), DEVICEID + task.getDeviceId());
+        }
         return result;
-    }
+    } 
 
     /**
      * 商户现场完成：补货开门 / 现场凭证是否必填由系统参数控制（默认均 true）。
@@ -505,7 +511,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return shoppingSessionRepository.findLatestByReplenishmentTaskId(taskId)
                 .map(session -> {
                     // 🔴 只有「门现在开着」的会话才算 doorOpened（2026-11-10 真机反馈：此前只要该任务
@@ -540,7 +547,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         // R-03：任务已指派负责人时，签到/确认清单/完成/开门均由负责人本人操作（与开门校验同口径）。
         if (task.getAssigneeUserId() != null && !task.getAssigneeUserId().equals(userId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.REPLENISHMENT_TASK_ASSIGNEE);
@@ -656,6 +664,13 @@ public class MerchantReplenishmentService {
             }
         }
 
+        // SKU 存在性批量点查（禁逐行 findById N+1）；数量/存在性报错仍按行序判定。
+        Set<String> existingSkuIds = skuCatalogRepository.findBySkuIds(
+                        body.lines().stream()
+                                .filter(l -> l != null && l.skuId() != null && !l.skuId().isBlank())
+                                .map(l -> l.skuId().trim())
+                                .distinct().toList())
+                .stream().map(SkuCatalog::getSkuId).collect(Collectors.toSet());
         Map<String, Long> totals = new LinkedHashMap<>();
         for (MerchantSelfReplenishLine line : body.lines()) {
             if (line == null || line.skuId() == null || line.skuId().isBlank()) {
@@ -670,8 +685,9 @@ public class MerchantReplenishmentService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "单品要货数量超过上限（最多 " + MAX_REQUESTED_QTY_PER_LINE + "）");
             }
-            skuCatalogRepository.findById(line.skuId().trim())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SKU_NOT_FOUND));
+            if (!existingSkuIds.contains(line.skuId().trim())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SKU_NOT_FOUND);
+            }
             // AU-090：同 SKU 聚合用 long 累加并夹上限——Integer::sum 溢出为负量会直贯出库行/seed 行
             String skuId = line.skuId().trim();
             long sum = totals.getOrDefault(skuId, 0L) + qty;
@@ -845,7 +861,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return fileAttachmentService.uploadReplenishmentEvidence(userId, taskId, file);
     }
 
@@ -855,7 +872,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return fileAttachmentService.listReplenishmentEvidence(taskId);
     }
 
@@ -875,7 +893,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return JiangyiOrderVideoService.playlist(jiangyiOrderVideoService.playByTask(taskId));
     }
 
@@ -886,7 +905,8 @@ public class MerchantReplenishmentService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL));
-        merchantFeaturePackService.requireDevicePack(userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         FileAttachment row = fileAttachmentService.requireReplenishmentEvidence(taskId, fileId);
         fileAttachmentService.stream(row, response);
     }

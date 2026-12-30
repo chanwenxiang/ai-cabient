@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   decodeJwtExpirySeconds,
   ensureFreshSession,
+  is401ReplaySafe,
   isTokenExpiringSoon,
   mpRequest,
   refreshTokenSilently,
   type MpApiSession
 } from '@aicabinet/shared-uni/request';
+import { MerchantEndpoints } from '../api/endpoints';
 
 /**
  * 会话续期契约（2026-11-11）：
@@ -268,16 +270,15 @@ describe('401 分档：无会话可续时不得重放', () => {
     expect(session.clearSession).not.toHaveBeenCalled();
   });
 
-  it('已登录且刷新成功：换票后重放一次并拿到 200（自愈路径没被改坏）', async () => {
+  it('已登录且刷新成功：已登记带键端点换票后重放一次并拿到 200', async () => {
+    const WITHDRAW_PATH = MerchantEndpoints.walletWithdraw;
     uniRequest.mockImplementation((opts: UniRequestOpts) => {
       const url = String((opts as unknown as { url?: string }).url || '');
-      // 非业务路径即刷新请求：refreshPath 是 shared-uni 的内置默认值，
-      // 测试不重复它的字面量（端点门禁 M3 禁止裸 /api/v2 路径）。
-      if (!url.includes(BUSINESS_PATH)) {
+      if (!url.includes(WITHDRAW_PATH)) {
         opts.success?.({ statusCode: 200, data: { code: 0, data: { token: 'tk-new' } } });
         return;
       }
-      const seen = uniRequest.mock.calls.filter((c) => String(c[0].url).includes(BUSINESS_PATH));
+      const seen = uniRequest.mock.calls.filter((c) => String(c[0].url).includes(WITHDRAW_PATH));
       if (seen.length <= 1) {
         opts.success?.({ statusCode: 401, data: { code: 401, message: '登录已失效' } });
         return;
@@ -286,12 +287,43 @@ describe('401 分档：无会话可续时不得重放', () => {
     });
     const { session, applied, unauthorized } = buildSession();
 
-    await expect(mpRequest(session, BUSINESS_PATH, 'POST', {})).resolves.toEqual({ ok: true });
+    await expect(mpRequest(session, WITHDRAW_PATH, 'POST', { requestNo: 'WD-1' })).resolves.toEqual(
+      { ok: true }
+    );
 
     expect(applied).toEqual([{ token: 'tk-new' }]);
     expect(unauthorized).toHaveLength(0);
     expect(
-      uniRequest.mock.calls.filter((c) => String(c[0].url).includes(BUSINESS_PATH))
+      uniRequest.mock.calls.filter((c) => String(c[0].url).includes(WITHDRAW_PATH))
     ).toHaveLength(2);
+  });
+});
+
+describe('401 重放判据：非幂等 POST 不自动重放（中危 43）', () => {
+  it('只读方法、已登记 PUT、已登记带键端点可重放', () => {
+    expect(is401ReplaySafe('GET')).toBe(true);
+    expect(is401ReplaySafe('PUT', {}, '/api/v2/account/nickname')).toBe(true);
+    expect(is401ReplaySafe('POST', { requestNo: 'WD-1' }, MerchantEndpoints.walletWithdraw)).toBe(
+      true
+    );
+    expect(
+      is401ReplaySafe('POST', { refNo: 'MP-1' }, MerchantEndpoints.satellitePurchaseOrders)
+    ).toBe(true);
+    expect(is401ReplaySafe('POST', { idempotencyKey: 'K1' }, '/api/v2/feedback')).toBe(true);
+  });
+  it('未登记端点/方法不凭字段名或方法名放行', () => {
+    expect(is401ReplaySafe('PUT', {}, '/api/v2/merchant/unknown')).toBe(false);
+    expect(is401ReplaySafe('DELETE', {}, '/api/v2/account/nickname')).toBe(false);
+    expect(
+      is401ReplaySafe('POST', { requestNo: 'WD-1' }, '/api/v2/marketing/placement-events')
+    ).toBe(false);
+    expect(is401ReplaySafe('POST', { requestNo: 'WD-1' })).toBe(false);
+    expect(is401ReplaySafe('POST', {}, MerchantEndpoints.walletWithdraw)).toBe(false);
+    expect(is401ReplaySafe('POST', { requestNo: '  ' }, MerchantEndpoints.walletWithdraw)).toBe(
+      false
+    );
+    expect(is401ReplaySafe('PATCH', { amountCents: 100 }, MerchantEndpoints.walletWithdraw)).toBe(
+      false
+    );
   });
 });

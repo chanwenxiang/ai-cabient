@@ -152,6 +152,64 @@
         </view>
       </view>
 
+      <!-- 补充证据：审核中可追加附图/说明（总量含已有附图最多 5 张） -->
+      <view v-if="canSupplement" class="card">
+        <text class="section-title">补充证据</text>
+        <text class="section-sub">审核完成前可追加附图或说明，帮助客服更快核实</text>
+        <view v-if="supplementEvidence.length" class="evidence-row">
+          <image
+            v-for="(img, idx) in supplementEvidence"
+            :key="img.localPath"
+            class="evidence-img"
+            :src="img.localPath"
+            mode="aspectFill"
+            role="button"
+            aria-label="删除待补充附图"
+            @click="removeSupplementEvidence(idx)"
+          />
+        </view>
+        <textarea
+          class="supplement-input"
+          maxlength="1024"
+          placeholder="补充说明（选填）"
+          :value="supplementNote"
+          @input="supplementNote = eventInputValue($event)"
+        />
+        <app-button
+          v-if="supplementRemain > 0"
+          variant="ghost"
+          :label="`添加附图（还可加 ${supplementRemain} 张）`"
+          @click="onAddSupplementEvidence"
+        />
+        <app-button
+          label="提交补充"
+          :loading="supplementSubmitting"
+          :disabled="!supplementEvidence.length && !supplementNote.trim()"
+          @click="submitSupplement"
+        />
+      </view>
+
+      <!-- 撤回争议：已付不动钱；未付撤回即确认账单扣款，二次确认明示金额（文案 disputeWithdrawCopy） -->
+      <view v-if="withdrawCopy" class="card">
+        <text class="section-title">撤回争议</text>
+        <text v-if="withdrawCopy.canWithdraw && withdrawCopy.paid" class="section-sub">
+          本单已付款，撤回后维持原账单，不会再扣款或退款
+        </text>
+        <text v-else-if="withdrawCopy.canWithdraw" class="section-sub">
+          本单尚未付款，撤回即确认账单，将扣款 {{ fmtMoney(withdrawCopy.chargeAmountCents) }}
+          （如有会员/优惠抵扣，实扣以账单为准）
+        </text>
+        <text v-else class="section-sub">{{ withdrawCopy.hint }}</text>
+        <app-button
+          v-if="withdrawCopy.canWithdraw"
+          variant="ghost"
+          :label="withdrawCopy.paid ? '撤回争议' : '撤回争议并确认账单'"
+          :loading="withdrawSubmitting"
+          :disabled="withdrawSubmitting"
+          @click="submitWithdraw"
+        />
+      </view>
+
       <view v-if="suggestedLines.length" class="card">
         <text class="section-title">识别参考明细</text>
         <text class="section-sub">以下为系统识别结果，最终以人工审核为准</text>
@@ -278,7 +336,8 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { showError, showLongError, showSuccess } from '@/utils/notify';
+import { showConfirm, showError, showLongError, showSuccess } from '@/utils/notify';
+import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import SatisfactionRating from '@/components/satisfaction-rating.vue';
 import {
   canRateDispute,
@@ -293,13 +352,25 @@ import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { useAutoRefresh } from '@/composables/use-auto-refresh';
 import { consumerApi, isConsumerLoggedIn, requireConsumerAuth } from '@/utils/consumer-api';
 import { loadConsumerFlags } from '@/utils/feature-flags';
+import { clearPendingSubmitAttempt, resolvePendingSubmitKey } from '@/utils/pending-submit';
 import {
   consumerDisputeReviewCopy,
   consumerDisputeStatusLabel,
   shouldShowConsumerRefundChannel,
-  disputeAmountDiffNote
+  disputeAmountDiffNote,
+  canSupplementDispute,
+  disputeWithdrawCopy,
+  supplementEvidenceRemain
 } from '@/utils/dispute-copy';
-import { fetchEvidenceLocalPath } from '@/utils/dispute-evidence';
+import {
+  fetchEvidenceLocalPath,
+  pickAndUploadEvidence,
+  evidenceFileIds,
+  removeEvidenceAt,
+  type LocalEvidence
+} from '@/utils/dispute-evidence';
+import { eventInputValue } from '@/utils/form-bind';
+
 import { displayLabel } from '@aicabinet/shared-dict';
 import { payChannelLabel } from '@/utils/pay-channel-label';
 import {
@@ -888,6 +959,128 @@ async function submitRating(payload: { rating: number; comment: string }) {
   }
 }
 
+const supplementEvidence = ref<LocalEvidence[]>([]);
+const supplementNote = ref('');
+const supplementSubmitting = ref(false);
+const canSupplement = computed(() => canSupplementDispute(ticket.value?.status));
+const supplementRemain = computed(() =>
+  supplementEvidenceRemain(ticket.value?.evidence?.length || 0, supplementEvidence.value.length)
+);
+
+async function onAddSupplementEvidence() {
+  const maxLocal = Math.max(0, 5 - (ticket.value?.evidence?.length || 0));
+  supplementEvidence.value = await pickAndUploadEvidence(
+    supplementEvidence.value,
+    maxLocal,
+    (items) => {
+      supplementEvidence.value = items;
+    }
+  );
+}
+
+async function removeSupplementEvidence(idx: number) {
+  const confirmed = await showConfirm({
+    title: '删除图片',
+    content: '确定删除这张待补充附图吗？',
+    confirmText: '删除',
+    cancelText: '保留'
+  });
+  if (!confirmed) return;
+  supplementEvidence.value = removeEvidenceAt(supplementEvidence.value, idx);
+}
+
+async function submitSupplement() {
+  const id = ticket.value?.ticketId || ticketId.value;
+  if (!id || supplementSubmitting.value || !canSupplement.value) return;
+  if (supplementEvidence.value.some((i) => i.uploading)) {
+    showError('附图上传中，请稍候再提交');
+    return;
+  }
+  const fileIds = evidenceFileIds(supplementEvidence.value);
+  const note = supplementNote.value.trim();
+  if (!fileIds.length && !note) {
+    showError('请至少补充一张附图或一段说明');
+    return;
+  }
+  // V672 后端幂等键：键+指纹落盘，传输未知同指纹重试复用同键走后端回放
+  // 不重复追加；成功/业务拒绝清键。落盘失败 fail-closed 不提交。
+  const fingerprint = JSON.stringify({ ticketId: String(id), fileIds, note });
+  const pendingKey = 'consumer_pending_dispute_supplement:' + String(id);
+  const idempotencyKey = resolvePendingSubmitKey(pendingKey, fingerprint, 'dispute-supplement');
+  if (!idempotencyKey) {
+    showError('本地保存失败，无法安全提交补充，请清理存储空间后重试');
+    return;
+  }
+  supplementSubmitting.value = true;
+  try {
+    await consumerApi.supplementDisputeEvidence(String(id), {
+      evidenceFileIds: fileIds.length ? fileIds : undefined,
+      note: note || undefined,
+      idempotencyKey
+    });
+    clearPendingSubmitAttempt(pendingKey, idempotencyKey);
+    supplementEvidence.value = [];
+    supplementNote.value = '';
+    showSuccess('补充已提交');
+    await reload();
+  } catch (e) {
+    const unknown = isRetriableMpTransportError(e);
+    if (!unknown) {
+      clearPendingSubmitAttempt(pendingKey, idempotencyKey);
+    }
+    showLongError(
+      e,
+      unknown
+        ? '补充结果尚未确认，请勿改内容直接重试，系统会核对原补充'
+        : '补充提交失败，请稍后重试'
+    );
+    await reload();
+  } finally {
+    supplementSubmitting.value = false;
+  }
+}
+
+const withdrawCopy = computed(() => disputeWithdrawCopy(ticket.value));
+const withdrawSubmitting = ref(false);
+
+async function submitWithdraw() {
+  const id = ticket.value?.ticketId || ticketId.value;
+  const copy = withdrawCopy.value;
+  if (!id || !copy?.canWithdraw || withdrawSubmitting.value) return;
+  // 中危 47/48：确认前同步占位并捕获快照；确认后逐项复核付款状态/扣款金额/文案，
+  // 任一变化中止并要求重新确认，不得按旧确认文案扣款。
+  withdrawSubmitting.value = true;
+  try {
+    const confirmed = await showConfirm({
+      title: copy.title,
+      content: copy.content,
+      confirmText: copy.confirmText,
+      cancelText: '再想想'
+    });
+    if (!confirmed) return;
+    const latest = withdrawCopy.value;
+    if (
+      !latest?.canWithdraw ||
+      latest.paid !== copy.paid ||
+      latest.chargeAmountCents !== copy.chargeAmountCents ||
+      latest.title !== copy.title ||
+      latest.content !== copy.content
+    ) {
+      showError('争议金额或付款状态已变化，请刷新后重新确认');
+      await reload();
+      return;
+    }
+    await consumerApi.withdrawDispute(String(id));
+    showSuccess(copy.paid ? '争议已撤回' : '争议已撤回，账单已确认扣款');
+    await reload();
+  } catch (e) {
+    showLongError(e, '撤回失败，请稍后重试');
+    await reload();
+  } finally {
+    withdrawSubmitting.value = false;
+  }
+}
+
 function previewEvidence(img: FileAttachmentDto) {
   const src = evidenceSrc(img);
   if (!src) return;
@@ -1059,6 +1252,16 @@ function previewEvidence(img: FileAttachmentDto) {
   height: 160rpx;
   border-radius: var(--radius-control);
   background: var(--color-border-subtle);
+}
+.supplement-input {
+  width: 100%;
+  min-height: 120rpx;
+  background: var(--page-bg);
+  border-radius: var(--radius-control);
+  padding: var(--gap-sm) var(--page-gutter);
+  font-size: var(--font-size-md);
+  box-sizing: border-box;
+  margin: var(--gap-sm) 0;
 }
 .reason {
   display: block;

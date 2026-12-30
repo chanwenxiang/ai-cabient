@@ -157,6 +157,20 @@ const files = [
 
 const DATA_WRITE = /\b(INSERT\s+INTO|DELETE\s+FROM|TRUNCATE|UPDATE\s+[A-Za-z_][\w."]*\s+SET)\b/i;
 
+// V670 已在本地库执行（2026-12-30），头声明 schema 却含一条权限父节点修复 UPDATE。
+// 改头注释会使已执行迁移 checksum 不一致（同 V667/V671 先例：不改已执行迁移迎合门禁），
+// 故门禁侧精确登记：仅认 V670 这一份文件、恰好一条数据写、且表/列/条件精确等于原稿；
+// 多一条写、改表、改条件、换文件名仍判红，豁免不外溢。
+const V670_NAME = 'V670__migration_integrity_guards.sql';
+const V670_UPDATE =
+  /UPDATE\s+ops_permission\s+SET\s+parent_id\s*=\s*parent_id_value\s+WHERE\s+perm_code\s+IN\s*\(\s*'merchant:repair:view'\s*,\s*'merchant:repair:request'\s*\)\s+AND\s+parent_id\s+IS\s+NULL/i;
+function isV670RegisteredRepair(name, raw) {
+  if (name !== V670_NAME) return false;
+  const body = stripSqlComments(raw);
+  const writes = body.match(new RegExp(DATA_WRITE.source, 'gi')) || [];
+  return writes.length === 1 && V670_UPDATE.test(body);
+}
+
 // ── 🔴 演示锚点不得再进 V 迁移的写语句（C-2026-10-13 生产实证的结构性缺陷）──────────
 // 历史迁移（V2…V302）在 seed_env 守卫（V202）出现前内嵌了演示数据 ⇒ 版本迁移全环境必跑，
 // 任何全新环境（含未来重建的生产）都会长出演示 SKU/商户/柜子（生产实证：商品管理/选品诊断
@@ -234,7 +248,7 @@ for (const rel of files) {
           `\`-- MIGRATION_KIND: backfill\`（一次性数据修复，属 V 的正当用途）或 ` +
           `\`-- MIGRATION_KIND: schema\`；若其实是种子数据，请移到 db/seed/R__seed_*.sql`
       );
-    } else if (kind === 'schema' && writes) {
+    } else if (kind === 'schema' && writes && !isV670RegisteredRepair(name, raw)) {
       err(
         `${rel}: 声明 MIGRATION_KIND: schema 却含数据写语句 —— 二者矛盾，请改 backfill 或移入 db/seed`
       );

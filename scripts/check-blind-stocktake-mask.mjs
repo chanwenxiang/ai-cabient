@@ -91,6 +91,20 @@ export function stripComments(raw) {
   return out;
 }
 
+/**
+ * 掩掉字符串/文本块内容（保长度），仅保留 "BLIND" 字面量锚点。
+ * 中危子串假绿：原只剥注释，DRAFT/IN_PROGRESS/getStatus 等判据词藏进
+ * 字符串（如日志文案）即可凑绿，真实状态判定删掉也不红。
+ */
+export function maskStrings(src) {
+  return String(src)
+    .replace(/"""[\s\S]*?"""/g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/"(?:\\.|[^"\\\n])*"/g, (m) =>
+      m === '"BLIND"' ? m : `"${' '.repeat(Math.max(0, m.length - 2))}"`
+    )
+    .replace(/'(?:\\.|[^'\\\n])*'/g, (m) => `'${' '.repeat(Math.max(0, m.length - 2))}'`);
+}
+
 /** 取签名正则命中的方法体（大括号配平，跳过字符串内括号）；找不到返回 null。 */
 export function methodBody(src, signatureRe) {
   const m = signatureRe.exec(src);
@@ -124,7 +138,7 @@ export function problemsInSources({ service, dto, lineDto } = {}) {
     if (!v || !String(v).trim()) problems.push(`${k} 源码为空（扫描面塌陷，fail-closed）`);
   }
   if (problems.length) return problems;
-  const svc = stripComments(service);
+  const svc = maskStrings(stripComments(service));
 
   const blindHidden = methodBody(
     svc,
@@ -145,7 +159,15 @@ export function problemsInSources({ service, dto, lineDto } = {}) {
   if (!/"BLIND"\.equals\(\s*\w+\.getMode\(\)\s*\)/.test(blindHidden)) {
     problems.push('blindHidden 未判 "BLIND".equals(mode)（盲盘判定被改）');
   }
-  if (!/DRAFT/.test(blindHidden) || !/IN_PROGRESS/.test(blindHidden)) {
+  if (/!\s*"BLIND"\.equals/.test(blindHidden) || /&&\s*false\b|\|\|\s*true\b/.test(blindHidden)) {
+    problems.push('blindHidden 判定取反或恒假/恒真（盲盘掩码语义被改）');
+  }
+  for (const [name, body] of Object.entries({ toDto, toLineDto })) {
+    if (/\bhidden\s*=\s*false\s*;/.test(body)) {
+      problems.push(`${name} 把 hidden 重置为 false（掩码被中途解除，盲盘泄露账面）`);
+    }
+  }
+  if (!/\b\w*DRAFT\b/.test(blindHidden) || !/\b\w*IN_PROGRESS\b/.test(blindHidden)) {
     problems.push('blindHidden 须同时覆盖 DRAFT 与 IN_PROGRESS（未完成阶段缺一即泄露账面）');
   }
   if (!/getStatus\(\)/.test(blindHidden)) {
@@ -181,8 +203,8 @@ export function problemsInSources({ service, dto, lineDto } = {}) {
   }
 
   // DTO 可空性：record 头部 bookQty/diffQty（及汇总 diffLineCount）须 Integer。
-  const dtoHead = stripComments(dto).split(/\{\s*\n/)[0];
-  const lineHead = stripComments(lineDto).split(/\{\s*\n/)[0];
+  const dtoHead = maskStrings(stripComments(dto)).split(/\{\s*\n/)[0];
+  const lineHead = maskStrings(stripComments(lineDto)).split(/\{\s*\n/)[0];
   for (const field of ['bookQty', 'diffQty', 'diffLineCount']) {
     if (!new RegExp(`\\bInteger\\s+${field}\\b`).test(dtoHead)) {
       problems.push(`StocktakeDto.${field} 不是 Integer（不可为 null，盲盘无法隐藏）`);

@@ -310,7 +310,7 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
      */
     @Select("""
             SELECT COALESCE(SUM(CASE
-              WHEN operation_type IN ('CHARGE', 'ADJUST_CHARGE', 'RECHARGE') THEN amount_cents
+              WHEN operation_type IN ('CHARGE', 'ADJUST_CHARGE', 'PREAUTH_CAPTURE', 'RECHARGE') THEN amount_cents
               WHEN operation_type IN ('REFUND', 'RECHARGE_REFUND') THEN -amount_cents
               ELSE 0 END), 0)
             FROM payment_operation
@@ -396,11 +396,72 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
               AND created_at >= #{start} AND created_at < #{end}
               AND UPPER(channel) = UPPER(#{channel})
               AND order_id IS NOT NULL
-              AND operation_type IN ('CHARGE', 'ADJUST_CHARGE', 'REFUND')
+              AND operation_type IN ('CHARGE', 'ADJUST_CHARGE', 'PREAUTH_CAPTURE', 'REFUND')
             """)
     java.util.List<String> findDistinctCabinetOrderIdsBetween(@Param("start") java.time.Instant start,
                                                              @Param("end") java.time.Instant end,
                                                              @Param("channel") String channel);
+
+    /**
+     * 对账逐单净额（分）：购物 CHARGE/ADJUST_CHARGE 为正、REFUND 为负，
+     * RECHARGE_REFUND 按原充值单号为负。channel=null 为 Mock 聚合口径
+     * （WECHAT/ALIPAY/MOCK）。充值毛额不在本表（BALANCE 入账），由调用方
+     * 按充值单另行叠加。逐单勾稽用，防总额抵消假 MATCHED。
+     */
+    default java.util.Map<String, Long> sumReconNetByOrderBetween(
+            java.time.Instant start, java.time.Instant end, String channel) {
+        var q = Wrappers.<PaymentOperation>lambdaQuery()
+                .eq(PaymentOperation::getStatus, "COMPLETED")
+                .in(PaymentOperation::getOperationType,
+                        "CHARGE", "ADJUST_CHARGE", "PREAUTH_CAPTURE", "REFUND", "RECHARGE_REFUND")
+                .ge(PaymentOperation::getCreatedAt, start)
+                .lt(PaymentOperation::getCreatedAt, end);
+        if (channel == null) {
+            q.in(PaymentOperation::getChannel, "WECHAT", "ALIPAY", "MOCK");
+        } else {
+            q.apply("UPPER(channel) = UPPER({0})", channel);
+        }
+        java.util.Map<String, Long> byOrder = new java.util.HashMap<>();
+        for (PaymentOperation op : selectList(q)) {
+            String orderId = op.getOrderId();
+            long signed = switch (op.getOperationType()) {
+                case "CHARGE", "ADJUST_CHARGE", "PREAUTH_CAPTURE" -> (long) op.getAmountCents();
+                case "REFUND", "RECHARGE_REFUND" -> -(long) op.getAmountCents();
+                default -> 0L;
+            };
+            if ("RECHARGE_REFUND".equals(op.getOperationType())) {
+                String rechargeOrderId = rechargeOrderIdOf(op);
+                if (rechargeOrderId != null) {
+                    orderId = rechargeOrderId;
+                }
+            }
+            if (orderId == null || orderId.isBlank() || signed == 0L) {
+                continue;
+            }
+            byOrder.merge(orderId.trim(), signed, Long::sum);
+        }
+        return byOrder;
+    }
+
+    /** 充值退款原单号：优先 refund_context_json.rechargeOrderId，回落 reason 尾部 #单号。 */
+    private static String rechargeOrderIdOf(PaymentOperation op) {
+        String ctx = op.getRefundContextJson();
+        if (ctx != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"rechargeOrderId\"\\s*:\\s*\"([^\"]+)\"").matcher(ctx);
+            if (m.find() && !m.group(1).isBlank()) {
+                return m.group(1).trim();
+            }
+        }
+        String reason = op.getReason();
+        if (reason != null) {
+            int hash = reason.lastIndexOf('#');
+            if (hash >= 0 && hash < reason.length() - 1) {
+                return reason.substring(hash + 1).trim();
+            }
+        }
+        return null;
+    }
 
     /** F5：退款痕迹置失败必须带状态谓词，0 行说明已被并发闭环，禁止覆盖终态。 */
     default int failIfInitiated(String operationId, java.time.Instant updatedAt) {

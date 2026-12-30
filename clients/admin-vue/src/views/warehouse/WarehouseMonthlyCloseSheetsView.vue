@@ -19,7 +19,7 @@
 
     <!-- 筛选 + 生成：并入全站标准 filter-bar（原为页中嵌套 el-card.block，与其余页面壳不一致）。
          🔴 「仓库」既是列表筛选也是生成目标：后端 /close-sheets 支持 warehouseId 过滤，
-         但**不支持**按月份/状态过滤，故月份只作生成入参、不做筛选项（不做前端假过滤）。 -->
+         状态走后端 status 真筛选（工作台月结草稿下钻同口径）；月份仍只作生成入参。 -->
     <el-form inline class="filter-bar filter-bar--responsive" @submit.prevent="search">
       <el-form-item label="仓库" class="filter-item-grow">
         <el-select
@@ -48,6 +48,19 @@
           @keyup.enter="search"
           @clear="onKeywordClear"
         />
+      </el-form-item>
+      <el-form-item label="状态" class="filter-item-sm">
+        <el-select
+          v-model="statusFilter"
+          clearable
+          placeholder="全部"
+          data-testid="mcs-status-filter"
+          @change="search"
+        >
+          <el-option label="未审批（草稿）" value="DRAFT" />
+          <el-option label="已审批" value="APPROVED" />
+          <el-option label="已作废" value="VOIDED" />
+        </el-select>
       </el-form-item>
       <el-form-item label="生成月份" class="filter-item-sm">
         <el-date-picker
@@ -618,14 +631,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import { maskFreeTextDisplay } from '@/utils/phone-mask';
 import { CircleCheck, CircleClose, View } from '@element-plus/icons-vue';
 import { displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -711,6 +725,15 @@ void loadWarehouses();
 const warehouseId = ref('');
 /** 关键词：单号 / 仓库编号 / 月份 / 状态 / 审批人（后端 q，与仓库筛选取交集）。 */
 const keyword = ref('');
+// 工作台下钻 ?status=DRAFT：服务端 status 真筛选，计数与列表同口径
+const route = useRoute();
+const statusFilter = ref(
+  ['DRAFT', 'APPROVED', 'VOIDED'].includes(
+    typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : ''
+  )
+    ? (route.query.status as string).trim().toUpperCase()
+    : ''
+);
 const genMonthDate = ref<string>(defaultLastMonth());
 const generating = ref(false);
 const genMonth = computed(() => genMonthDate.value || '');
@@ -770,6 +793,7 @@ const crud = useCrudTable<CloseSheet>({
     });
     if (warehouseId.value) q.set('warehouseId', warehouseId.value);
     if (keyword.value.trim()) q.set('q', keyword.value.trim());
+    if (statusFilter.value) q.set('status', statusFilter.value);
     return api.request<{ items: CloseSheet[]; total: number }>(
       AdminEndpoints.warehouseCloseSheets(q),
       'GET'
@@ -784,8 +808,24 @@ function search() {
 function resetFilter() {
   warehouseId.value = '';
   keyword.value = '';
+  statusFilter.value = '';
   search();
 }
+
+watch(
+  () => route.query.status,
+  (st) => {
+    const next = ['DRAFT', 'APPROVED', 'VOIDED'].includes(
+      typeof st === 'string' ? st.trim().toUpperCase() : ''
+    )
+      ? (st as string).trim().toUpperCase()
+      : '';
+    if (next !== statusFilter.value) {
+      statusFilter.value = next;
+      search();
+    }
+  }
+);
 
 function onKeywordClear() {
   keyword.value = '';
@@ -1115,9 +1155,12 @@ function dispositionTag(d: string): 'warning' | 'danger' | 'info' | 'success' {
 async function exportCsv() {
   if (!detail.value) return;
   try {
-    await downloadAuthFile(
-      AdminEndpoints.warehouseCloseSheetExport(detail.value.closeId),
-      `monthly-close-${detail.value.warehouseId}-${detail.value.yearMonth}.xlsx`
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.warehouseCloseSheetExport(detail.value.closeId),
+        `monthly-close-${detail.value.warehouseId}-${detail.value.yearMonth}.xlsx`
+      ),
+      '已导出月结单'
     );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');

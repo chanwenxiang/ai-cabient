@@ -840,8 +840,8 @@ async function fetchPage(params: CrudPageParams) {
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 / 刷新 全部内建
 const crud = useCrudTable<OpenApiAdminDeviceDto>({
   rowKey: (r) => r.deviceId ?? '',
-  fetchPage,
-  sort: { prop: 'deviceId', mode: 'local' }
+  fetchPage
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const csvOptions: CrudCsvOptions = {

@@ -92,6 +92,22 @@ public class MerchantGovernanceService {
     private final AdminAuditService auditService;
     private final Supplier<Instant> clock;
 
+    /** 资质审核结果通知（可选 setter 注入，不改构造器签名打挂测试桩）。 */
+    private NotificationService notificationService;
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
+    }
+
+    /** 资质提交时站内执照图的归属校验（可选 setter 注入，同通知口径不改构造器）。 */
+    private FileAttachmentService fileAttachmentService;
+
+    @Autowired(required = false)
+    public void setFileAttachmentService(FileAttachmentService fileAttachmentService) {
+        this.fileAttachmentService = fileAttachmentService;
+    }
+
     @Autowired
     public MerchantGovernanceService(MerchantMapper merchantMapper,
                                      MerchantWalletService merchantWalletService,
@@ -155,7 +171,9 @@ public class MerchantGovernanceService {
             Long exitNetCents,
             Long exitDebtCents,
             Integer teamDisabledCount,
-            List<Long> teamSkippedUserIds) {}
+            List<Long> teamSkippedUserIds,
+            String legalPerson,
+            String businessLicenseUrl) {}
 
     @Transactional(readOnly = true)
     public GovernanceView get(Long operatorId, String merchantId) {
@@ -163,6 +181,47 @@ public class MerchantGovernanceService {
                 "ops:merchant:list", "ops:merchant:onboard:list", PERM_EDIT);
         merchantScopeService.requireMerchantAccess(operatorId, merchantId);
         return toView(requireMerchant(merchantId), null, List.of());
+    }
+
+    /**
+     * 商户自助只读状态（商户小程序「我的」）：资质/退出/商户状态回流到商户本人。
+     * 此前资质驳回、退出冻结只在运营后台可见，商户提现被资质门禁拦下或柜机被冻结
+     * 时在小程序里看不到原因与宽限期。不下发审核人、退出金额快照等运营侧字段。
+     */
+    public record MerchantAccountStatusView(
+            String merchantId,
+            String merchantName,
+            String merchantStatus,
+            String qualificationStatus,
+            String qualificationRejectReason,
+            Instant qualificationGraceUntil,
+            String exitStatus,
+            Instant exitObservationEndsAt,
+            String legalPerson,
+            String businessLicenseUrl) {}
+
+    @Transactional(readOnly = true)
+    public List<MerchantAccountStatusView> myAccountStatus(Long userId) {
+        Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
+        if (allowed == null || allowed.isEmpty()) {
+            return List.of();
+        }
+        return merchantMapper.selectBatchIds(allowed).stream()
+                .map(m -> new MerchantAccountStatusView(
+                        m.getMerchantId(),
+                        com.aicabinet.trade.support.MerchantNameSupport.resolve(
+                                m.getMerchantId(), m.getMerchantName()),
+                        m.getStatus(),
+                        normalizeQual(m.getQualificationStatus()),
+                        QUAL_REJECTED.equals(normalizeQual(m.getQualificationStatus()))
+                                ? m.getQualificationRejectReason() : null,
+                        m.getQualificationGraceUntil(),
+                        normalizeExit(m.getExitStatus()),
+                        m.getExitObservationEndsAt(),
+                        m.getLegalPerson(),
+                        m.getBusinessLicenseUrl()))
+                .sorted(java.util.Comparator.comparing(MerchantAccountStatusView::merchantName))
+                .toList();
     }
 
     // ── 资质审核 ─────────────────────────────────────────────
@@ -209,7 +268,186 @@ public class MerchantGovernanceService {
         }
         auditService.appendLog(operatorId, "MERCHANT_QUALIFICATION_REVIEW", TARGET_MERCHANT,
                 merchantId, current + "->" + target + (reason == null ? "" : ",reason=" + reason));
+        notifyQualificationResult(merchantId, target, reason, now);
         return toView(requireMerchant(merchantId), null, List.of());
+    }
+
+    /**
+     * 资质审核结果通知商户（此前只写审计，商户无从知晓驳回原因）。
+     * 口径拍板（2026-12-30，测试环境可决定）：资质是商户实体事项（影响提现门禁、
+     * 驳回需补件），提交人可能不在岗 ⇒ 全团队可见 + 按人已读（V657）；
+     * 个人事项（反馈回复）仍只发本人。事务提交后发送，幂等键由不可变字段
+     * （商户+目标状态+本次审核时刻，CAS 已落库）哈希派生，重复审核不吞新通知。
+     */
+    private void notifyQualificationResult(String merchantId, String target, String reason,
+                                           Instant reviewedAt) {
+        if (notificationService == null) {
+            return;
+        }
+        boolean approved = QUAL_APPROVED.equals(target);
+        String title = approved ? "资质审核已通过" : "资质审核未通过";
+        String body = approved
+                ? "贵商户资质审核已通过，提现等资质门禁已解除。"
+                : "贵商户资质审核未通过，原因：" + reason + "。请补齐资料后联系运营复审，"
+                        + "审核通过前提现可能受限。";
+        String clientMsgId = "mq:" + java.util.UUID.nameUUIDFromBytes(
+                (merchantId + "|" + target + "|" + reviewedAt.toEpochMilli())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Runnable send = () -> {
+            try {
+                notificationService.notifyMerchantDirectInApp(merchantId, "merchant_qualification",
+                        title, body, "MERCHANT_QUALIFICATION", merchantId, clientMsgId);
+            } catch (Exception e) {
+                log.warn("merchant qualification notify failed merchant={} target={}",
+                        merchantId, target, e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    send.run();
+                                }
+                            });
+        } else {
+            send.run();
+        }
+    }
+
+    /**
+     * 商户自助提交/重提资质：仅绑定商户、仅 PENDING/REJECTED、未进入退出流程。
+     * 法人+营业执照地址必填（与审核通过门禁同口径）；提交后落 PENDING 待运营审核，
+     * 已 APPROVED 不可自改（防绕过审核换证），变更须联系运营撤销后重提。
+     */
+    @Transactional
+    public MerchantAccountStatusView submitQualification(Long userId, String merchantId,
+                                                         String legalPerson,
+                                                         String businessLicenseUrl) {
+        String mid = merchantId == null ? "" : merchantId.trim();
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
+        if (mid.isEmpty() || allowed == null || !allowed.contains(mid)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该商户");
+        }
+        String legal = legalPerson == null ? "" : legalPerson.trim();
+        String license = businessLicenseUrl == null ? "" : businessLicenseUrl.trim();
+        if (legal.isEmpty() || legal.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "法人姓名必填且最多 64 字");
+        }
+        if (!isValidLicenseUrl(license)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "营业执照地址必填且须为 http(s) 或站内路径");
+        }
+        Merchant before = requireMerchant(mid);
+        license = canonicalLicense(userId, mid, license, before.getBusinessLicenseUrl());
+        if (QUAL_APPROVED.equals(normalizeQual(before.getQualificationStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "资质已审核通过，不可自助变更；如需换证请联系运营");
+        }
+        if (!EXIT_NONE.equals(normalizeExit(before.getExitStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "商户退出清算中，不可提交资质");
+        }
+        int updated = merchantMapper.casQualificationSubmit(mid, legal, license, clock.get());
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "资质状态已变化，请刷新后重试");
+        }
+        auditService.appendLog(userId, "MERCHANT_QUALIFICATION_SUBMIT", TARGET_MERCHANT, mid,
+                normalizeQual(before.getQualificationStatus()) + "->PENDING");
+        return myAccountStatus(userId).stream()
+                .filter(v -> mid.equals(v.merchantId()))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "商户不存在"));
+    }
+
+    /**
+     * 商户自助上传营业执照照片（资质提交前置）：仅绑定商户，复用附件通道
+     * （魔数嗅探/去 EXIF/MinIO 存储/私有媒体读取）。返回的 url 回填资质提交。
+     * 已 APPROVED/退出中与提交同口径拒绝，避免传了也提交不了的孤儿图堆积。
+     */
+    @Transactional
+    public com.aicabinet.common.dto.FileAttachmentDto uploadQualificationLicense(
+            Long userId, String merchantId,
+            org.springframework.web.multipart.MultipartFile file) {
+        String mid = merchantId == null ? "" : merchantId.trim();
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
+        if (mid.isEmpty() || allowed == null || !allowed.contains(mid)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该商户");
+        }
+        Merchant merchant = requireMerchant(mid);
+        if (QUAL_APPROVED.equals(normalizeQual(merchant.getQualificationStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "资质已审核通过，不可自助变更；如需换证请联系运营");
+        }
+        if (!EXIT_NONE.equals(normalizeExit(merchant.getExitStatus()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "商户退出清算中，不可提交资质");
+        }
+        if (fileAttachmentService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "营业执照照片上传暂不可用，请稍后重试");
+        }
+        com.aicabinet.common.dto.FileAttachmentDto uploaded =
+                fileAttachmentService.uploadBusinessLicenseForMerchant(userId, mid, file);
+        auditService.appendLog(userId, "MERCHANT_QUALIFICATION_LICENSE_UPLOAD",
+                TARGET_MERCHANT, mid, "fileId=" + uploaded.fileId());
+        return uploaded;
+    }
+
+    /**
+     * 站内营业执照附件 URL（相对或完整域名）fileId 提取式。尾斜杠/query/fragment
+     * 一并纳入匹配（高危7：此前加 ?x=1 或尾斜杠即不匹配、归属校验被整体跳过）；
+     * 命中后归一化为相对路径落库，外域名前缀不进档案。
+     */
+    private static final java.util.regex.Pattern LICENSE_FILE_ID_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "^(?:https?://[^/]+)?/api/v2/media/business-licenses/(\\d+)/?(?:[?#].*)?$");
+
+    /**
+     * 执照地址形态校验：http(s) 外链或站内路径；拒协议相对 //host、反斜杠与
+     * 空白/控制字符（此前 startsWith("/") 放行 //evil.example，审核页 img 直出）。
+     */
+    static boolean isValidLicenseUrl(String license) {
+        if (license == null || license.isEmpty() || license.length() > 1024) {
+            return false;
+        }
+        for (int i = 0; i < license.length(); i++) {
+            char c = license.charAt(i);
+            if (c <= ' ' || c == '\\' || c == '"' || c == '\'' || c == '<' || c == '>') {
+                return false;
+            }
+        }
+        if (license.startsWith("https://") || license.startsWith("http://")) {
+            return license.length() > (license.startsWith("https://") ? 8 : 7);
+        }
+        return license.startsWith("/") && !license.startsWith("//");
+    }
+
+    /**
+     * 商户自助执照地址收口（高危7）：只接受站内营业执照附件（归属须为本商户，
+     * 防挂他人 fileId 骗审 + 私有媒体反查误放行），命中后归一化相对路径落库；
+     * 与档案现值完全相同则原样放行（运营代传存量图/存量外链重提不卡死）。
+     * 新外链、其它站内路径、query/尾斜杠变体一律不放行或归一化后校验——
+     * 此前不匹配正则即跳过归属校验，外链与变体形态可任意挂图。
+     * 附件服务未注入时 fail-closed。
+     */
+    private String canonicalLicense(Long userId, String merchantId, String license,
+                                    String currentLicenseUrl) {
+        if (license.equals(currentLicenseUrl)) {
+            return license;
+        }
+        java.util.regex.Matcher matcher = LICENSE_FILE_ID_PATTERN.matcher(license);
+        if (!matcher.matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "营业执照须通过站内上传提交，请重新上传照片后再提交");
+        }
+        if (fileAttachmentService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "营业执照照片校验暂不可用，请稍后重试");
+        }
+        fileAttachmentService.requireLicenseOwnedByMerchant(
+                userId, merchantId, Long.valueOf(matcher.group(1)));
+        return "/api/v2/media/business-licenses/" + matcher.group(1);
     }
 
     // ── 退出四步清算 ─────────────────────────────────────────
@@ -441,6 +679,7 @@ public class MerchantGovernanceService {
                 m.getExitObservationEndsAt(), m.getExitSettledAt(), m.getExitCompletedAt(),
                 m.getExitWalletBalanceCents(), m.getExitWalletFrozenCents(),
                 m.getExitDepositBalanceCents(), m.getExitNetCents(), m.getExitDebtCents(),
-                teamDisabledCount, teamSkippedUserIds == null ? List.of() : teamSkippedUserIds);
+                teamDisabledCount, teamSkippedUserIds == null ? List.of() : teamSkippedUserIds,
+                m.getLegalPerson(), m.getBusinessLicenseUrl());
     }
 }

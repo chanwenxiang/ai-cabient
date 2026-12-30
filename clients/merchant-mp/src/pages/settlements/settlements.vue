@@ -214,6 +214,24 @@
             <text v-if="b.confirmedAt" class="ledger-time"
               >确认于 {{ formatBatchTime(b.confirmedAt) }}</text
             >
+            <!-- 商户管理员确认/异议：账期结束后才可操作；异议进争议队列不自动改账 -->
+            <view v-if="canReviewBills && billPeriodEnded(b)" class="bill-actions">
+              <app-button
+                v-if="b.status === 'PENDING'"
+                label="确认结算单"
+                :loading="busyBillNo === b.billNo"
+                :disabled="!!busyBillNo"
+                @click="onConfirmBill(b)"
+              />
+              <app-button
+                v-if="b.status === 'PENDING' || b.status === 'CONFIRMED'"
+                variant="outline"
+                label="提出异议"
+                :loading="busyBillNo === b.billNo"
+                :disabled="!!busyBillNo"
+                @click="onObjectBill(b)"
+              />
+            </view>
           </view>
           <!-- 月度结算单加载失败时只显上方失败提示，不叠加假空 -->
           <empty-state
@@ -272,6 +290,70 @@ const { me, meFromServer, refresh: refreshMe } = useMerchantMe();
 const canViewSettlements = computed(() => hasPerm(me.value, 'merchant:settlements:view'));
 const canExport = computed(() => hasPerm(me.value, 'merchant:settlements:export'));
 const exporting = ref(false);
+/**
+ * 确认/异议仅商户管理员：前端以团队管理权限作显隐代理，
+ * 后端按 merchant/merchant_admin 角色复核为准（不符返回明确 403 文案）。
+ */
+const canReviewBills = computed(() => hasPerm(me.value, 'merchant:users:edit'));
+const busyBillNo = ref('');
+
+/** 账期已结束（东八区当前月之前）才可确认/异议，本月滚动快照不操作。 */
+function billPeriodEnded(b: MerchantSettlementBillDto) {
+  const m = /^(\d{4}-\d{2})/.exec(String(b.periodMonth || '').trim());
+  if (!m) return false;
+  return m[1] < dateISO(new Date()).slice(0, 7);
+}
+
+function onConfirmBill(b: MerchantSettlementBillDto) {
+  if (busyBillNo.value) return;
+  uni.showModal({
+    title: '确认结算单',
+    content: `确认 ${billPeriodLabel(b.periodMonth)} 商户所得 ${money(b.merchantCents)}？确认后金额冻结，差异需走调整单。`,
+    confirmText: '确认',
+    success: (res) => {
+      if (!res.confirm) return;
+      busyBillNo.value = b.billNo;
+      merchantApi
+        .confirmSettlementBill(b.billNo, Number(b.merchantCents))
+        .then(() => {
+          showSuccess('结算单已确认');
+          return load();
+        })
+        .catch((e) => showLongError(e, '确认失败'))
+        .finally(() => {
+          busyBillNo.value = '';
+        });
+    }
+  });
+}
+
+function onObjectBill(b: MerchantSettlementBillDto) {
+  if (busyBillNo.value) return;
+  uni.showModal({
+    title: '提出异议',
+    editable: true,
+    placeholderText: '请说明异议（如金额/笔数对不上）',
+    confirmText: '提交异议',
+    success: (res) => {
+      if (!res.confirm) return;
+      const reason = String(res.content || '').trim();
+      if (!reason) {
+        showError('异议理由不能为空');
+        return;
+      }
+      busyBillNo.value = b.billNo;
+      merchantApi
+        .objectSettlementBill(b.billNo, reason)
+        .then((r) => {
+          showSuccess(r.alreadyOpen ? '异议已在处理中' : '异议已提交，平台核对后处理');
+        })
+        .catch((e) => showLongError(e, '异议提交失败'))
+        .finally(() => {
+          busyBillNo.value = '';
+        });
+    }
+  });
+}
 
 // MA-579：原实现取设备本地时区，与列表/导出展示的东八区口径不同源；顺带更名
 // （旧名 localDateISO 会让人以为「本地」是期望行为）
@@ -919,6 +1001,14 @@ function onExport() {
   display: flex;
   flex-direction: column;
   align-items: stretch;
+}
+.bill-actions {
+  display: flex;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+}
+.bill-actions > * {
+  flex: 1;
 }
 .page-body {
   padding: var(--gap-md) var(--page-gutter) calc(48rpx + env(safe-area-inset-bottom));

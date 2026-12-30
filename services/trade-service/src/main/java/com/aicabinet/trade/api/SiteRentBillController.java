@@ -38,9 +38,11 @@ public class SiteRentBillController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long contractId,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String overdue,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, contractId, keyword, page, size)); 
+        boolean overdueOnly = "1".equals(overdue) || "true".equalsIgnoreCase(overdue);
+        return ApiResponse.ok(billService.list(operatorId(request), billMonth, status, contractId, keyword, overdueOnly, page, size));  
     }
 
     @RequiresPermissions("ops:org:list")

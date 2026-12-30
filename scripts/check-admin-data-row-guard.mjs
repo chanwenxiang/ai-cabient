@@ -111,7 +111,8 @@ const METHODS = {
   updateRow: /\bupdateRow\s*\(\s*Long\s+operatorId\s*,\s*String\s+table\s*,\s*String\s+id\s*,/,
   insertRow: /\binsertRow\s*\(\s*Long\s+operatorId\s*,\s*String\s+table\s*,/,
   primaryKey: /\bPkColumn\s+primaryKey\s*\(\s*String\s+table\s*\)/,
-  excludedForWrite: /\bexcludedForWrite\s*\(\s*String\s+table\s*,\s*String\s+pkColumn\s*\)/
+  excludedForWrite: /\bexcludedForWrite\s*\(\s*String\s+table\s*,\s*String\s+pkColumn\s*\)/,
+  derivedColumns: /\bderivedColumns\s*\(\s*String\s+table\s*\)\s*\{/
 };
 
 /** 纯判据：入参为 AdminDataManageService.java 原文，返回违规列表（空 = 绿）。 */
@@ -126,6 +127,21 @@ export function problemsInSource(raw) {
   }
   if (!/\bDERIVED_COLUMNS\b/.test(src)) {
     problems.push('找不到 DERIVED_COLUMNS 派生列登记（派生列排除失去依据）');
+  }
+  // 子串假绿收紧：登记表必须被 derivedColumns 方法体真正读取，
+  // 只留一个未被引用的 DERIVED_COLUMNS 常量（或 derivedColumns 恒空）不算排除。
+  if (bodies.derivedColumns && !/\bDERIVED_COLUMNS\b/.test(bodies.derivedColumns)) {
+    problems.push('derivedColumns 未读取 DERIVED_COLUMNS 登记（派生列排除空转）');
+  }
+  // 读了登记表却不回传登记结果（恒空集）/ 守卫塞进 if(false) 死分支
+  // = 锚点在场不执行。空表名早退 return Set.of() 合法，只认回传形态。
+  if (bodies.derivedColumns && !/\breturn\b[^;]*\bDERIVED_COLUMNS\b/.test(bodies.derivedColumns)) {
+    problems.push('derivedColumns 未回传 DERIVED_COLUMNS 登记结果（派生列排除空转）');
+  }
+  for (const [name, body] of Object.entries(bodies)) {
+    if (body && /\bif\s*\(\s*false\s*\)/.test(body)) {
+      problems.push(`${name} 含 if(false) 死分支（守卫锚点在场但永不执行）`);
+    }
   }
   if (problems.length) return problems;
 

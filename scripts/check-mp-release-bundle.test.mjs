@@ -13,6 +13,7 @@
  */
 import {
   AGGREGATE_BUNDLES,
+  computeSourceHash,
   evaluateAggregate,
   evaluateBundle,
   evaluateStrayDirs
@@ -328,6 +329,98 @@ assert(evaluateAggregate([AGGREGATE_BUNDLES[0]]).length > 0, '只在场一份未
   assert(
     f.some((x) => x.includes('markedAt')),
     '无 newestSource 时缺 markedAt 未判红：' + f.join(' | ')
+  );
+}
+
+// 24) 内容哈希判新鲜度（2026-12-30：审计触碰 org-scope.ts 的 mtime、内容未变，
+//     旧 mtime 判据两次把新鲜产物误判过期）：哈希一致时 mtime 再新也不红
+{
+  const f = evaluateBundle(
+    bundle({
+      marker: { ...RELEASE_MARKER, sourceHash: 'abc123' },
+      sourceHash: 'abc123',
+      newestSource: {
+        rel: 'clients/merchant-mp/src/utils/org-scope.ts',
+        mtimeMs: Date.parse('2026-12-30T04:56:41Z')
+      }
+    })
+  );
+  assert(f.length === 0, '内容未变仅 mtime 被触碰被误判过期：' + f.join(' | '));
+}
+
+// 25) 哈希不一致 ⇒ 红，哪怕源码 mtime 比标记还旧（内容改了回拨时间戳也挡不住）
+{
+  const f = evaluateBundle(
+    bundle({
+      marker: { ...RELEASE_MARKER, sourceHash: 'abc123' },
+      sourceHash: 'def456',
+      newestSource: { rel: 'src/a.vue', mtimeMs: Date.parse('2026-11-19T03:00:00Z') }
+    })
+  );
+  assert(
+    f.some((x) => x.includes('产物已过期') && x.includes('sourceHash')),
+    '内容已改未判红：' + f.join(' | ')
+  );
+}
+
+// 26) 标记带 sourceHash 但当前哈希算不出 ⇒ 红（新鲜度不可证 fail-closed）
+{
+  const f = evaluateBundle(
+    bundle({ marker: { ...RELEASE_MARKER, sourceHash: 'abc123' }, sourceHash: null })
+  );
+  assert(
+    f.some((x) => x.includes('无法计算当前源码哈希')),
+    '哈希不可算未判红：' + f.join(' | ')
+  );
+}
+
+// 27) computeSourceHash：同内容同哈希（与顺序无关）、改内容/改路径即变、空集合 null
+{
+  const a = computeSourceHash([
+    { rel: 'src/a.ts', content: 'export const a = 1;' },
+    { rel: 'src/b.ts', content: 'export const b = 2;' }
+  ]);
+  const reordered = computeSourceHash([
+    { rel: 'src/b.ts', content: 'export const b = 2;' },
+    { rel: 'src/a.ts', content: 'export const a = 1;' }
+  ]);
+  assert(a && a === reordered, '同内容不同顺序哈希不一致');
+  assert(
+    computeSourceHash([{ rel: 'src/a.ts', content: 'export const a = 2;' }]) !==
+      computeSourceHash([{ rel: 'src/a.ts', content: 'export const a = 1;' }]),
+    '改内容哈希未变'
+  );
+  assert(
+    computeSourceHash([{ rel: 'src/c.ts', content: 'export const a = 1;' }]) !==
+      computeSourceHash([{ rel: 'src/a.ts', content: 'export const a = 1;' }]),
+    '改路径哈希未变'
+  );
+  assert(computeSourceHash([]) === null, '空集合应回 null');
+}
+
+// 28) 中危 60：appid 钉值 + artifactHash
+{
+  const wrong = evaluateBundle(
+    bundle({
+      config: { appid: 'wx0000000000000000', setting: { urlCheck: true } },
+      expectedAppid: 'wx6dacefb3671de630'
+    })
+  );
+  assert(
+    wrong.some((x) => x.includes('appid 与预期不一致')),
+    '错 appid 未判红'
+  );
+  const tampered = evaluateBundle(
+    bundle({ marker: { ...RELEASE_MARKER, artifactHash: 'aaa' }, artifactHash: 'bbb' })
+  );
+  assert(
+    tampered.some((x) => x.includes('artifactHash')),
+    '产物被替换未判红'
+  );
+  const noHash = evaluateBundle(bundle({ artifactHash: 'bbb' }));
+  assert(
+    noHash.some((x) => x.includes('缺少 artifactHash')),
+    '旧标记无 artifactHash 未判红'
   );
 }
 

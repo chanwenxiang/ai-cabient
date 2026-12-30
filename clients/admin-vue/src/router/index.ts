@@ -282,6 +282,13 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '月结单台账', group: '补货与仓储', perm: 'ops:warehouse:list' }
   },
   {
+    // 入库调整单台账：此前只有详情/审批接口，历史单据无列表可查
+    path: 'warehouse/inbound-adjustments',
+    name: 'warehouse-inbound-adjustments',
+    component: () => import('@/views/warehouse/WarehouseInboundAdjustmentsView.vue'),
+    meta: { title: '入库调整单', group: '补货与仓储', perm: 'ops:warehouse:list' }
+  },
+  {
     // V326（E3 缺口 #8）：供应商月度对账单 —— 流水口径（V326 起有数据），期末=期初+应付−退货−付款
     path: 'warehouse/reconciliation',
     name: 'warehouse-reconciliation',
@@ -506,6 +513,13 @@ const bizChildren: RouteRecordRaw[] = [
     name: 'marketing-roi',
     component: () => import('@/views/growth/MarketingRoiView.vue'),
     meta: { title: '活动效果分析', group: '数据报表' }
+  },
+  {
+    // 增长报表族：积分负债/增长成本/首单漏斗/召回明细/满意度（此前后端有接口无页面）
+    path: 'growth-reports',
+    name: 'growth-reports',
+    component: () => import('@/views/growth/GrowthReportsView.vue'),
+    meta: { title: '增长报表', group: '数据报表' }
   },
   {
     path: 'replenishment-staff',

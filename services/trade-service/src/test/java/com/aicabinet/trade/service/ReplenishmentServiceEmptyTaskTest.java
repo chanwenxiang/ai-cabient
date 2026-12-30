@@ -12,7 +12,11 @@ import com.aicabinet.trade.mapper.ReplenishmentRouteMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskLineMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.support.ApiMessages;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,6 +57,17 @@ class ReplenishmentServiceEmptyTaskTest {
     @Mock private MerchantFeaturePackService merchantFeaturePackService;
 
     private ReplenishmentService replenishmentService;
+
+    @BeforeAll
+    static void initLambdaCache() {
+        // 纯 mock 单测不启动 MyBatis-Plus，生产 clearReassignCheckInFields 的
+        // lambdaUpdate 构造时需要 ReplenishmentTask 的 TableInfo/lambda cache；
+        // 显式初始化（生产由 MP 启动时完成），不改业务语义。
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(
+                        new MybatisConfiguration(), ReplenishmentTask.class.getName()),
+                ReplenishmentTask.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -147,9 +162,57 @@ class ReplenishmentServiceEmptyTaskTest {
         verify(taskRepository, never()).save(any());
     }
 
+    /** 待拍板项4：有未上架明细（含已签收未上柜）可取消，出库走未上架回滚回仓。 */
+    @Test
+    void cancelEmptyTask_unappliedLinesWithOutbound_rollsBackOutbound() { 
+        ReplenishmentTask task = baseTask(13L);
+        task.setStatus("IN_PROGRESS");
+        task.setOutboundId(101L);
+        ReplenishmentTaskLine pending = new ReplenishmentTaskLine();
+        pending.setApplied(false);
+        when(taskRepository.findByIdForUpdate(13L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(13L)).thenReturn(List.of(pending));
+        when(taskRepository.findByOutboundId(101L)).thenReturn(List.of(task));
+        when(taskRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        var dto = replenishmentService.cancelEmptyTask(1L, 13L);
+
+        assertEquals("CANCELLED", dto.status());
+        verify(warehouseService).cancelOutboundForDeviceForUnappliedTask(101L, "CAB-1", 1L);
+        verify(warehouseService, never()).cancelUnreceivedOutboundForDevice(any(), any(), any());
+    }
+
+    /** 同出库同柜兄弟任务已上架：取消本任务会把已上架货回仓双计，必须拒绝。 */
+    @Test
+    void cancelEmptyTask_siblingTaskApplied_rejected() {
+        ReplenishmentTask task = baseTask(14L);
+        task.setStatus("IN_PROGRESS");
+        task.setOutboundId(102L);
+        ReplenishmentTask sibling = baseTask(15L);
+        sibling.setStatus("IN_PROGRESS");
+        sibling.setOutboundId(102L);
+        ReplenishmentTaskLine applied = new ReplenishmentTaskLine();
+        applied.setApplied(true);
+        when(taskRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(task));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(14L)).thenReturn(List.of());
+        when(taskRepository.findByOutboundId(102L)).thenReturn(List.of(task, sibling));
+        // 中危19：兄弟任务须行锁重读后再查 applied（防并发上架穿透）
+        when(taskRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(sibling));
+        when(taskLineRepository.findByTaskIdOrderByLineIdAsc(15L)).thenReturn(List.of(applied));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> replenishmentService.cancelEmptyTask(1L, 14L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals(ApiMessages.REPLENISHMENT_CANCEL_NOT_EMPTY, ex.getReason());
+        verify(warehouseService, never())
+                .cancelOutboundForDeviceForUnappliedTask(any(), any(), any());
+        verify(taskRepository, never()).save(any());
+    }
+
     /** AU-111：取消必须持任务锁 + 行锁重查（对齐 completeTask/checkIn 兄弟路径），禁裸 findById。 */
     @Test
-    void cancelEmptyTask_usesTaskLockAndRereadsForUpdate() {
+    void cancelEmptyTask_usesTaskLockAndRereadsForUpdate() {  
         ReplenishmentTask task = baseTask(11L);
         task.setStatus("PENDING");
         when(taskRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(task));
@@ -200,6 +263,8 @@ class ReplenishmentServiceEmptyTaskTest {
         assertEquals("PENDING", dto.status());
         assertNull(dto.checkInAt());
         verify(sessionService).closeRestockSessionsForTask(eq(31L), anyString());
+        // 清签到列须显式 wrapper 落库（updateById 忽略 null），不只改内存对象
+        verify(taskRepository).update(isNull(), any());
     }
 
     @Test

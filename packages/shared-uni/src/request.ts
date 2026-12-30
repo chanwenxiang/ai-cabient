@@ -34,6 +34,77 @@ export function isMpAuthFailure(err: unknown): boolean {
   return code === 'UNAUTHORIZED' || code === 'FORBIDDEN';
 }
 
+/**
+ * 401 刷新后能否自动重放原请求（2026-12-30 中危）。
+ *
+ * 401 多数来自鉴权拦截器（业务未执行），但并非所有路径都保证如此：
+ * 可选鉴权/网关后置校验等场景下首请求可能已落库，盲目重放非幂等 POST
+ * 会重复建单/重复扣款。只重放：
+ * - 只读方法 GET/HEAD/OPTIONS；
+ * - 已登记的全量替换 PUT 端点（IDEMPOTENT_PUT_PATHS）；DELETE 不重放；
+ * - POST/PATCH 且请求体带客户端幂等键、且端点已登记服务端按 key 回放
+ *   （IDEMPOTENT_WRITE_PATHS；字段名存在本身不证明去重）。
+ * 其余写请求刷新成功后不重放，抛 AUTH_REFRESHED_RETRY 让用户重新提交
+ * （会话已续期，二次提交不会再撞 401）。
+ */
+const IDEMPOTENCY_KEY_FIELDS = ['requestNo', 'refNo', 'idempotencyKey', 'clientRequestId'];
+
+/**
+ * 中危 43：字段名存在不证明服务端去重——只有登记过「服务端按该键回放」的
+ * 端点才允许带键重放；新增带键端点必须在此登记并核后端去重实现。
+ */
+const IDEMPOTENT_WRITE_PATHS: RegExp[] = [
+  /\/merchant\/wallet\/withdraw$/,
+  /\/merchant\/line-wallet\/withdraw$/,
+  /\/merchant\/satellite-purchase\/orders$/,
+  /\/feedback$/,
+  /\/payment\/recharge\/prepay$/,
+  /\/member\/redeem$/,
+  /\/marketing\/campaigns\/[^/]+\/claim$/
+];
+
+/**
+ * PUT 全量替换/绝对值写入的已核端点：同 body 重放结果一致。
+ * 未登记的 PUT/DELETE 不凭方法名放行（DELETE 暂无已核端点）。
+ */
+const IDEMPOTENT_PUT_PATHS: RegExp[] = [
+  /\/account\/nickname$/,
+  /\/merchant\/ops-config$/,
+  /\/merchant\/tax-profile$/,
+  /\/merchant\/prep-orders\/[^/]+\/items$/,
+  /\/merchant\/warehouse\/stocktakes\/[^/]+\/lines\/[^/]+$/,
+  /\/sessions\/[^/]+\/cart$/,
+  /\/member\/notifications\/prefs$/
+];
+
+function hasIdempotencyKey(data?: unknown): boolean {
+  if (data && typeof data === 'object') {
+    const body = data as Record<string, unknown>;
+    return IDEMPOTENCY_KEY_FIELDS.some((f) => {
+      const v = body[f];
+      return typeof v === 'string' ? v.trim() !== '' : v != null && v !== '';
+    });
+  }
+  if (typeof data === 'string') {
+    return IDEMPOTENCY_KEY_FIELDS.some((f) => new RegExp(`(^|&)${f}=[^&]+`).test(data));
+  }
+  return false;
+}
+
+export function is401ReplaySafe(
+  method: string | undefined,
+  data?: unknown,
+  path?: string
+): boolean {
+  const m = String(method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return true;
+  const cleanPath = String(path || '').split('?')[0];
+  if (m === 'PUT') return IDEMPOTENT_PUT_PATHS.some((re) => re.test(cleanPath));
+  if (m === 'DELETE') return false;
+  if (!hasIdempotencyKey(data)) return false;
+  return IDEMPOTENT_WRITE_PATHS.some((re) => re.test(cleanPath));
+}
+
 /** 小程序端会话能力：由各客户端注入存储键与登录跳转策略。 */
 export interface MpApiSession {
   baseUrl: string;
@@ -255,7 +326,7 @@ export function formatMpRequestError(
       // 位置是原生居中改不了）；完整排查指引改走 console.warn。
       const fullHint =
         '请求失败（网络层）。排查：① 开发者工具勾选「忽略 HTTP 域名合法性校验」' +
-        '（支付宝：详情→本地设置；微信：详情→本地设置）② 真机请点右上角「···」打开「开发调试」' +
+        '（详情→本地设置）② 真机请点右上角「···」打开「开发调试」' +
         '③ 正式版需在小程序后台「开发管理→服务器域名」加入当前域名' +
         '④ 确认设备网络可达当前 API：' +
         (baseUrl || '未知') +
@@ -437,6 +508,26 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * 低危：语义拆分——本函数判的是「结果未知」（传输失败/5xx，服务端可能已落库），
+ * 调用方应保留幂等键/锁定意图先核对，**不是**「可安全自动重试」。
+ * 新代码用 isMpOutcomeUnknown；自动重试判定用 isMpAutoRetryableTransportError。
+ */
+export function isMpOutcomeUnknown(err: unknown): boolean {
+  return isRetriableMpTransportError(err);
+}
+
+/** 仅传输层失败（超时/网络）才可自动重试；5xx 结果未知不在此列。 */
+export function isMpAutoRetryableTransportError(err: unknown): boolean {
+  if (!(err instanceof Error) || isMpAuthFailure(err)) return false;
+  const code = String((err as MpApiError).code || '').toUpperCase();
+  if (code === 'MP_TRANSPORT_TIMEOUT' || code === 'MP_TRANSPORT_NETWORK') return true;
+  const st = (err as MpApiError).status;
+  if (typeof st === 'number') return false;
+  const msg = err.message || '';
+  return msg.includes('请求超时') || msg.includes('网络不太稳定') || msg.includes('timeout');
+}
+
 export function isRetriableMpTransportError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   // 鉴权失败不重试；仅超时/网络层
@@ -528,6 +619,12 @@ function mpRequestOnce<T>(
                     'UNAUTHORIZED'
                   )
                 );
+                return;
+              }
+              // 中危：非幂等 POST/PATCH 不自动重放（首请求可能已落库），
+              // 会话已刷新，提示用户重新提交；带幂等键的写请求照常回放。
+              if (!is401ReplaySafe(method, data, path)) {
+                reject(createMpApiError('登录状态已刷新，请重新提交', 401, 'AUTH_REFRESHED_RETRY'));
                 return;
               }
               mpRequestOnce<T>(opts, path, method, data, auth, true).then(resolve, reject);

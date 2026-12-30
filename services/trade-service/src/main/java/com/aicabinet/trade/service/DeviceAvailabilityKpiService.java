@@ -21,8 +21,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 设备可用性 KPI 日快照：离线事件数、自动锁机/解锁数、人工解锁占比、
@@ -62,7 +64,12 @@ public class DeviceAvailabilityKpiService {
         this.self = self;
     }
 
-    @Transactional
+    /**
+     * 中危20：本方法不标 @Transactional——此前外层事务与内层 snapshotDaily/
+     * snapshotDeviceOnlineRates 共用同一事务，在线率失败被 catch 后共享事务已标
+     * rollback-only，KPI 快照提交一并失败（注释称独立、实际毒化整事务）。
+     * 两子快照各自经 self 代理独立事务，失败互不拖垮。
+     */
     public DeviceAvailabilityKpiDto snapshotYesterday() {
         DeviceAvailabilityKpiDto dto = self.snapshotDaily(LocalDate.now(ZONE).minusDays(1));
         // CB-018 ②：柜机×日在线率同窗快照。独立 try：在线率是增强指标，失败只记错误，
@@ -85,17 +92,22 @@ public class DeviceAvailabilityKpiService {
     /** 指定日期：已有日快照返回快照（终值），无快照则按当天口径实时计算。 */
     @Transactional(readOnly = true)
     public DeviceAvailabilityKpiDto getByDate(LocalDate date) {
-        // 未来日期无事件是「还没发生」，不是统计为 0：拒绝而非回一排假 0
-        if (date != null && date.isAfter(LocalDate.now(ZONE))) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.BAD_REQUEST, "统计日期不能晚于今天");
-        }
+        requireSnapshotDate(date);
         DeviceAvailabilityKpiDaily existing = kpiRepository.selectById(date);
         return existing != null ? toDto(existing) : toDto(computeRow(date));
     }
 
+    /** 中危20：未来/null 日期拒绝——此前 snapshot 入口无守卫，会落假 0 快照行。 */
+    private static void requireSnapshotDate(LocalDate date) {
+        if (date == null || date.isAfter(LocalDate.now(ZONE))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "统计日期不能晚于今天");
+        }
+    }
+
     @Transactional
     public DeviceAvailabilityKpiDto snapshotDaily(LocalDate date) {
+        requireSnapshotDate(date);
         if (!distributedLockService.tryLock(deviceKpiDailyLockKey(date), 60, 5)) {
             log.warn("device kpi snapshot lock busy date={}", date);
             return self.getByDate(date);
@@ -125,6 +137,7 @@ public class DeviceAvailabilityKpiService {
      */
     @Transactional
     public int snapshotDeviceOnlineRates(LocalDate date) {
+        requireSnapshotDate(date);
         if (!distributedLockService.tryLock(deviceOnlineRateLockKey(date), 60, 5)) {
             log.warn("device online rate snapshot lock busy date={}", date);
             return 0;
@@ -158,12 +171,19 @@ public class DeviceAvailabilityKpiService {
             }
         }
         var devices = deviceRepository.selectList(
-                Wrappers.<DeviceInfo>lambdaQuery().select(DeviceInfo::getDeviceId));
+                Wrappers.<DeviceInfo>lambdaQuery()
+                        .select(DeviceInfo::getDeviceId, DeviceInfo::getCreatedAt));
         Instant computedAt = Instant.now();
         int written = 0;
         for (DeviceInfo d : devices) {
             String deviceId = d.getDeviceId();
             if (deviceId == null || deviceId.isBlank()) {
+                continue;
+            }
+            // 中危20 历史分母：统计日结束后才注册的设备不写历史行（此前给当前
+            // 全部设备写历史在线率，后注册设备被算入过去分母）；createdAt 为
+            // null 的存量行保守计入（注册时间未知不臆测为新设备）。
+            if (d.getCreatedAt() != null && !d.getCreatedAt().isBefore(dayEnd)) {
                 continue;
             }
             long offline = Math.min(offlineByDevice.getOrDefault(deviceId, 0L), totalMinutes);
@@ -237,17 +257,27 @@ public class DeviceAvailabilityKpiService {
 
         DeviceAvailabilityKpiDaily row = new DeviceAvailabilityKpiDaily();
         row.setKpiDate(date);
-        row.setDeviceTotal((int) deviceRepository.count());
+        // 中危20 历史分母：只算统计日结束前已注册设备（createdAt null 存量保守计入），
+        // 此前用当前设备总数算历史日，后注册设备污染历史分母。
+        Long deviceTotal = deviceRepository.selectCount(
+                Wrappers.<DeviceInfo>lambdaQuery()
+                        .and(w -> w.isNull(DeviceInfo::getCreatedAt)
+                                .or(w2 -> w2.lt(DeviceInfo::getCreatedAt, end))));
+        row.setDeviceTotal(deviceTotal == null ? 0 : deviceTotal.intValue());
         row.setOfflineEvents((int) exceptionRepository
                 .countByExceptionTypeAndCreatedAtBetween("DEVICE_OFFLINE", start, end));
+        // 中危20：autoLockCount 只算离线超时自动停售卡，此前统计全部 DEVICE_FAULT
+        // （含消费者报修）名实不符；avgLockHours 同口径。
         row.setAutoLockCount((int) exceptionRepository
-                .countByExceptionTypeAndCreatedAtBetween("DEVICE_FAULT", start, end));
+                .countByTypeAndTitlePrefixAndCreatedAtBetween("DEVICE_FAULT",
+                        OpsExceptionService.OFFLINE_AUTO_LOCK_TITLE, start, end));
         row.setAutoUnlockCount((int) auditRepository
                 .countByActionAndCreatedAtBetween("DEVICE_AUTO_UNLOCK_STABLE_ONLINE", start, end));
         row.setManualUnlockCount((int) auditRepository
                 .countByActionAndOperatorIdNotAndCreatedAtBetween("DEVICE_UNLOCK", 0L, start, end));
         row.setAvgLockHours(exceptionRepository
-                .avgResolutionHoursByExceptionTypeAndCreatedAtBetween("DEVICE_FAULT", start, end));
+                .avgResolutionHoursByTypeAndTitlePrefixAndCreatedAtBetween("DEVICE_FAULT",
+                        OpsExceptionService.OFFLINE_AUTO_LOCK_TITLE, start, end));
         row.setAvgRecoverHours(exceptionRepository
                 .avgResolutionHoursByExceptionTypeAndCreatedAtBetween("DEVICE_OFFLINE", start, end));
 
@@ -259,11 +289,48 @@ public class DeviceAvailabilityKpiService {
         return row;
     }
 
+    /**
+     * 当日离线台数：离线区间与当日相交的设备去重，含前日开始、跨日持续未恢复的设备。
+     * 只数当日新增事件（offlineEvents）会让持续离线在次日显示 0，误读为已恢复。
+     * 当日另并入当前 online_status=OFFLINE 的台账设备，覆盖离线异常未生成/已人工关闭的漏数；
+     * 历史日不并入当前状态，避免把今天的离线回填到过去。
+     */
+    private int offlineDevicesOn(LocalDate date) {
+        if (date == null) {
+            return 0;
+        }
+        Instant start = date.atStartOfDay(ZONE).toInstant();
+        Instant end = date.plusDays(1).atStartOfDay(ZONE).toInstant();
+        Set<String> deviceIds = new HashSet<>();
+        var segments = exceptionRepository.findOfflineSegmentsOverlapping(start, end);
+        if (segments != null) {
+            for (OpsException seg : segments) {
+                if (seg.getDeviceId() != null && !seg.getDeviceId().isBlank()) {
+                    deviceIds.add(seg.getDeviceId());
+                }
+            }
+        }
+        if (date.equals(LocalDate.now(ZONE))) {
+            var offlineNow = deviceRepository.selectList(Wrappers.<DeviceInfo>lambdaQuery()
+                    .select(DeviceInfo::getDeviceId)
+                    .eq(DeviceInfo::getOnlineStatus, "OFFLINE"));
+            if (offlineNow != null) {
+                for (DeviceInfo d : offlineNow) {
+                    if (d.getDeviceId() != null && !d.getDeviceId().isBlank()) {
+                        deviceIds.add(d.getDeviceId());
+                    }
+                }
+            }
+        }
+        return deviceIds.size();
+    }
+
     private DeviceAvailabilityKpiDto toDto(DeviceAvailabilityKpiDaily row) {
         return new DeviceAvailabilityKpiDto(
                 row.getKpiDate(),
                 nz(row.getDeviceTotal()),
                 nz(row.getOfflineEvents()),
+                offlineDevicesOn(row.getKpiDate()),
                 nz(row.getAutoLockCount()),
                 nz(row.getAutoUnlockCount()),
                 nz(row.getManualUnlockCount()),

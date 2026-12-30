@@ -257,6 +257,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "dispute_supplement_idempotency",
+      "policy": "RETAIN",
+      "why": "消费者争议补充证据幂等凭证（V672，user_id+idempotency_key 唯一，存 ticket_id/payload_fingerprint/message_id）：同键回放判定与异载荷 409 依赖凭证行长期存在，清理会让旧键重放并重复追加证据；与 provider_profit_sharing_refund_event 幂等台账同口径 RETAIN"
+    },
+    {
       "table": "dispute_ticket",
       "policy": "RETAIN",
       "why": "业务/配置实体"

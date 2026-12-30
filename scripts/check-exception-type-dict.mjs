@@ -17,9 +17,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = process.env.EXCEPTION_DICT_ROOT
-  ? path.resolve(process.env.EXCEPTION_DICT_ROOT)
-  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具把门禁复制进沙箱 scripts/ 后 spawn。
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const errors = [];
 
 /** ops_exception.exception_type 的列宽（varchar(32)）。 */

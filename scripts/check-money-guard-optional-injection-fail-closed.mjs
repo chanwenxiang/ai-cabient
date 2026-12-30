@@ -29,9 +29,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 中危 66 同族清理（2026-12-30）：扫描根固定为仓根，不接受 GATE_ROOT
+// 环境变量改根（CI 可被改指假树假绿）；夹具走 evaluate(root) 注入沙箱。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-money-guard-optional-injection-fail-closed]';
 const MIN_DECLS = 2;
 const MONEY_TYPE =
@@ -174,6 +174,24 @@ export function judgeFile(rel, rawSrc) {
     ) {
       problems.push(`R2 ${rel}: ${field} 用 \`!= null && ${field}.…\` 短路跳过守卫（缺失即放行）`);
     }
+    // R2d 或短路 fail-open：field == null || field.xxx()（缺失直接放行）
+    if (
+      new RegExp(
+        `\\b${f}\\s*==\\s*null\\s*\\|\\|[^;{}]*\\b${f}\\s*\\.\\s*${DECISION_METHOD}\\s*\\(`
+      ).test(code)
+    ) {
+      problems.push(
+        `R2 ${rel}: ${field} 用 \`== null || ${field}.…\` 或短路跳过守卫（缺失即放行）`
+      );
+    }
+    // R2e 缺失返回放行值：if (field == null) return true;
+    if (
+      new RegExp(
+        `\\bif\\s*\\(\\s*${f}\\s*==\\s*null\\b[^)]*\\)\\s*\\{?\\s*return\\s+true\\s*;`
+      ).test(code)
+    ) {
+      problems.push(`R2 ${rel}: ${field} 缺失时 return true 放行——守卫未装配不得判通过`);
+    }
     // R2b 三元 fail-open：field == null ? true/Optional.empty()/null/0 : field.xxx()
     if (
       new RegExp(
@@ -226,7 +244,10 @@ export function judgeFile(rel, rawSrc) {
           const semi = code.indexOf(';', j);
           elseText = semi < 0 ? '' : code.slice(j, semi + 1);
         }
-        elseBlocks = /\b(?:throw|return)\b/.test(elseText);
+        // else 里 return true 是放行不是拦截（2026-12-30 语义夹具补）
+        elseBlocks =
+          /\bthrow\b/.test(elseText) ||
+          (/\breturn\b/.test(elseText) && !/\breturn\s+true\s*;/.test(elseText));
       }
       if (!elseBlocks) {
         problems.push(

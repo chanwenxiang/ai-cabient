@@ -76,6 +76,11 @@ assert(
   'CRLF 归一 + 续行合并 + 整行注释剥离'
 );
 
+// 3b) 语义补（2026-12-30）：grep -m / awk exit 早退、find 大输出生产者
+assert(judge('git log --oneline | grep -m 1 fix').length === 1, 'git log | grep -m 1 必须红');
+assert(judge("git log --oneline | awk 'NR==1{exit}'").length === 1, 'git log | awk exit 必须红');
+assert(judge('find services -name "*.java" | head -5').length === 1, 'find | head 必须红');
+
 // 4) 管道计数锚点：扫不到管道时计数为 0（主程序据此 fail-closed）
 assert(evaluate([{ rel: 'x.yml', src: 'name: x\n' }]).pipelineCount === 0, '无管道计数应为 0');
 

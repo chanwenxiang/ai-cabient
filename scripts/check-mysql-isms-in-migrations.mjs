@@ -155,12 +155,9 @@ const PATTERNS = [
     why: 'MySQL 客户端指令（Flyway 不认，会当成语句报错）',
     fix: 'PG 函数体不需要改分隔符；必须写 DO $$ … $$ 时用 dollar-quoting'
   },
-  {
-    id: 'MySQL 的 IF() 函数',
-    re: /\bIF\s*\(/gi,
-    why: 'MySQL 的三元函数 IF(cond, a, b)（PG 的 IF 只存在于 PL/pgSQL 的 `IF … THEN`，不带括号）',
-    fix: 'PG 用 CASE WHEN … THEN … ELSE … END'
-  },
+  // MySQL 的 IF() 函数不在正则表里：PL/pgSQL 语句形 `IF (SELECT …) <> 7 THEN`
+  // 同样以 IF ( 开头（V670:101 实证误报），须靠括号配平 + 顶层逗号区分，
+  // 见下方 findMysqlIfCalls。
   {
     id: 'ADD CONSTRAINT IF NOT EXISTS',
     re: /\bADD\s+CONSTRAINT\s+IF\s+NOT\s+EXISTS\b|\bRENAME\s+TO\s+IF\b/gi,
@@ -231,6 +228,41 @@ function lineText(text, index) {
   return text.slice(start, end).trim();
 }
 
+/**
+ * 找 MySQL 三元函数 IF(cond, a, b)：IF ( 后括号配平（跳过单引号字符串），
+ * 外层括号内顶层逗号 ≥2 才是三元函数调用。PL/pgSQL 语句形
+ * `IF (SELECT count(*) …) <> 7 THEN` / `IF (x > 0) THEN` 顶层逗号为 0
+ * （IN 列表/子查询里的逗号都在嵌套层），放行；`IF NOT EXISTS (…)` 不以
+ * IF ( 开头，天然不匹配。判据未放宽：真 MySQL IF(a>b,1,0) 仍红。
+ */
+function findMysqlIfCalls(code) {
+  const hits = [];
+  for (const m of code.matchAll(/\bIF\s*\(/gi)) {
+    let i = m.index + m[0].length;
+    let depth = 1;
+    let topCommas = 0;
+    let inString = false;
+    for (; i < code.length && depth > 0; i++) {
+      const c = code[i];
+      if (inString) {
+        if (c === "'") {
+          if (code[i + 1] === "'") i++;
+          else inString = false;
+        }
+        continue;
+      }
+      if (c === "'") inString = true;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === ',' && depth === 1) topCommas++;
+    }
+    // 配平右括号后紧跟 THEN 的是 PL/pgSQL 语句形，即使顶层逗号异常也放行
+    const after = code.slice(i, i + 16);
+    if (topCommas >= 2 && !/^\s*THEN\b/i.test(after)) hits.push(m.index);
+  }
+  return hits;
+}
+
 const problems = [];
 
 for (const abs of files) {
@@ -247,6 +279,14 @@ for (const abs of files) {
       );
     }
   }
+  for (const index of findMysqlIfCalls(code)) {
+    problems.push(
+      `${rel}:${lineOf(code, index)}  [MySQL 的 IF() 函数]  MySQL 的三元函数 IF(cond, a, b)` +
+        `（PL/pgSQL 语句形 IF (…) … THEN 不在此列）\n` +
+        `        片段：${lineText(code, index).slice(0, 160)}\n` +
+        '        改法：PG 用 CASE WHEN … THEN … ELSE … END'
+    );
+  }
 }
 
 if (problems.length) {
@@ -259,5 +299,5 @@ if (problems.length) {
 
 console.log(
   `${TAG} OK：${files.length} 个 Flyway SQL（${relative(root, DB_DIR).split(sep).join('/')}）` +
-    `剥注释后按 ${PATTERNS.length} 组方言判据匹配，0 命中`
+    `剥注释后按 ${PATTERNS.length + 1} 组方言判据匹配（含 IF() 配平判据），0 命中`
 );

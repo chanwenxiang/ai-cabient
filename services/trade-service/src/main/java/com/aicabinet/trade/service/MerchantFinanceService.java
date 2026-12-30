@@ -114,7 +114,7 @@ public class MerchantFinanceService {
     public PageResult<OrderReadModel> listOrders(Long userId, MerchantOrderListQuery query) {
         permissionService.requirePermission(userId, "merchant:orders:list");
         merchantPortalGuard.requireAccess(userId);
-        Pageable pageable = PageRequest.of(query.page(), Math.min(query.size(), 100));
+        Pageable pageable = PageRequest.of(Math.max(query.page(), 0), Math.min(Math.max(query.size(), 1), 100));
         Page<CabinetOrder> result = queryOrders(userId, query.deviceId(), query.status(),
                 query.fromDate(), query.toDate(), query.keyword(), query.excludeZeroAmount(),
                 query.restrictDeviceIds(), pageable);
@@ -256,9 +256,7 @@ public class MerchantFinanceService {
                 .atStartOfDay(ScheduleZones.ZONE).toInstant();
         long settledMonth = splitRepository.sumSuccessMerchantCentsByMerchantIdInSince(merchantIds, startOfMonth);
         long failedCount = splitRepository.countByMerchantIdInAndStatusIn(merchantIds, FAILED_SPLIT_STATUSES);
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        Map<String, String> merchantNames = merchantNamesByIds(merchantIds);
         List<RevenueSplitDto> recentFailures = toSplitDtos(splitRepository
                 .findTop5ByMerchantIdInAndStatusInOrderByCreatedAtDesc(merchantIds, FAILED_SPLIT_STATUSES),
                 merchantNames);
@@ -624,9 +622,7 @@ public class MerchantFinanceService {
         if (merchantIds == null || merchantIds.isEmpty()) {
             return List.of();
         }
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        Map<String, String> merchantNames = merchantNamesByIds(merchantIds);
         return splitRepository.aggregateBatchByMerchants(merchantIds, from, to).stream()
                 .map(row -> toBatchSettlement(row, merchantNames))
                 .toList();
@@ -661,9 +657,7 @@ public class MerchantFinanceService {
         }
         List<MerchantSettlementBill> bills = settlementBillRepository.listByMerchantsAndPeriodBetween(
                 merchantIds, from.atDay(1), to.plusMonths(1).atDay(1));
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        Map<String, String> merchantNames = merchantNamesByIds(merchantIds);
         return bills.stream()
                 .map(b -> toMonthlyBill(b, merchantNames))
                 .toList();
@@ -702,6 +696,16 @@ public class MerchantFinanceService {
                 Math.addExact(b.getMerchantCents(), merchantDelta));
     }
 
+    /** 商户名按范围 ID 批量查，不再 findAll 全量内存过滤。 */
+    private Map<String, String> merchantNamesByIds(Collection<String> merchantIds) {
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        return merchantRepository.selectBatchIds(merchantIds).stream()
+                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName,
+                        (a, b) -> a, java.util.HashMap::new));
+    }
+
     @Transactional(readOnly = true)
     public List<RevenueSplitDto> getSettlementBatchDetail(Long userId, String batchNo) {
         permissionService.requirePermission(userId, MERCHANT_SETTLEMENTS_VIEW);
@@ -711,9 +715,10 @@ public class MerchantFinanceService {
         }
         Set<String> merchantIds = merchantFeaturePackService.allowedMerchantIdsForPack(
                 userId, MerchantFeaturePacks.BIZ);
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> merchantIds.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            return List.of();
+        }
+        Map<String, String> merchantNames = merchantNamesByIds(merchantIds);
         return toSplitDtos(splitRepository.findByMerchantIdInAndSettlementBatchNoOrderByCreatedAtDesc(
                         merchantIds, batchNo.trim()), merchantNames);
     }
@@ -767,7 +772,7 @@ public class MerchantFinanceService {
         if (allowed.isEmpty()) {
             return new PageResult<>(List.of(), page, size, 0);
         }
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100));
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
         Instant from = resolveSplitRangeStart(fromDate);
         Instant to = resolveSplitRangeEnd(toDate);
         String normalizedStatus = status != null && !status.isBlank() ? status.trim().toUpperCase() : null;
@@ -775,9 +780,7 @@ public class MerchantFinanceService {
         Page<OrderRevenueSplit> result = splitRepository.searchByMerchants(
                 allowed, normalizedStatus != null ? normalizedStatus : "", from, to, pageable);
 
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        Map<String, String> merchantNames = merchantNamesByIds(allowed);
         return new PageResult<>(
                 toSplitDtos(result.getContent(), merchantNames),
                 result.getNumber(), result.getSize(), result.getTotalElements()
@@ -802,9 +805,7 @@ public class MerchantFinanceService {
         Page<OrderRevenueSplit> page = splitRepository.searchByMerchants(
                 allowed, normalized,
                 resolveSplitRangeStart(fromDate), resolveSplitRangeEnd(toDate), pageable);
-        Map<String, String> merchantNames = merchantRepository.findAll().stream()
-                .filter(m -> allowed.contains(m.getMerchantId()))
-                .collect(Collectors.toMap(Merchant::getMerchantId, Merchant::getMerchantName, (a, b) -> a, java.util.HashMap::new));
+        Map<String, String> merchantNames = merchantNamesByIds(allowed);
         // 柜名补充编号：按订单冗余 deviceName 批量回填（查不到回落编号，不裸奔无名）
         Map<String, String> deviceNameByOrder = new java.util.HashMap<>();
         try {

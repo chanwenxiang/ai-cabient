@@ -17,10 +17,14 @@
  *  2. 产物里不得出现**带 scheme 的回环地址**（`http(s)://127.0.0.1|localhost`）。
  *     文案里的 `localhost` 字样、正则 `/localhost|127\.0\.0\.1/` 都不带 scheme，不误判。
  *  3. `project.config.json` 的 `urlCheck` 必须为 true、appid 必须是真 appid。
- *  4. 产物不得**过期**：标记时间（markedAt）之后若源码（本包 src/static/
- *     vite.config/package.json 或 packages 各包 src，排除测试文件）又有改动，
+ *  4. 产物不得**过期**：源码（本包 src/static/vite.config/package.json 或
+ *     packages 各包 src，排除测试文件）内容与构建标记里的 sourceHash 不一致，
  *     目录里躺着的就是旧包——2026-12-29 实证：两端 mp-weixin 停在 12-28
  *     构建、源码已改到 12-29，本门禁此前仍判绿，旧包可被当新包验收/上传。
+ *     判据用内容哈希而非 mtime：审计/预检过程触碰源码 mtime（内容未变、
+ *     git diff 为空）曾两次把新鲜产物误判过期（2026-12-30 org-scope.ts），
+ *     且 mtime 也挡不住「内容改了但时间戳被回拨」。无 sourceHash 的旧标记
+ *     仍按 markedAt 与源码 mtime 比较兜底，重建一次即换新标记。
  *
  * 用法：
  *   node scripts/check-mp-release-bundle.mjs [distDir]
@@ -31,6 +35,7 @@
  *
  * 夹具：scripts/check-mp-release-bundle.test.mjs（S8④）。
  */
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,13 +49,20 @@ const DEFAULT_ROOTS = [
   'clients/merchant-mp/dist/build/mp-weixin'
 ];
 
+/** 中危 60：真实 appid 钉值（manifest 同源），只判非空会被错包/测试号蒙混。 */
+export const EXPECTED_APPIDS = {
+  'consumer-mp:weixin': 'wx6dacefb3671de630',
+  'consumer-mp:alipay': '2021007118617439',
+  'merchant-mp:weixin': 'wxf7de3625991a6431'
+};
+
 const LOOPBACK_URL_RE = /https?:\/\/(?:127\.0\.0\.1|localhost)(?=[:/\s"'`]|$)/i;
 const SCAN_EXT = ['.js', '.json', '.wxml', '.wxss', '.axml', '.acss'];
 
 /**
  * 纯判定：给已收集好的材料，返回问题清单（空数组=绿）。
  *
- * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null, platform?:'weixin'|'alipay', newestSource?:{rel:string,mtimeMs:number}|null}} input
+ * @param {{hasMarker:boolean, marker:object|null, files:{rel:string,src:string}[], config:object|null, platform?:'weixin'|'alipay', newestSource?:{rel:string,mtimeMs:number}|null, sourceHash?:string|null}} input
  * @returns {string[]}
  */
 export function evaluateBundle(input) {
@@ -76,9 +88,12 @@ export function evaluateBundle(input) {
     );
   }
 
-  // 1b) 产物新鲜度：源码在标记之后改过 ⇒ 这是旧包（判据 4）。
+  // 1b) 产物新鲜度：源码内容与构建时不一致 ⇒ 这是旧包（判据 4）。
   // release 标记必须带可解析 markedAt（无时间戳的新鲜度不可证，fail-closed，
-  // 不因夹具没传 newestSource 就放行）；1s 宽限吸收时间戳粒度/构建尾段 touch。
+  // 不因夹具没传 newestSource 就放行）。带 sourceHash 的新标记只比内容哈希：
+  // mtime 被审计/预检触碰（内容未变）不判过期，内容改了但 mtime 被回拨也照样红。
+  // 无 sourceHash 的旧标记退回 mtime 比较（1s 宽限吸收时间戳粒度/构建尾段 touch），
+  // 重建一次即换带哈希的新标记。
   if (input.marker?.kind === 'release') {
     const markedMs = Date.parse(input.marker.markedAt || '');
     if (!Number.isFinite(markedMs)) {
@@ -86,12 +101,36 @@ export function evaluateBundle(input) {
         '构建标记缺少可解析的 markedAt，无法确认产物新鲜度',
         `请跑 pnpm ${buildScript} 重新构建（它会写带时间的标记）后再验收/上传`
       );
+    } else if (input.marker.sourceHash) {
+      if (!input.sourceHash) {
+        failures.push(
+          '无法计算当前源码哈希，无法确认产物新鲜度',
+          `请跑 pnpm ${buildScript} 重新构建后再验收/上传`
+        );
+      } else if (input.sourceHash !== input.marker.sourceHash) {
+        failures.push(
+          `产物已过期：源码内容与构建标记 ${input.marker.markedAt} 时的 sourceHash 不一致` +
+            (input.newestSource ? `（最新源码 ${input.newestSource.rel}）` : ''),
+          '目录里躺着的是旧包，拿它验收/上传验的不是当前代码',
+          `请跑 pnpm ${buildScript} 重新构建后再验收/上传`
+        );
+      }
     } else if (input.newestSource && input.newestSource.mtimeMs > markedMs + 1000) {
       failures.push(
         `产物已过期：源码 ${input.newestSource.rel} 改于 ${new Date(input.newestSource.mtimeMs).toISOString()}，晚于构建标记 ${input.marker.markedAt}`,
         '目录里躺着的是旧包，拿它验收/上传验的不是当前代码',
         `请跑 pnpm ${buildScript} 重新构建后再验收/上传`
       );
+    }
+  }
+
+  // 1c) 产物本身哈希（中危 60）：标记后产物被改/换包必须红；无 artifactHash
+  // 的旧 release 标记不可证，重建换新标记。
+  if (input.marker?.kind === 'release' && input.artifactHash !== undefined) {
+    if (!input.marker.artifactHash) {
+      failures.push('构建标记缺少 artifactHash，无法确认产物未被替换，请重新构建');
+    } else if (!input.artifactHash || input.artifactHash !== input.marker.artifactHash) {
+      failures.push('产物内容与构建标记 artifactHash 不一致（标记后产物被修改/替换），请重新构建');
     }
   }
 
@@ -136,6 +175,8 @@ export function evaluateBundle(input) {
     const appid = String(input.config.appid || input.config.app_id || '').trim();
     if (!appid || appid === 'touristappid') {
       failures.push(`appid 无效：${appid || '(空)'}`);
+    } else if (input.expectedAppid && appid !== input.expectedAppid) {
+      failures.push(`appid 与预期不一致：产物=${appid} 预期=${input.expectedAppid}（错包/测试号）`);
     }
     if (platform === 'alipay' && input.appJson?.usePrivacyCheck !== true) {
       failures.push(
@@ -264,20 +305,55 @@ export function collectBundle(distDir) {
     }
   }
 
-  // 判据 4 的材料：本包 + 共享包源码里最新的改动时间。distDir 形如
-  // <pkg>/dist/build/mp-weixin ⇒ pkg=上三级，仓根=再上两级（clients/<pkg>）。
-  // 排除 *.test.*（不进产物，改测试不该逼重构建）与 node_modules。
-  // 源码目录不存在（临时夹具目录）⇒ newestSource=null，不判新鲜度。
-  const pkgDir = resolve(distDir, '..', '..', '..');
+  const sourceFiles = collectSourceFiles(distDir);
+  const newestSource = sourceFiles.reduce(
+    (newest, f) => (!newest || f.mtimeMs > newest.mtimeMs ? f : newest),
+    null
+  );
+
+  const pkgName = basename(resolve(distDir, '..', '..', '..'));
+  return {
+    hasMarker,
+    marker,
+    files,
+    config,
+    appJson,
+    platform,
+    newestSource,
+    sourceHash: computeSourceHash(sourceFiles),
+    artifactHash: computeArtifactHash(distDir),
+    expectedAppid: EXPECTED_APPIDS[`${pkgName}:${platform}`] || null
+  };
+}
+
+/**
+ * 判据 4 的源码集合：本包 + 共享包源码。distDir 形如
+ * <pkg>/dist/build/mp-weixin ⇒ pkg=上三级，仓根=再上两级（clients/<pkg>）。
+ * 排除 *.test.*（不进产物，改测试不该逼重构建）与 node_modules。
+ * 构建标记（mark-mp-build-kind）与本门禁共用同一集合定义，口径不得分叉。
+ * 源码目录不存在（临时夹具目录）⇒ 空数组。
+ *
+ * @param {string} distDir 产物目录（绝对或相对 cwd 均可）
+ * @returns {{rel:string, abs:string, mtimeMs:number}[]} 按 rel 排序
+ */
+export function collectSourceFiles(distDir) {
+  const absDistDir = resolve(distDir);
+  const platform = basename(absDistDir) === 'mp-alipay' ? 'alipay' : 'weixin';
+  const pkgDir = resolve(absDistDir, '..', '..', '..');
   const repoRoot = resolve(pkgDir, '..', '..');
-  let newestSource = null;
+  const found = [];
   const consider = (p) => {
     try {
       const st = statSync(p);
       if (!st.isFile()) return;
-      if (!newestSource || st.mtimeMs > newestSource.mtimeMs) {
-        newestSource = { rel: p.slice(repoRoot.length + 1), mtimeMs: st.mtimeMs };
-      }
+      found.push({
+        rel: p
+          .slice(repoRoot.length + 1)
+          .split('\\')
+          .join('/'),
+        abs: p,
+        mtimeMs: st.mtimeMs
+      });
     } catch {
       /* 不存在即跳过 */
     }
@@ -307,6 +383,19 @@ export function collectBundle(distDir) {
   consider(join(pkgDir, 'vite.config.ts'));
   consider(join(pkgDir, 'package.json'));
   consider(join(pkgDir, 'tsconfig.json'));
+  consider(join(pkgDir, 'src', 'manifest.json'));
+  // 中危 60：.env* 只做本地内容哈希（不打印内容）；根配置与 lockfile 变化
+  // 同样使产物过期。
+  try {
+    for (const name of readdirSync(pkgDir)) {
+      if (name.startsWith('.env')) consider(join(pkgDir, name));
+    }
+  } catch {
+    /* 夹具目录无包根 */
+  }
+  consider(join(repoRoot, 'package.json'));
+  consider(join(repoRoot, 'pnpm-lock.yaml'));
+  consider(join(repoRoot, 'pnpm-workspace.yaml'));
   // 支付宝产物还受注入/清理脚本影响（appid、usePrivacyCheck、静态排除）：
   // 脚本改了而产物没重建，同样是旧包。微信端不看这两份，避免无关过期。
   if (platform === 'alipay') {
@@ -316,21 +405,69 @@ export function collectBundle(distDir) {
   try {
     for (const name of readdirSync(join(repoRoot, 'packages'))) {
       walkSrc(join(repoRoot, 'packages', name, 'src'));
+      // packages dist 陈旧同样进哈希：构建实际消费 dist 时源码新、dist 旧不得假绿
+      walkSrc(join(repoRoot, 'packages', name, 'dist'));
       consider(join(repoRoot, 'packages', name, 'package.json'));
     }
   } catch {
     /* 无 packages/（夹具目录）即跳过 */
   }
+  return found.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+}
 
-  return {
-    hasMarker,
-    marker,
-    files,
-    config,
-    appJson,
-    platform,
-    newestSource
+/**
+ * 源码集合内容哈希：rel + 原始字节逐文件喂 sha256。只看内容不看 mtime——
+ * 触碰时间戳不改变哈希，改内容（哪怕回拨 mtime）必改变。空集合回 null
+ * （新鲜度不可证，调用方 fail-closed 或退回旧标记口径）。
+ *
+ * @param {{rel:string, abs?:string, content?:Buffer|string}[]} files
+ * @returns {string|null}
+ */
+export function computeSourceHash(files) {
+  if (!files || files.length === 0) return null;
+  const hash = createHash('sha256');
+  const sorted = [...files].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  for (const f of sorted) {
+    hash.update(f.rel);
+    hash.update('\0');
+    hash.update(f.content !== undefined ? f.content : readFileSync(f.abs));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+/** 产物目录全文件内容哈希（中危 60）：标记时写入、门禁复算，防标记后换包。 */
+export function computeArtifactHash(distDir) {
+  const abs = resolve(distDir);
+  const files = [];
+  const walk = (dir) => {
+    let names;
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const p = join(dir, name);
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walk(p);
+      else
+        files.push({
+          rel: p
+            .slice(abs.length + 1)
+            .split('\\')
+            .join('/'),
+          abs: p
+        });
+    }
   };
+  walk(abs);
+  return computeSourceHash(files);
 }
 
 function runOne(label, distDir) {

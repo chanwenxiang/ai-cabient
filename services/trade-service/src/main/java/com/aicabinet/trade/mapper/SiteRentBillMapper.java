@@ -46,6 +46,13 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
     default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId,
                                           java.util.Collection<String> deviceIds, String keyword,
                                           int page, int size) {
+        return searchPage(billMonth, status, contractId, deviceIds, keyword, null, page, size);
+    }
+
+    /** overdueBeforeMonth 非空=逾期口径（UNPAID 且账期 < 该月；场地租金无到期日字段）。 */
+    default Page<SiteRentBill> searchPage(String billMonth, String status, Long contractId,
+                                          java.util.Collection<String> deviceIds, String keyword,
+                                          String overdueBeforeMonth, int page, int size) {
         if (deviceIds != null && deviceIds.isEmpty()) {
             // 受限账号范围内无设备 ⇒ 空结果。**不能**落到下面那条「不加谓词」的分支。
             return new Page<>(page, size);
@@ -54,6 +61,8 @@ public interface SiteRentBillMapper extends BaseTradeMapper<SiteRentBill> {
                 .eq(billMonth != null && !billMonth.isBlank(), SiteRentBill::getBillMonth, billMonth)
                 .eq(status != null && !status.isBlank(), SiteRentBill::getStatus, status)
                 .eq(contractId != null, SiteRentBill::getContractId, contractId)
+                .eq(overdueBeforeMonth != null, SiteRentBill::getStatus, "UNPAID")
+                .lt(overdueBeforeMonth != null, SiteRentBill::getBillMonth, overdueBeforeMonth)
                 .in(deviceIds != null, SiteRentBill::getDeviceId, deviceIds)
                 .orderByDesc(SiteRentBill::getBillMonth)
                 .orderByDesc(SiteRentBill::getBillId);

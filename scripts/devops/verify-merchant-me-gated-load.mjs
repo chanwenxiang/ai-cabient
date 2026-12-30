@@ -1,9 +1,10 @@
 /**
  * check-merchant-me-gated-load 门禁的负向验证（铁律 75：门禁判据必须能红）。
  *
- * 三态同 verify-alipay-shell-gate：⓪ 基线绿 → ① 逐条注入真违规（每条单独挣红）
+ * 三态同其他三态门禁负向验证脚本：⓪ 基线绿 → ① 逐条注入真违规（每条单独挣红）
  * → ② 还原绿 → ③ 真实树 md5 前后一致、沙箱已删。全程只写沙箱副本
- *（门禁经 MERCHANT_ME_GATE_ROOT 环境变量指向沙箱 pages 树）。
+ *（2026-12-30 gate-root-env-ban：沙箱按仓内相对结构摆 pages 树，门禁
+ * 本体复制进沙箱 scripts/ 后 spawn 副本，不用环境变量改扫描根）。
  *
  * 锚点失配 = 抛错（探针与源码脱钩，必须重新对准，不许放行）。
  * 用法：node scripts/devops/verify-merchant-me-gated-load.mjs
@@ -26,7 +27,8 @@ const ROOT = resolve(import.meta.dirname, '..', '..');
 const GATE_REL = 'scripts/check-merchant-me-gated-load.mjs';
 const PAGES_REL = join('clients', 'merchant-mp', 'src', 'pages');
 const SANDBOX = resolve(ROOT, '.tmp', `merchant-me-gate-${process.pid}`);
-const sbPages = resolve(SANDBOX, 'pages');
+const sbPages = resolve(SANDBOX, PAGES_REL);
+const sbGate = resolve(SANDBOX, GATE_REL);
 
 function walkFiles(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -55,10 +57,7 @@ function patch(relPath, from, to) {
 }
 
 async function runGate() {
-  const r = await runAsync(process.execPath, [resolve(ROOT, GATE_REL)], {
-    cwd: ROOT,
-    env: { ...process.env, MERCHANT_ME_GATE_ROOT: sbPages }
-  });
+  const r = await runAsync(process.execPath, [sbGate], { cwd: ROOT });
   if (r.spawnError) throw new Error(`门禁子进程起不来（${r.spawnError}）`);
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -112,6 +111,8 @@ if (realFiles.length < 20)
 async function prepare() {
   await removeSandbox();
   mkdirSync(sbPages, { recursive: true });
+  mkdirSync(dirname(sbGate), { recursive: true });
+  cpSync(resolve(ROOT, GATE_REL), sbGate);
   for (const abs of realFiles) {
     const dest = resolve(sbPages, relative(resolve(ROOT, PAGES_REL), abs));
     mkdirSync(dirname(dest), { recursive: true });
@@ -139,6 +140,33 @@ try {
     baseline.code === 0,
     `未注入的沙箱 pages exit=${baseline.code}（拷贝不完整/判据已与源码脱钩）：\n${baseline.out.slice(0, 1500)}`
   );
+
+  // 2026-12-30 gate-root-env-ban 负向：旧 MERCHANT_ME_GATE_ROOT 指空树不得把注入红洗绿
+  if (!failures.length) {
+    patch(INJECTS[0].file, INJECTS[0].from, INJECTS[0].to);
+    const envRun = await runAsync(process.execPath, [sbGate], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        MERCHANT_ME_GATE_ROOT: join(SANDBOX, '__decoy_missing__'),
+        MERCHANT_ME_GATE_MIN_FILES: '1'
+      }
+    });
+    const envOut = `${envRun.stdout || ''}${envRun.stderr || ''}`;
+    if (envRun.status !== 1 || !envOut.includes(INJECTS[0].expect)) {
+      throw new Error(
+        `旧 MERCHANT_ME_GATE_ROOT 负向：不得改扫描根（应仍红并报 ${INJECTS[0].expect}）：exit=${envRun.status}`
+      );
+    }
+    check(
+      '①-b 旧 env 改根不得洗白（仍红并报对文件）',
+      envRun.status === 1,
+      `exit=${envRun.status}`
+    );
+    restore(INJECTS[0].file);
+    const envBack = await runGate();
+    check('①-c 还原后回绿', envBack.code === 0, `exit=${envBack.code}`);
+  }
 
   if (!failures.length) {
     for (const inj of INJECTS) {

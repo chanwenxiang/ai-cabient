@@ -72,9 +72,32 @@ public class MerchantSettlementBillService {
      */
     private OpsExceptionService opsExceptionService;
 
-    /** 可选注入（#4）：未装配时漂移只记 WARN，不影响重建主流程。 */
+    /**
+     * 可选注入（#4）：未装配时漂移只记 WARN，不影响重建主流程。
+     * 2026-12-30 结算确认/异议：补 {@code @Autowired}——此前无注解、生产从未装配，
+     * 漂移/作废迟到分账的异常卡实际只落 WARN；异议入口依赖它落争议队列，
+     * 必须真装配（未装配时异议 fail-closed，不静默吞）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setOpsExceptionService(OpsExceptionService opsExceptionService) {
         this.opsExceptionService = opsExceptionService;
+    }
+
+    /** 商户管理员判定（结算确认/异议仅管理员）；可选 setter 注入，同上不改构造器。 */
+    private MerchantTeamAdminService merchantTeamAdminService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantTeamAdminService(MerchantTeamAdminService merchantTeamAdminService) {
+        this.merchantTeamAdminService = merchantTeamAdminService;
+    }
+
+    /** 商户门户统一闸（拒全局态/未绑商户）；可选 setter 注入，同上。 */
+    private com.aicabinet.trade.support.MerchantPortalGuard merchantPortalGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantPortalGuard(
+            com.aicabinet.trade.support.MerchantPortalGuard merchantPortalGuard) {
+        this.merchantPortalGuard = merchantPortalGuard;
     }
 
     /** 窗口向前探测的最大月份数，防止历史脏数据把每日重建拖成全量扫。 */
@@ -265,6 +288,145 @@ public class MerchantSettlementBillService {
     @Transactional
     public MerchantSettlementBill confirm(Long operatorId, String billNo, Long expectedMerchantCents) {
         permissionService.requirePermission(operatorId, "ops:merchant-withdraw:review");
+        return confirmChecked(operatorId, billNo, expectedMerchantCents, "ops");
+    }
+
+    /**
+     * 商户管理员确认月结单（2026-12-30 拍板：商户管理员确认结算单）。
+     * 与运营确认共用同一状态机/CAS/账期锁/二次确认金额，差异仅入口闸：
+     * 商户门户闸 + {@code merchant:settlements:view} + 商户管理员角色
+     * （merchant/merchant_admin，财务/店长/店员/客服不可确认）+ 本商户 scope。
+     * 已 CONFIRMED 幂等返回；异议处理中不可确认（见 doConfirm 守卫）。
+     */
+    @Transactional
+    public MerchantSettlementBill confirmByMerchantAdmin(Long userId, String billNo,
+                                                         Long expectedMerchantCents) {
+        requireMerchantAdminAccess(userId);
+        return confirmChecked(userId, billNo, expectedMerchantCents, "merchant_admin");
+    }
+
+    /** 异议回执：结算单状态/金额不变，exceptionId 为争议队列（异常卡）引用。 */
+    public record ObjectionResult(String billNo, String status, String exceptionId,
+                                  boolean alreadyOpen) {
+    }
+
+    /** 异议卡类型：复用已登记字典的 SETTLEMENT_ANOMALY（结算异常），不新增类型。 */
+    static final String OBJECTION_EXCEPTION_TYPE = "SETTLEMENT_ANOMALY";
+
+    static String objectionDedupScope(String billNo) {
+        // CONCURRENCY: 本方法为纯函数产 dedup scope；调用方 objectByMerchantAdmin 持账期锁
+        // withLock(settlementBillLockKey(period)) 后进 doObject，hasOpen+report 建卡在同锁内串行，
+        // 同单并发异议只建一张卡；confirm 侧同锁同 scope 查 open 卡阻断定版。
+        return "settle-objection:" + billNo;
+    }
+
+    /**
+     * 商户管理员对月结单提出异议（2026-12-30 拍板：异议进争议队列、不自动改账）。
+     *
+     * <p>落点选运营异常/争议处置队列（{@code ops_exception}，与结算漂移卡同队列）
+     * 而非消费者争议工单 {@code dispute_ticket}：后者绑购物会话、裁决链会动消费者
+     * 退款，结算异议塞进去是死单。卡片带结算单号/商户/账期/金额快照/异议理由，
+     * 运营核对后差异走既有月结调整单，本方法<b>不改结算单状态与任何金额</b>。</p>
+     *
+     * <p>幂等：同结算单已有未关闭异议卡时复用该卡（dedup=settle-objection:单号），
+     * 不重复建卡，{@code alreadyOpen=true}，但每次异议都落审计（含理由原文）；
+     * 卡被运营关闭后可再次提出。
+     * PENDING 与 CONFIRMED 均可异议（已确认差异走调整单）；VOIDED 与未结束账期拒绝。</p>
+     */
+    @Transactional
+    public ObjectionResult objectByMerchantAdmin(Long userId, String billNo, String reason) {
+        requireMerchantAdminAccess(userId);
+        if (billNo == null || billNo.isBlank()) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "月结单号不能为空");
+        }
+        String safeReason = reason == null ? "" : reason.trim();
+        if (safeReason.isEmpty()) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "异议理由不能为空");
+        }
+        if (safeReason.length() > 500) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "异议理由不能超过 500 字");
+        }
+        if (opsExceptionService == null) {
+            // fail-closed：争议队列未装配时明确失败，不静默吞掉异议让商户以为已提交。
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "异议提交暂不可用，请稍后重试或联系运营");
+        }
+        MerchantSettlementBill bill = findBillOrThrow(billNo.trim());
+        merchantScopeService.requireMerchantAccess(userId, bill.getMerchantId());
+        if (bill.getPeriodMonth() == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单账期缺失，不可提出异议");
+        }
+        YearMonth period = YearMonth.from(bill.getPeriodMonth());
+        requirePeriodEnded(period, "提出异议");
+        // 与确认/重建共用账期锁：异议建卡与确认定版串行，防确认刚冻结、异议快照还写 PENDING。
+        return withLock(settlementBillLockKey(period),
+                () -> doObject(userId, billNo.trim(), safeReason, period));
+    }
+
+    private ObjectionResult doObject(Long userId, String billNo, String reason, YearMonth period) {
+        MerchantSettlementBill bill = findBillOrThrow(billNo);
+        if ("VOIDED".equalsIgnoreCase(bill.getStatus())) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "月结单已作废，不可提出异议，请联系运营核对");
+        }
+        requirePeriodEnded(bill.getPeriodMonth() == null ? null
+                : YearMonth.from(bill.getPeriodMonth()), "提出异议");
+        String scope = objectionDedupScope(billNo);
+        boolean alreadyOpen = opsExceptionService.hasOpen(OBJECTION_EXCEPTION_TYPE, scope);
+        String detail = "billNo=" + billNo + " merchant=" + bill.getMerchantId()
+                + " period=" + period + " status=" + bill.getStatus()
+                + " orderCount=" + bill.getOrderCount()
+                + " grossCents=" + bill.getGrossCents()
+                + " platformCents=" + bill.getPlatformCents()
+                + " merchantCents=" + bill.getMerchantCents()
+                + " settledCents=" + bill.getSettledCents()
+                + " pendingCents=" + bill.getPendingCents()
+                + " 提出人userId=" + userId
+                + " 异议理由：" + reason
+                + "；不自动改账：请运营核对后差异走月结调整单，勿直接改原结算单行";
+        var card = opsExceptionService.report(OBJECTION_EXCEPTION_TYPE, "HIGH",
+                new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                scope, "商户结算单异议（待人工核对，勿自动改账）", detail);
+        // 每次异议都落审计（含理由原文）：已有未关闭卡时 report 去重不更新卡面 detail，
+        // 若审计也跳过，第二次异议理由被静默丢弃、运营无从核对新增诉求。
+        auditService.appendLog(userId, "MERCHANT_SETTLEMENT_BILL_OBJECTION",
+                "MERCHANT_SETTLEMENT_BILL", billNo,
+                "period=" + period + ";merchant=" + bill.getMerchantId()
+                        + ";merchantCents=" + bill.getMerchantCents()
+                        + ";exceptionId=" + (card == null ? "" : card.exceptionId())
+                        + ";alreadyOpen=" + alreadyOpen
+                        + ";reason=" + reason);
+        log.info("settlement bill objection bill={} merchant={} period={} user={} alreadyOpen={}",
+                billNo, bill.getMerchantId(), period, userId, alreadyOpen);
+        return new ObjectionResult(billNo, bill.getStatus(),
+                card == null ? null : card.exceptionId(), alreadyOpen);
+    }
+
+    /** 商户管理员入口闸：门户闸 + 结算查看权限 + 管理员角色，任一缺失 fail-closed。 */
+    private void requireMerchantAdminAccess(Long userId) {
+        permissionService.requirePermission(userId, "merchant:settlements:view");
+        if (merchantPortalGuard == null || merchantTeamAdminService == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+                    "商户管理员校验暂不可用，请稍后重试");
+        }
+        merchantPortalGuard.requireAccess(userId);
+        if (!merchantTeamAdminService.isMerchantAdmin(userId)) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,
+                    "仅商户管理员可确认结算单或提出异议");
+        }
+    }
+
+    private MerchantSettlementBill findBillOrThrow(String billNo) {
+        return billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
+                .eq(MerchantSettlementBill::getBillNo, billNo))
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
+    }
+
+    private MerchantSettlementBill confirmChecked(Long operatorId, String billNo,
+                                                  Long expectedMerchantCents, String actor) {
         if (billNo == null || billNo.isBlank()) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "月结单号不能为空");
         }
@@ -278,7 +440,14 @@ public class MerchantSettlementBillService {
                         org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
         merchantScopeService.requireMerchantAccess(operatorId, bill.getMerchantId());
         if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
-            return bill; // 幂等：已确认直接返回（不重复写 confirmedAt/审计）
+            // 幂等回放也核二次确认金额：金额不一致不是重放，静默返回会让调用方
+            // 以为自己确认的是另一个数字（不重复写 confirmedAt/审计）。
+            if (bill.getMerchantCents() != expectedMerchantCents) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                        "月结单已确认金额为 " + bill.getMerchantCents()
+                                + " 分，与本次确认金额不一致，请刷新核对");
+            }
+            return bill;
         }
         if ("VOIDED".equalsIgnoreCase(bill.getStatus())) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
@@ -292,16 +461,21 @@ public class MerchantSettlementBillService {
         // 未到月末不得定版：本月滚动快照确认后金额冻结，剩余天数分账进不了单（错单）。
         requirePeriodEnded(period, "确认定版");
         return withLock(settlementBillLockKey(period), () -> doConfirm(operatorId, billNo.trim(),
-                expectedMerchantCents, period));
+                expectedMerchantCents, period, actor));
     }
 
     private MerchantSettlementBill doConfirm(Long operatorId, String billNo, long expectedMerchantCents,
-                                             YearMonth period) {
+                                             YearMonth period, String actor) {
         MerchantSettlementBill bill = billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()
                 .eq(MerchantSettlementBill::getBillNo, billNo))
                 .stream().findFirst().orElseThrow(() -> new ResponseStatusException(
                         org.springframework.http.HttpStatus.NOT_FOUND, "月结单不存在"));
         if ("CONFIRMED".equalsIgnoreCase(bill.getStatus())) {
+            if (bill.getMerchantCents() != expectedMerchantCents) {
+                throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                        "月结单已确认金额为 " + bill.getMerchantCents()
+                                + " 分，与本次确认金额不一致，请刷新核对");
+            }
             return bill;
         }
         // 锁内按重读行再验账期：防锁外读到的账期与锁内行不一致时串单定版。
@@ -311,9 +485,27 @@ public class MerchantSettlementBillService {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "月结金额已变动（当前商户分成 " + bill.getMerchantCents() + " 分），请刷新后重新确认");
         }
+        // 异议处理中不可定版（运营/商户两入口同守）：先由运营核对关闭异议卡，
+        // 再确认或走调整单，防「异议未决金额先冻结」的矛盾状态。
+        // 异议守卫 fail-closed：争议队列未装配时无法证明无未决异议，拒绝定版
+        // （与 objectByMerchantAdmin 未装配即 503 同口径，不静默放行冻结金额）。
+        if (opsExceptionService == null) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "异议状态校验暂不可用，暂不可确认月结单，请稍后重试");
+        }
+        if (opsExceptionService.hasOpen(
+                OBJECTION_EXCEPTION_TYPE, objectionDedupScope(billNo))) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "该月结单异议处理中，暂不可确认；请等待平台核对结果");
+        }
         MerchantSettlementBill patch = new MerchantSettlementBill();
         patch.setStatus("CONFIRMED");
         patch.setConfirmedAt(Instant.now());
+        // CONCURRENCY: 调用方 confirmChecked 持账期分布式锁
+        // withLock(settlementBillLockKey(period))（tryLock + 事务完成才释放）后进 doConfirm，
+        // 与异议建卡/重建/作废同锁串行；本 UPDATE 再带状态+金额 CAS
+        // （WHERE merchant_id/period_month/status='PENDING'/merchant_cents=expected），
+        // 锁租约失效或重建插队时 0 行 → 409，不照旧数字定版。
         int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()
                 .eq(MerchantSettlementBill::getMerchantId, bill.getMerchantId())
                 .eq(MerchantSettlementBill::getPeriodMonth, bill.getPeriodMonth())
@@ -328,7 +520,7 @@ public class MerchantSettlementBillService {
         }
         auditService.appendLog(operatorId, "MERCHANT_SETTLEMENT_BILL_CONFIRM", "MERCHANT_SETTLEMENT_BILL",
                 billNo, "period=" + period + ";merchant=" + bill.getMerchantId()
-                        + ";merchantCents=" + bill.getMerchantCents());
+                        + ";merchantCents=" + bill.getMerchantCents() + ";actor=" + actor);
         log.info("settlement bill confirmed bill={} merchant={} period={} operator={}",
                 billNo, bill.getMerchantId(), period, operatorId);
         return billRepository.selectList(Wrappers.<MerchantSettlementBill>lambdaQuery()

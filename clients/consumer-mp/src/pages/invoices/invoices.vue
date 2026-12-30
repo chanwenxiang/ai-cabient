@@ -23,11 +23,20 @@
           <text>刷新失败，当前显示的是上次数据</text>
           <text role="button" class="refresh-retry" @click="load">重试</text>
         </view>
+        <text v-if="locateInvoiceId && locateScanned && !locateFound" class="locate-miss"
+          >未找到该张发票申请，可能已超出记录范围</text
+        >
         <view
           v-for="inv in invoices"
           :key="inv.invoiceId"
+          :id="inv.invoiceId === locateInvoiceId ? 'locate-invoice' : undefined"
           role="button"
           class="card invoice-card"
+          :style="
+            inv.invoiceId === locateInvoiceId
+              ? 'outline:3rpx solid var(--brand);outline-offset:-3rpx'
+              : ''
+          "
           @click="goOrder(inv.orderId)"
         >
           <view class="invoice-head">
@@ -47,6 +56,25 @@
           <view class="invoice-row">
             <text class="invoice-label">关联订单</text>
             <text class="invoice-value">{{ displayBizNo(inv.orderId, '暂无单号') }}</text>
+          </view>
+          <view v-if="inv.createdAt" class="invoice-row">
+            <text class="invoice-label">申请时间</text>
+            <text class="invoice-value">{{ formatTime(inv.createdAt) }}</text>
+          </view>
+          <view v-if="inv.email" class="invoice-row">
+            <text class="invoice-label">接收邮箱</text>
+            <text class="invoice-value">{{ inv.email }}</text>
+          </view>
+          <view v-if="inv.rejectReason" class="invoice-row">
+            <text class="invoice-label">驳回理由</text>
+            <text class="invoice-value">{{ inv.rejectReason }}</text>
+          </view>
+          <view
+            v-if="inv.redFlushRefundCents != null && inv.redFlushRefundCents > 0"
+            class="invoice-row"
+          >
+            <text class="invoice-label">红冲退款</text>
+            <text class="invoice-value">{{ fmtMoney(inv.redFlushRefundCents) }}</text>
           </view>
           <view v-if="inv.deliveredAt" class="invoice-row">
             <text class="invoice-label">交付时间</text>
@@ -77,7 +105,8 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
+import { parseLocateId, scrollToLocateAnchor } from '@/utils/locate-record';
 import { consumerApi, ensureConsumerAuth, isConsumerLoggedIn } from '@/utils/consumer-api';
 import { showLongError, showSuccess, showConfirm } from '@/utils/notify';
 import { canWithdrawInvoice } from '@/utils/withdraw-entries';
@@ -85,8 +114,8 @@ import { displayBizNo, formatDateTimeMinute, fmtMoney } from '@aicabinet/shared-
 
 /**
  * 发票列表（2026-12-25 任务C）：此前 listMyInvoices 只在订单详情按单匹配，
- * 已申请发票没有集中入口。字段以 consumerApi.listMyInvoices 返回为准，
- * 无申请时间字段故不展示；金额缺失显示 —，不按 0 冒充。
+ * 已申请发票没有集中入口。字段以 consumerApi.listMyInvoices 返回为准；
+ * 金额缺失显示 —，不按 0 冒充。驳回理由/接收邮箱/申请时间/红冲额后端回带须展示。
  */
 type InvoiceRow = Awaited<ReturnType<typeof consumerApi.listMyInvoices>>[number];
 
@@ -95,6 +124,17 @@ const error = ref('');
 const authed = ref(false);
 const invoices = ref<InvoiceRow[]>([]);
 let loadSeq = 0;
+/** 深链/消息定位的发票（?invoiceId=）：高亮滚动到该张，未命中明示。 */
+const locateInvoiceId = ref(0);
+const locateFound = ref(false);
+const locateScanned = ref(false);
+let locateScanDone = false;
+
+onLoad((opts) => {
+  locateInvoiceId.value = parseLocateId(
+    (opts as Record<string, string | undefined> | undefined)?.invoiceId
+  );
+});
 
 function titleTypeLabel(titleType?: string) {
   if (titleType === 'PERSONAL') return '个人';
@@ -125,6 +165,12 @@ async function load(): Promise<boolean> {
     const rows = await consumerApi.listMyInvoices();
     if (seq !== loadSeq) return false;
     invoices.value = rows || [];
+    if (locateInvoiceId.value && !locateScanDone) {
+      locateFound.value = invoices.value.some((x) => x.invoiceId === locateInvoiceId.value);
+      locateScanned.value = true;
+      locateScanDone = true;
+      if (locateFound.value) scrollToLocateAnchor('locate-invoice');
+    }
     return true;
   } catch (e) {
     if (seq !== loadSeq) return false;
@@ -187,8 +233,11 @@ function goOrders() {
   uni.switchTab({ url: '/pages/orders/orders' });
 }
 function goLogin() {
+  const target = locateInvoiceId.value
+    ? `/pages/invoices/invoices?invoiceId=${locateInvoiceId.value}`
+    : '/pages/invoices/invoices';
   uni.navigateTo({
-    url: '/pages/login/login?redirect=' + encodeURIComponent('/pages/invoices/invoices')
+    url: '/pages/login/login?redirect=' + encodeURIComponent(target)
   });
 }
 
@@ -238,6 +287,13 @@ onPullDownRefresh(() => load().finally(() => uni.stopPullDownRefresh()));
 }
 .invoice-card {
   min-height: 88rpx;
+}
+.locate-miss {
+  display: block;
+  padding: 20rpx 0 var(--gap-xs);
+  text-align: center;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
 }
 .invoice-head {
   display: flex;

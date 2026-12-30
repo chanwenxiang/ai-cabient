@@ -22,6 +22,8 @@ export interface MessageRow {
   unread: boolean;
   /** 去重后的正文，最多 MAX_MESSAGE_BODIES 条 */
   bodies: string[];
+  /** 与 bodies 平行：每条展示正文对应的消息 id 集（同正文多条全含） */
+  bodyItemIds: (number | null)[][];
   /** 因超出上限而没展示出来的、内容互不相同的正文条数 */
   hiddenBodies: number;
 }
@@ -118,13 +120,26 @@ export function buildMessageDayGroups(
     }
     // 无 bizId 的同名通知无法证明是同一业务对象（如多条系统通知/公告），
     // 按 mergeKey 合并会把独立事件吞成一行、未读与跳转只剩最新一条 ⇒ 每条独立成行。
+    // 中危（2026-12-30）：recipientMerchantId 缺失同理——多商户聚合视图下
+    // 同 bizId（如日结日期键）无法证明同属一个商户，合并后点开一行会把
+    // 另一商户的消息一并标已读（串号误标）。缺商户维度一律独立成行。
     const hasBizId = String(m.bizId ?? '').trim() !== '';
-    const key = hasBizId
-      ? `${dayKey}::${mergeKey(m)}`
-      : `${dayKey}::solo:${rowSeq++}:${m.id ?? ''}`;
+    const hasMerchant = String(m.recipientMerchantId ?? '').trim() !== '';
+    const key =
+      hasBizId && hasMerchant
+        ? `${dayKey}::${mergeKey(m)}`
+        : `${dayKey}::solo:${rowSeq++}:${m.id ?? ''}`;
     let row = rowByMerge.get(key);
     if (!row) {
-      row = { key, items: [], lead: m, unread: false, bodies: [], hiddenBodies: 0 };
+      row = {
+        key,
+        items: [],
+        lead: m,
+        unread: false,
+        bodies: [],
+        bodyItemIds: [],
+        hiddenBodies: 0
+      };
       rowByMerge.set(key, row);
       group.rows.push(row);
     }
@@ -141,8 +156,13 @@ export function buildMessageDayGroups(
     row.items.push(m);
     row.unread = row.unread || !m.read;
     if (isNewBody) {
-      if (row.bodies.length < MAX_MESSAGE_BODIES) row.bodies.push(displayBody);
-      else row.hiddenBodies += 1;
+      if (row.bodies.length < MAX_MESSAGE_BODIES) {
+        row.bodies.push(displayBody);
+        row.bodyItemIds.push([m.id ?? null]);
+      } else row.hiddenBodies += 1;
+    } else {
+      const bodyIdx = row.bodies.indexOf(displayBody);
+      if (bodyIdx >= 0) row.bodyItemIds[bodyIdx].push(m.id ?? null);
     }
   }
   // 日期倒序、未知日期恒在最后：不能只靠「首次出现」——未知日期行若排在接口前面，
@@ -152,4 +172,17 @@ export function buildMessageDayGroups(
     if (!b.dayKey) return -1;
     return b.dayKey.localeCompare(a.dayKey);
   });
+}
+
+/**
+ * 点开聚合行可标已读的条目：只标正文真正展示出来的（前 visibleBodyCount 条
+ * 去重正文对应的消息）。被折叠的「另有 N 条」用户没看过，一并标已读是误标；
+ * 它们保持未读，行未读点继续挂着提示还有未看内容。
+ */
+export function markableMessageItems(
+  row: MessageRow,
+  visibleBodyCount: number
+): OpenApiNotificationDto[] {
+  const ids = new Set(row.bodyItemIds.slice(0, visibleBodyCount).flat());
+  return row.items.filter((m) => ids.has(m.id ?? null));
 }

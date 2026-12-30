@@ -125,6 +125,45 @@
       ]
     },
     {
+      "root": "pages/repair-requests",
+      "pages": [
+        {
+          "path": "repair-requests",
+          "style": {
+            "navigationBarTitleText": "维修申请",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/self-service",
+      "pages": [
+        {
+          "path": "self-service",
+          "style": {
+            "navigationBarTitleText": "自助服务",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/feedback",
+      "pages": [
+        {
+          "path": "feedback",
+          "style": {
+            "navigationBarTitleText": "意见反馈",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/warehouse-stocktake",
       "pages": [
         {
@@ -510,7 +549,7 @@
     },
     "pages/devices/devices": {
       "network": "all",
-      "packages": ["pages/device-detail", "pages/replenishment"]
+      "packages": ["pages/device-detail", "pages/replenishment", "pages/repair-requests"]
     },
     "pages/alerts/alerts": {
       "network": "all",

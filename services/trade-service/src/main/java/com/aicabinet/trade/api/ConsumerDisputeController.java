@@ -68,6 +68,41 @@ public class ConsumerDisputeController {
         return ApiResponse.ok(disputeService.fileByConsumer(userId, body));
     }
 
+    public record SupplementEvidenceRequest(
+            @jakarta.validation.constraints.Size(max = 5) List<Long> evidenceFileIds,
+            @jakarta.validation.constraints.Size(max = 1024) String note,
+            // V672 客户端幂等键（同用户同键同载荷回放不重复追加、异载荷 409）；
+            // 超长 400 由 service 层 IdempotencyKeys 判定（与 V668 同口径）。
+            String idempotencyKey) {
+        public SupplementEvidenceRequest(List<Long> evidenceFileIds, String note) {
+            this(evidenceFileIds, note, null);
+        }
+    }
+
+    // authz: self-service —— 仅可为本人 OPEN 争议补充证据/说明
+    // （归属/状态/总量校验在 DisputeService.supplementEvidenceByConsumer，落审计）
+    @RateLimited(ApiRateLimitService.ACTION_DISPUTE_FILE)
+    @PostMapping("/{ticketId}/supplement-evidence")
+    public ApiResponse<DisputeTicketDto> supplementEvidence(
+            HttpServletRequest request, @PathVariable String ticketId,
+            @Valid @RequestBody SupplementEvidenceRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(disputeService.supplementEvidenceByConsumer(userId, ticketId,
+                body == null ? null : body.evidenceFileIds(),
+                body == null ? null : body.note(),
+                body == null ? null : body.idempotencyKey()));
+    }
+
+    // authz: self-service —— 仅可撤回本人 OPEN 争议；已付不动钱、未付按确认账单扣款
+    // （归属/状态/已付判定/扣款/审计/通知运营在 DisputeService.withdrawByConsumer）
+    @RateLimited(ApiRateLimitService.ACTION_DISPUTE_FILE)
+    @PostMapping("/{ticketId}/withdraw")
+    public ApiResponse<DisputeTicketDto> withdraw(
+            HttpServletRequest request, @PathVariable String ticketId) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(disputeService.withdrawByConsumer(userId, ticketId));
+    }
+
     @RateLimited(ApiRateLimitService.ACTION_UPLOAD)
     @PostMapping(value = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<FileAttachmentDto> uploadEvidence(

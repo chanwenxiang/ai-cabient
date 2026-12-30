@@ -9,16 +9,9 @@
  *   · 收尾复查，**留一个都算失败** —— 残留物是一个假 Flyway 脚本，
  *     一旦被 `git add -A` 带上就是一次静默数据变更。
  */
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 import { execFile } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -259,17 +252,33 @@ expect(
 );
 
 // 15) 暂存区重排的新路径也必须被种类门禁扫描
-const sandbox = join(root, '.tmp', `gate-selftest-seedsep-${process.pid}`);
-const sandboxMig = join(sandbox, 'services/trade-service/src/main/resources/db/migration');
+let sandbox = '';
+let sandboxMig = '';
+const createdDirs = [];
 async function sh(args) {
   const r = await runAsync('git', args, { cwd: sandbox });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} 失败：${r.stderr || r.stdout}`);
   return r.stdout;
 }
 try {
-  rmSync(sandbox, { recursive: true, force: true });
+  sandbox = makeSandbox('gate-selftest-seedsep', join(root, '.tmp'));
+  createdDirs.push(sandbox);
+  sandboxMig = join(sandbox, 'services/trade-service/src/main/resources/db/migration');
   mkdirSync(join(sandbox, 'scripts/lib'), { recursive: true });
   mkdirSync(sandboxMig, { recursive: true });
+  // 沙箱必须带齐门禁的扫描锚点（db/seed 目录 + 两份 yml 的 flyway 配置），
+  // 否则锚点 FAIL 会让「应绿」用例假红（V670 精确登记用例曾因此中止），
+  // 也会让「应红」用例红得名不副实。
+  const sandboxRes = join(sandbox, 'services/trade-service/src/main/resources');
+  mkdirSync(join(sandboxRes, 'db/seed'), { recursive: true });
+  writeFileSync(
+    join(sandboxRes, 'application.yml'),
+    'spring:\n  flyway:\n    locations: classpath:db/migration,classpath:db/seed\n    out-of-order: true\n'
+  );
+  writeFileSync(
+    join(sandboxRes, 'application-prod.yml'),
+    'spring:\n  flyway:\n    placeholders:\n      seed_env: none\n'
+  );
   cpSync(
     join(root, 'scripts/check-flyway-seed-separation.mjs'),
     join(sandbox, 'scripts/check-flyway-seed-separation.mjs')
@@ -298,8 +307,36 @@ try {
   if (renamedResult.status === 0 || !/V401__renamed\.sql/.test(renamedResult.stderr || '')) {
     throw new Error(`staged rename new path was not scanned\n${renamedResult.stderr || ''}`);
   }
+  // 16) V670 已执行迁移精确登记：原稿形态绿，多一条写红，换文件名红
+  const v670Body =
+    "-- MIGRATION_KIND: schema\nDO $$ BEGIN UPDATE ops_permission SET parent_id = parent_id_value WHERE perm_code IN ('merchant:repair:view', 'merchant:repair:request') AND parent_id IS NULL; END $$;\n";
+  const runSandbox = () =>
+    runAsync(process.execPath, [join(sandbox, 'scripts/check-flyway-seed-separation.mjs')], {
+      cwd: sandbox,
+      env: { ...process.env, MIGRATION_BASE_REF: 'HEAD' }
+    });
+  writeFileSync(join(sandboxMig, 'V401__renamed.sql'), '-- baseline\nSELECT 1;\n');
+  writeFileSync(join(sandboxMig, 'V670__migration_integrity_guards.sql'), v670Body);
+  const v670Ok = await runSandbox();
+  if (v670Ok.status !== 0) {
+    throw new Error(`V670 registered repair should pass\n${v670Ok.stderr || ''}`);
+  }
+  writeFileSync(
+    join(sandboxMig, 'V670__migration_integrity_guards.sql'),
+    `${v670Body}INSERT INTO system_config (k, v) VALUES ('a', 'b');\n`
+  );
+  const v670Extra = await runSandbox();
+  if (v670Extra.status === 0) throw new Error('V670 with extra data write should fail');
+  writeFileSync(
+    join(sandboxMig, 'V670__migration_integrity_guards.sql'),
+    '-- baseline\nSELECT 1;\n'
+  );
+  writeFileSync(join(sandboxMig, 'V671__other.sql'), v670Body);
+  const v670OtherName = await runSandbox();
+  if (v670OtherName.status === 0) throw new Error('V670 exemption must not spill to other files');
+  console.log('  绿 ✓ V670 精确登记 / 红 ✓ 多一条写 / 红 ✓ 换文件名不外溢');
 } finally {
-  rmSync(sandbox, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 // ── 收尾：一个临时文件都不许留 ──────────────────────────────────────────────
@@ -321,4 +358,4 @@ if (failures.length) {
   for (const f of failures) console.error(`- ${f}`);
   process.exit(1);
 }
-console.log(`\n${TAG} OK（15 个用例方向全对，且不残留临时文件）`);
+console.log(`\n${TAG} OK（18 个用例方向全对，且不残留临时文件）`);

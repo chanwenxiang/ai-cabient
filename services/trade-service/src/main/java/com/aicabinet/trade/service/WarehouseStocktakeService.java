@@ -144,6 +144,11 @@ public class WarehouseStocktakeService {
             throw badRequest("mode must be OPEN or BLIND");
         }
         boolean blind = "BLIND".equals(mode);
+        List<WarehouseInventory> inventories =
+                inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc(wh);
+        // 低危：零库存仓允许建单——账面为 0 但现场有货（盘盈）此前被禁建单堵死，
+        // 无任何入口把账外实物盘入。空单经 addSurplusLine 补盘盈行；无明细时
+        // complete 仍拒绝提交，不会落半成品空单过账。
         WarehouseStocktake st = new WarehouseStocktake();
         st.setStocktakeNo(nextStocktakeNo(day));
         st.setWarehouseId(wh);
@@ -156,7 +161,7 @@ public class WarehouseStocktakeService {
 
         int bookTotal = 0;
         int countedTotal = 0;
-        for (WarehouseInventory inv : inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc(wh)) {
+        for (WarehouseInventory inv : inventories) {
             if (inv.getQuantity() <= 0) {
                 continue;
             }
@@ -305,6 +310,99 @@ public class WarehouseStocktakeService {
         return toLineDto(line, blindHidden(st));
     }
 
+    /** 盘盈加行请求：账外实物（账面无此 SKU/批次/货位行）录入。 */
+    public record SurplusLineRequest(String skuId, String batchNo, Long binId,
+                                     Integer countedQty, LocalDate productionDate,
+                                     LocalDate expiryDate, String diffReason, String notes) {}
+
+    /**
+     * 低危盘盈加行：此前盘点行只由建单时账面批次生成，账面 0/无此批次的现场
+     * 实物无处录入，零库存仓更被禁建单。现允许在 DRAFT/IN_PROGRESS 单上补
+     * 盘盈行（bookQty=该货位批次现账面，通常 0；counted 须大于账面），过账走
+     * 既有 adjust 审批/入仓链。批次号与到期日必填（食品安全追溯，不伪造效期）。
+     */
+    @Transactional
+    public StocktakeLineDto addSurplusLine(Long operatorId, Long stocktakeId,
+                                           SurplusLineRequest request) {
+        return runWithStocktakeLock(stocktakeId,
+                () -> doAddSurplusLine(operatorId, stocktakeId, request));
+    }
+
+    private StocktakeLineDto doAddSurplusLine(Long operatorId, Long stocktakeId,
+                                              SurplusLineRequest request) {
+        WarehouseStocktake st = requireStocktakeForUpdate(stocktakeId);
+        authorize(operatorId, PERM_OPS_WAREHOUSE_EDIT, st.getWarehouseId());
+        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())
+                && !STATUS_IN_PROGRESS.equals(st.getStatus())) {
+            throw conflict("stocktake not editable");
+        }
+        if (request == null || request.skuId() == null || request.skuId().isBlank()
+                || request.batchNo() == null || request.batchNo().isBlank()
+                || request.binId() == null || request.countedQty() == null
+                || request.expiryDate() == null) {
+            throw badRequest("盘盈行须填写商品、批次号、货位、实盘数量与到期日期");
+        }
+        if (request.expiryDate().isBefore(LocalDate.now(BIZ_ZONE))
+                || (request.productionDate() != null
+                && request.productionDate().isAfter(request.expiryDate()))) {
+            throw badRequest("盘盈行到期日期不得早于今日，生产日期不得晚于到期日期");
+        }
+        String skuId = request.skuId().trim();
+        String batchNo = request.batchNo().trim();
+        if (skuCatalogRepository.findById(skuId).isEmpty()) {
+            throw badRequest("商品不存在：" + skuId);
+        }
+        WarehouseBin bin = binRepository.findById(request.binId())
+                .orElseThrow(() -> badRequest("货位不存在"));
+        if (!st.getWarehouseId().equals(bin.getWarehouseId())
+                || !"ACTIVE".equalsIgnoreCase(bin.getStatus())) {
+            throw badRequest("货位不属于当前仓库或已停用");
+        }
+        boolean duplicate = lineRepository.findByStocktakeIdOrderByLineIdAsc(stocktakeId).stream()
+                .anyMatch(line -> skuId.equals(line.getSkuId())
+                        && batchNo.equals(line.getBatchNo())
+                        && request.binId().equals(line.getBinId()));
+        if (duplicate) {
+            throw conflict("该商品批次货位已有盘点行，请直接录入该行实盘数");
+        }
+        int bookQty = binStockRepository
+                .findByWarehouseIdAndSkuIdAndBatchNo(st.getWarehouseId(), skuId, batchNo)
+                .stream()
+                .filter(row -> request.binId().equals(row.getBinId()))
+                .mapToInt(WarehouseBinStock::getQuantity)
+                .sum();
+        int counted = request.countedQty();
+        if (counted <= bookQty) {
+            throw badRequest("盘盈行实盘数量须大于账面数量（账面 " + bookQty + "）");
+        }
+        String diffReason = blindHidden(st) ? null : trimToNull(request.diffReason());
+        if (!blindHidden(st)
+                && !StocktakeDiffReason.matchesDirection(counted - bookQty, diffReason)) {
+            throw badRequest("盘盈行须填写盘盈类差异原因");
+        }
+        WarehouseStocktakeLine line = new WarehouseStocktakeLine();
+        line.setStocktakeId(stocktakeId);
+        line.setBinId(request.binId());
+        line.setSkuId(skuId);
+        line.setBatchNo(batchNo);
+        line.setProductionDate(request.productionDate());
+        line.setExpiryDate(request.expiryDate());
+        line.setBookQty(bookQty);
+        line.setCountedQty(counted);
+        line.setDiffQty(counted - bookQty);
+        line.setStatus("DIFF");
+        line.setDiffReason(diffReason);
+        line.setNotes(trimToNull(request.notes()));
+        lineRepository.save(line);
+        if (CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus())) {
+            st.setStatus(STATUS_IN_PROGRESS);
+            st.setStartedAt(Instant.now());
+        }
+        refreshTotals(st);
+        stocktakeRepository.save(st);
+        return toLineDto(line, blindHidden(st));
+    }
+
     @Transactional
     public StocktakeDto complete(Long operatorId, Long stocktakeId) {
         return runWithStocktakeLock(stocktakeId, () -> doComplete(operatorId, stocktakeId));
@@ -314,12 +412,18 @@ public class WarehouseStocktakeService {
         WarehouseStocktake st = requireStocktakeForUpdate(stocktakeId);
         authorize(operatorId, PERM_OPS_WAREHOUSE_EDIT, st.getWarehouseId());
         if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(st.getStatus()) && !STATUS_IN_PROGRESS.equals(st.getStatus())) {
-            throw conflict("stocktake cannot be completed");
+            throw conflict("当前盘点单状态不能提交待复核，请刷新后确认单据状态");
         }
-        for (WarehouseStocktakeLine line : lineRepository.findByStocktakeIdOrderByLineIdAsc(stocktakeId)) {
+        List<WarehouseStocktakeLine> lines =
+                lineRepository.findByStocktakeIdOrderByLineIdAsc(stocktakeId);
+        if (lines.isEmpty()) {
+            throw badRequest("该盘点单没有盘点明细，不能提交；"
+                    + "现场有账外实物请先添加盘盈行，无实物请取消本单");
+        }
+        for (WarehouseStocktakeLine line : lines) {
             if (line.getCountedQty() == null) {
-                throw badRequest("all lines must be counted before completion: "
-                        + line.getSkuId() + "/" + line.getBatchNo());
+                throw badRequest("还有明细未录入实盘数，不能提交待复核："
+                        + line.getSkuId() + " / 批次 " + line.getBatchNo());
             }
             line.setDiffQty(line.getCountedQty() - line.getBookQty());
             line.setStatus(line.getDiffQty() == 0 ? MATCHED : "DIFF");

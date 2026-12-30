@@ -169,6 +169,19 @@ class DeviceAssetLifecycleTest {
         verify(deviceInfoMapper).clearSalesLockMeta("DEV-1");
     }
 
+    /** 高危12：未知生命周期不得归一为 DEPLOYED，撤柜流转 fail-closed 拒绝。 */
+    @Test
+    void unknownLifecycle_notNormalizedToDeployed_andUndeployRejects() {
+        assertEquals("SOME_NEW_STATE", DeviceAssetService.normalizeLifecycle(" some_new_state "));
+        DeviceInfo device = device("DEV-1", "SOME_NEW_STATE", "MCH-A");
+        when(deviceInfoMapper.findByIdForUpdate("DEV-1")).thenReturn(Optional.of(device));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.applyLifecycle(1L, "DEV-1",
+                        new DeviceLifecycleRequest("UNDEPLOY", null, null)));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(deviceInfoMapper, never()).save(any());
+    }
+
     private static DeviceInfo device(String id, String lifecycle, String merchantId) {
         DeviceInfo d = new DeviceInfo();
         d.setDeviceId(id);

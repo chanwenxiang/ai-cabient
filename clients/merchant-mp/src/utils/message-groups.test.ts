@@ -4,6 +4,7 @@ import {
   MAX_MESSAGE_BODIES,
   buildMessageDayGroups,
   dedupeNotifications,
+  markableMessageItems,
   messageDayKey,
   messageDayLabel
 } from './message-groups';
@@ -23,6 +24,7 @@ function msg(partial: Partial<OpenApiNotificationDto> = {}): OpenApiNotification
     body: '销售额 0.00 元',
     bizType: 'DAILY_INCOME',
     bizId: '2026-12-05',
+    recipientMerchantId: 'M1',
     read: false,
     createdAt: '2026-12-05T04:00:00.000Z',
     ...partial
@@ -252,5 +254,37 @@ describe('buildMessageDayGroups · 按日聚合', () => {
     expect(groups[0].rows).toHaveLength(2);
     expect(groups[0].rows[0].items.map((m) => m.id)).toEqual([201, 203]);
     expect(groups[0].rows[1].items.map((m) => m.id)).toEqual([202]);
+  });
+});
+
+describe('buildMessageDayGroups · 缺商户维度不聚合（中危串号误标已读）', () => {
+  it('recipientMerchantId 缺失时同 bizId 也独立成行', () => {
+    const groups = buildMessageDayGroups(
+      [
+        msg({ id: 301, recipientMerchantId: undefined, body: '甲店日报' }),
+        msg({ id: 302, recipientMerchantId: undefined, body: '乙店日报' }),
+        msg({ id: 303, recipientMerchantId: '', body: '丙店日报' })
+      ],
+      { now: NOW }
+    );
+    const rows = groups.flatMap((g) => g.rows);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.items.length === 1)).toBe(true);
+  });
+
+  it('聚合行只标展示正文对应的条目，折叠正文不误标已读', () => {
+    const groups = buildMessageDayGroups(
+      [
+        msg({ id: 401, body: '正文一' }),
+        msg({ id: 402, body: '正文二' }),
+        msg({ id: 403, body: '正文三' }),
+        msg({ id: 404, body: '正文一' })
+      ],
+      { now: NOW }
+    );
+    const row = groups[0].rows[0];
+    expect(row.items).toHaveLength(4);
+    // 页面展示前 2 条正文：401/404（正文一）+402 可标，403（折叠）不可标
+    expect(markableMessageItems(row, 2).map((m) => m.id)).toEqual([401, 402, 404]);
   });
 });

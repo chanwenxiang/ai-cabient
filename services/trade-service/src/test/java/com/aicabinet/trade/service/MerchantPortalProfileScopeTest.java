@@ -28,7 +28,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * MA-R3-4：编辑资料带 {@code merchantId} 时只改该商户；不带时兼容旧行为（改全部授权商户）。
+ * MA-R3-4：编辑资料带 {@code merchantId} 时只改该商户；不带时仅单商户账号兼容（改其唯一商户），
+ * 多商户账号不带 {@code merchantId} 须 400 拒绝，不得一次改全部授权商户。
  *
  * <p>🔴 脆弱点（有意承担）：{@link MerchantPortalService} 构造器有 42 个依赖，本测试按位置传
  * null/mock —— 构造器签名一旦增删参数即编译失败，需同步调整。取舍：换来实现级回归保护
@@ -140,16 +141,28 @@ class MerchantPortalProfileScopeTest {
     }
 
     @Test
-    void 不带merchantId_兼容旧行为_改全部授权商户() {
+    void 多商户不带merchantId_400拒绝且不写库() {
         when(merchantFeaturePackService.allowedMerchantIdsForPack(anyLong(), any()))
                 .thenReturn(Set.of(M1, M2));
-        when(merchantRepository.findAll()).thenReturn(List.of(merchant(M1), merchant(M2)));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.updateProfile(USER_ID, req(null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(merchantRepository, never()).save(any());
+        verify(merchantRepository, never()).findAll();
+    }
+
+    @Test
+    void 单商户不带merchantId_兼容_只改唯一商户() {
+        when(merchantFeaturePackService.allowedMerchantIdsForPack(anyLong(), any()))
+                .thenReturn(Set.of(M1));
         when(merchantRepository.findByIdForUpdate(M1)).thenReturn(Optional.of(merchant(M1)));
-        when(merchantRepository.findByIdForUpdate(M2)).thenReturn(Optional.of(merchant(M2)));
 
         service.updateProfile(USER_ID, req(null));
 
-        verify(merchantRepository).findAll();
-        verify(merchantRepository, times(2)).save(any());
+        verify(merchantRepository, times(1)).save(any());
+        verify(merchantRepository, never()).findAll();
+        verify(merchantRepository, never()).findByIdForUpdate(M2);
     }
 }

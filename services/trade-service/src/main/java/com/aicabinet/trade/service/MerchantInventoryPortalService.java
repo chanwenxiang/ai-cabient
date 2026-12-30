@@ -317,23 +317,39 @@ public class MerchantInventoryPortalService {
         merchantPortalGuard.requireAccess(userId);
         Set<String> allowed = merchantFeaturePackService.allowedDeviceIdsForPack(
                 userId, MerchantFeaturePacks.FIELD);
-        if (allowed != null && allowed.isEmpty()) {
+        // 2026-12-29 验收：指派给当前账号的待执行任务必须可见（含跨日未完成、
+        // 临期下架类行任务；本查询不按日期/类型过滤）。FIELD 包范围为空（货柜
+        // 收窄或单商户未开包）时不能直接 return 空表把派发吞掉——指派任务按
+        // 商户范围并入，跨商户仍 fail-closed。
+        Set<String> merchantScoped = merchantFeaturePackService.merchantScopedDeviceIds(userId);
+        if (allowed != null && allowed.isEmpty()
+                && merchantScoped != null && merchantScoped.isEmpty()) {
             return List.of();
-        }
-        if (deviceId != null && !deviceId.isBlank()) {
-            merchantFeaturePackService.requireDevicePack(
-                    userId, deviceId.trim(), MerchantFeaturePacks.FIELD);
         }
         List<String> statuses = status != null && !status.isBlank()
                 ? List.of(status.trim().toUpperCase())
                 : List.of(STATUS_PENDING, STATUS_IN_PROGRESS, "COMPLETED");
+        if (deviceId != null && !deviceId.isBlank()) {
+            String dev = deviceId.trim();
+            boolean assignedHere = replenishmentTaskRepository
+                    .findByAssigneeUserIdAndStatusIn(userId, List.of(STATUS_PENDING, STATUS_IN_PROGRESS))
+                    .stream().anyMatch(t -> dev.equals(t.getDeviceId()));
+            if (!assignedHere || !inDeviceScope(merchantScoped, dev)) {
+                merchantFeaturePackService.requireDevicePack(
+                        userId, dev, MerchantFeaturePacks.FIELD);
+            }
+        }
         // R-19：待办/进行中优先排序再分页，避免历史完成单把待办挤到 100 条窗口之外；
         // 默认 page=0/size=100 保持老调用方兼容。
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(size, 200));
         java.time.Instant urgencyNow = java.time.Instant.now(); // 比较器内固定基准，避免档位中途翻转
         List<ReplenishmentTask> tasks = replenishmentTaskRepository.findByStatusIn(statuses).stream()
-                .filter(t -> inDeviceScope(allowed, t.getDeviceId()))
+                .filter(t -> inDeviceScope(allowed, t.getDeviceId())
+                        || (userId != null && userId.equals(t.getAssigneeUserId())
+                                && (STATUS_PENDING.equals(t.getStatus())
+                                        || STATUS_IN_PROGRESS.equals(t.getStatus()))
+                                && inDeviceScope(merchantScoped, t.getDeviceId())))
                 .filter(t -> deviceId == null || deviceId.isBlank() || deviceId.trim().equals(t.getDeviceId()))
                 // 第六轮路C 紧急度排序：售空(HIGH) > 逾期 > 常规 > 已结束；同档截止早、先建先补。
                 // 分页前排序，保证第一页就是最该先跑的任务（原仅待办优先+创建时间倒序）。
@@ -375,13 +391,18 @@ public class MerchantInventoryPortalService {
         merchantPortalGuard.requireAccess(userId);
         Set<String> allowed = merchantFeaturePackService.allowedDeviceIdsForPack(
                 userId, MerchantFeaturePacks.FIELD);
-        if (allowed != null && allowed.isEmpty()) {
+        Set<String> merchantScoped = merchantFeaturePackService.merchantScopedDeviceIds(userId);
+        if (allowed != null && allowed.isEmpty()
+                && merchantScoped != null && merchantScoped.isEmpty()) {
             return List.of();
         }
-        // PENDING 也纳入：自动建的缺货任务在签到前是 PENDING，而备货恰恰发生在签到前
+        // PENDING 也纳入：自动建的缺货任务在签到前是 PENDING，而备货恰恰发生在签到前；
+        // 指派给当前账号的待执行任务与任务列表同口径并入（商户范围内），备货不落空。
         List<ReplenishmentTask> tasks = replenishmentTaskRepository
                 .findByStatusIn(List.of("PENDING", "IN_PROGRESS")).stream()
-                .filter(t -> inDeviceScope(allowed, t.getDeviceId()))
+                .filter(t -> inDeviceScope(allowed, t.getDeviceId())
+                        || (userId != null && userId.equals(t.getAssigneeUserId())
+                                && inDeviceScope(merchantScoped, t.getDeviceId())))
                 .toList();
         // deviceId -> skuId -> 需备数量（支）
         Map<String, Map<String, Integer>> unitsByDeviceSku = new java.util.LinkedHashMap<>();
@@ -390,6 +411,39 @@ public class MerchantInventoryPortalService {
         Map<String, java.time.Instant> lastTaskAtByDevice = new java.util.LinkedHashMap<>();
         // deviceId + '\u0000' + skuId -> 该柜出库单挂的分仓集合（同仓多任务不重复计库存）
         Map<String, Set<String>> warehousesByDeviceSku = new java.util.LinkedHashMap<>();
+        // 出库单/出库行批量预取（禁逐任务 selectById + 逐任务查行 N+1）：
+        // 行按 outboundId+deviceId 分组，组内保持 lineId 升序，与原逐任务查询同序。
+        Set<Long> outboundIds = tasks.stream()
+                .map(ReplenishmentTask::getOutboundId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.aicabinet.trade.domain.WarehouseOutbound> outboundById = outboundIds.isEmpty()
+                ? Map.of()
+                : outboundRepository.selectBatchIds(outboundIds).stream()
+                        .collect(Collectors.toMap(
+                                com.aicabinet.trade.domain.WarehouseOutbound::getOutboundId,
+                                o -> o, (a, b) -> a));
+        Map<String, List<com.aicabinet.trade.domain.WarehouseOutboundLine>> linesByOutboundDevice =
+                new java.util.LinkedHashMap<>();
+        if (!outboundIds.isEmpty()) {
+            Set<String> taskDeviceIds = tasks.stream()
+                    .map(ReplenishmentTask::getDeviceId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            for (com.aicabinet.trade.domain.WarehouseOutboundLine line : outboundLineRepository
+                    .selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                            .<com.aicabinet.trade.domain.WarehouseOutboundLine>lambdaQuery()
+                            .in(com.aicabinet.trade.domain.WarehouseOutboundLine::getOutboundId,
+                                    outboundIds)
+                            .in(com.aicabinet.trade.domain.WarehouseOutboundLine::getDeviceId,
+                                    taskDeviceIds)
+                            .orderByAsc(com.aicabinet.trade.domain.WarehouseOutboundLine::getLineId))) {
+                linesByOutboundDevice
+                        .computeIfAbsent(line.getOutboundId() + "\u0000" + line.getDeviceId(),
+                                k -> new java.util.ArrayList<>())
+                        .add(line);
+            }
+        }
         for (ReplenishmentTask task : tasks) {
             // 2026-12-14 用户「确认生成了，但已生成没有」：分仓无可用库存时
             // tryCreateOutboundFromLines 返回 null，任务照建但没有出库单。旧实现按
@@ -405,12 +459,12 @@ public class MerchantInventoryPortalService {
                 continue;
             }
             com.aicabinet.trade.domain.WarehouseOutbound outbound =
-                    outboundRepository.selectById(task.getOutboundId());
+                    outboundById.get(task.getOutboundId());
             if (outbound == null) {
                 continue;
             }
-            for (com.aicabinet.trade.domain.WarehouseOutboundLine line : outboundLineRepository
-                    .findByOutboundIdAndDeviceIdOrderByLineIdAsc(task.getOutboundId(), task.getDeviceId())) {
+            for (com.aicabinet.trade.domain.WarehouseOutboundLine line : linesByOutboundDevice
+                    .getOrDefault(task.getOutboundId() + "\u0000" + task.getDeviceId(), List.of())) {
                 // 备货只排除作废行（CB-072 站点自仓口径）：天天补货从分仓（站点自仓）出货，
                 // 本部仓只对采购——交接状态（PENDING/IN_TRANSIT/…）在自仓直配流程不作为排除依据
                 if ("CANCELLED".equals(line.getHandoverStatus())) {
@@ -611,8 +665,8 @@ public class MerchantInventoryPortalService {
         merchantPortalGuard.requireAccess(userId);
         ReplenishmentTask task = replenishmentTaskRepository.findById(taskId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "补货任务不存在"));
-        merchantFeaturePackService.requireDevicePack(
-                userId, task.getDeviceId(), MerchantFeaturePacks.FIELD);
+        merchantFeaturePackService.requireDevicePackOrAssignedOpenTask(
+                userId, task.getDeviceId(), task.getAssigneeUserId(), task.getStatus());
         return replenishmentTaskLineRepository.findByTaskIdOrderByLineIdAsc(taskId).stream()
                 .map(this::toReplenishmentLineDto)
                 .toList();

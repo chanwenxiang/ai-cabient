@@ -73,7 +73,7 @@
                 <strong>{{ data.merchantName || data.merchantId }}</strong>
                 <small
                   >{{ data.merchantId }} · 设备 {{ reportCountText(data.deviceCount) }} · 平台抽成
-                  {{ bpsText(data.platformRateBps, 1) }}</small
+                  {{ bpsText(data.platformRateBps) }}</small
                 >
                 <small v-if="data.parentMerchantId" class="org-cascade"
                   >上级 {{ data.parentMerchantId }} · 级联保留 {{ cascadeKeepPct(data) }}</small
@@ -140,11 +140,12 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="crudMerchants"
+              pref-key="merchants"
               row-key="merchantId"
               selectable
               :show-refresh="false"
-              :actions="canViewMerchantScope ? merchantScopeActions : undefined"
-              :action-width="110"
+              :actions="merchantScopeActions"
+              :action-width="200"
               :empty-text="
                 merchantKeyword.trim() ? `没有匹配「${merchantKeyword.trim()}」的商户` : '暂无商户'
               "
@@ -170,9 +171,7 @@
                 class-name="col-money"
                 label-class-name="col-money"
               >
-                <template #default="{ row }"
-                  >{{ (row.platformRateBps / 100).toFixed(1) }}%</template
-                >
+                <template #default="{ row }">{{ bpsText(row.platformRateBps) }}</template>
               </el-table-column>
               <el-table-column
                 label="现场作业"
@@ -641,6 +640,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="crudSplits"
+              pref-key="splits"
               row-key="splitId"
               selectable
               :show-refresh="false"
@@ -852,15 +852,14 @@
         </el-form-item>
         <el-form-item label="平台抽成（%，0=不抽成）">
           <el-input-number
-            :model-value="(orgForm.platformRateBps || 0) / 100"
+            :model-value="bpsToPercentNumber(orgForm.platformRateBps)"
             :min="0"
             :max="100"
-            :step="0.5"
-            :precision="1"
+            :step="0.01"
+            :precision="2"
             style="width: 100%"
             @update:model-value="
-              (v: number | undefined) =>
-                (orgForm.platformRateBps = Math.round((Number(v) || 0) * 100))
+              (v: number | undefined) => (orgForm.platformRateBps = percentToBps(v))
             "
           />
         </el-form-item>
@@ -912,6 +911,144 @@
           @click="saveAssignDevices"
           >保存归属</el-button
         >
+      </template>
+    </el-dialog>
+
+    <!-- 商户治理：后端资质审核 + 退出四步清算此前无前端入口，运营无法审核资质/推进退出 -->
+    <el-dialog
+      v-model="governanceDlg"
+      :title="`商户治理 · ${governanceMerchant?.merchantName || governanceMerchant?.merchantId || ''}`"
+      class="dialog-wide"
+      destroy-on-close
+    >
+      <div v-loading="governanceLoading">
+        <div v-if="governanceError" class="muted">加载失败：{{ governanceError }}</div>
+        <template v-else-if="governance">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="资质状态">
+              {{ qualificationLabel(governance.qualificationStatus) }}
+              <span v-if="governance.qualificationRejectReason" class="muted">
+                （驳回原因：{{ governance.qualificationRejectReason }}）
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="资质审核时间">
+              {{
+                governance.qualificationReviewedAt
+                  ? formatDateTime(governance.qualificationReviewedAt)
+                  : '未审核'
+              }}
+            </el-descriptions-item>
+            <el-descriptions-item label="法人姓名">
+              {{ governance.legalPerson || '未填写' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="营业执照照片">
+              <el-image
+                v-if="governance.businessLicenseUrl"
+                :src="governance.businessLicenseUrl"
+                :preview-src-list="[governance.businessLicenseUrl]"
+                fit="cover"
+                class="license-thumb"
+              />
+              <span v-else class="muted">未上传（审核通过前须补齐）</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="退出状态">
+              {{ exitLabel(governance.exitStatus) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="观察期截止">
+              {{
+                governance.exitObservationEndsAt
+                  ? formatDateTime(governance.exitObservationEndsAt)
+                  : '—'
+              }}
+            </el-descriptions-item>
+            <el-descriptions-item label="钱包余额 / 冻结">
+              {{ moneyText(governance.exitWalletBalanceCents) }} /
+              {{ moneyText(governance.exitWalletFrozenCents) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="押金 / 净额 / 欠款">
+              {{ moneyText(governance.exitDepositBalanceCents) }} /
+              {{ moneyText(governance.exitNetCents) }} /
+              {{ moneyText(governance.exitDebtCents) }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <div v-if="canGovernanceEdit" class="governance-actions">
+            <el-button
+              type="primary"
+              :loading="governanceActing"
+              :disabled="
+                governance.qualificationStatus === 'APPROVED' ||
+                !governance.businessLicenseUrl ||
+                !governance.legalPerson
+              "
+              @click="reviewQualification(true)"
+            >
+              资质通过
+            </el-button>
+            <el-button
+              type="danger"
+              plain
+              :loading="governanceActing"
+              :disabled="governance.qualificationStatus === 'REJECTED'"
+              @click="reviewQualification(false)"
+            >
+              资质驳回
+            </el-button>
+            <el-button
+              type="warning"
+              plain
+              :loading="governanceActing"
+              :disabled="(governance.exitStatus || 'NONE') !== 'NONE'"
+              @click="governanceExitStep('freeze', '冻结退出')"
+            >
+              退出①冻结
+            </el-button>
+            <el-button
+              type="warning"
+              plain
+              :loading="governanceActing"
+              :disabled="governance.exitStatus !== 'EXIT_FROZEN'"
+              @click="governanceExitStep('observe', '进入观察期')"
+            >
+              退出②观察期
+            </el-button>
+            <el-button
+              type="warning"
+              plain
+              :loading="governanceActing"
+              :disabled="governance.exitStatus !== 'EXIT_OBSERVING'"
+              @click="governanceExitStep('settle', '退出清算')"
+            >
+              退出③清算
+            </el-button>
+            <el-button
+              type="danger"
+              plain
+              :loading="governanceActing"
+              :disabled="governance.exitStatus !== 'EXIT_SETTLED'"
+              @click="governanceExitStep('disable-team', '停用团队账号')"
+            >
+              退出④停用团队
+            </el-button>
+          </div>
+          <p
+            v-if="
+              canGovernanceEdit &&
+              governance.qualificationStatus !== 'APPROVED' &&
+              (!governance.businessLicenseUrl || !governance.legalPerson)
+            "
+            class="muted"
+          >
+            资质资料不完整（缺{{ !governance.businessLicenseUrl ? '营业执照' : ''
+            }}{{ !governance.businessLicenseUrl && !governance.legalPerson ? '、' : ''
+            }}{{ !governance.legalPerson ? '法人姓名' : '' }}），补齐前不能审核通过。
+          </p>
+          <p v-if="!canGovernanceEdit" class="muted">
+            无 ops:merchant:governance:edit 权限，仅可查看治理状态。
+          </p>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="governanceDlg = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -989,11 +1126,11 @@
 </template>
 
 <script setup lang="ts">
-import { bpsText, centsToYuanFixed } from '@/utils/display';
+import { bpsText, bpsToPercentNumber, centsToYuanFixed, percentToBps } from '@/utils/display';
 import { reportCountText } from '@/utils/report-metrics';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { CircleCheck, Refresh, RefreshRight, Upload, User } from '@element-plus/icons-vue';
+import { CircleCheck, Refresh, RefreshRight, Setting, Upload, User } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus';
 import { dictLabel, dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { api, authFetch } from '@/api/client';
@@ -1130,19 +1267,187 @@ const scopeLoading = ref(false);
 const revokingUserId = ref<number | null>(null);
 
 function merchantScopeActions(): CrudRowAction[] {
-  if (!canViewMerchantScope.value) return [];
-  return [
-    {
+  const actions: CrudRowAction[] = [];
+  if (canViewMerchantScope.value) {
+    actions.push({
       key: 'scopeUsers',
       label: '已授权账号',
       icon: User,
       perm: ['ops:rbac:assign', 'ops:rbac:assign:device']
-    }
-  ];
+    });
+  }
+  // 商户治理读面权限与后端一致（merchant:list / onboard:list / governance:edit 任一）
+  if (
+    auth.hasPerm('ops:merchant:list') ||
+    auth.hasPerm('ops:merchant:onboard:list') ||
+    auth.hasPerm('ops:merchant:governance:edit')
+  ) {
+    actions.push({ key: 'governance', label: '治理', icon: Setting });
+  }
+  return actions;
 }
 
 function onMerchantScopeAction({ key, row }: { key: string; row: MerchantDto }) {
   if (key === 'scopeUsers') void openMerchantScope(row);
+  if (key === 'governance') void openGovernance(row);
+}
+
+// ── 商户治理（资质审核 + 退出四步，后端此前无前端入口） ──
+type GovernanceView = {
+  merchantId: string;
+  merchantStatus?: string;
+  qualificationStatus?: string;
+  qualificationReviewedAt?: string;
+  qualificationRejectReason?: string;
+  exitStatus?: string;
+  exitObservationEndsAt?: string;
+  exitWalletBalanceCents?: number | null;
+  exitWalletFrozenCents?: number | null;
+  exitDepositBalanceCents?: number | null;
+  exitNetCents?: number | null;
+  exitDebtCents?: number | null;
+  legalPerson?: string | null;
+  businessLicenseUrl?: string | null;
+};
+const canGovernanceEdit = computed(() => auth.hasPerm('ops:merchant:governance:edit'));
+const governanceDlg = ref(false);
+const governanceMerchant = ref<MerchantDto | null>(null);
+const governance = ref<GovernanceView | null>(null);
+const governanceLoading = ref(false);
+const governanceActing = ref(false);
+const governanceError = ref('');
+let governanceSeq = 0;
+
+function qualificationLabel(status?: string): string {
+  const labels: Record<string, string> = {
+    PENDING: '待审核',
+    APPROVED: '已通过',
+    REJECTED: '已驳回'
+  };
+  return labels[String(status || 'PENDING')] || status || '待审核';
+}
+
+function exitLabel(status?: string): string {
+  const labels: Record<string, string> = {
+    NONE: '未退出',
+    EXIT_FROZEN: '已冻结',
+    EXIT_OBSERVING: '观察期',
+    EXIT_SETTLED: '已清算',
+    EXIT_COMPLETED: '退出完成'
+  };
+  return labels[String(status || 'NONE')] || status || '未退出';
+}
+
+async function openGovernance(row: MerchantDto) {
+  governanceMerchant.value = row;
+  governance.value = null;
+  governanceError.value = '';
+  governanceDlg.value = true;
+  await loadGovernance();
+}
+
+async function loadGovernance() {
+  const merchant = governanceMerchant.value;
+  if (!merchant) return;
+  const seq = ++governanceSeq;
+  governanceLoading.value = true;
+  try {
+    const data = await api.request<GovernanceView>(
+      AdminEndpoints.merchantGovernance(merchant.merchantId),
+      'GET'
+    );
+    // 竞态守卫：快速切换商户时慢响应不得把 A 商户治理状态盖到 B 商户弹窗
+    if (seq !== governanceSeq || governanceMerchant.value?.merchantId !== merchant.merchantId) {
+      return;
+    }
+    governance.value = data;
+    governanceError.value = '';
+  } catch (e) {
+    if (seq !== governanceSeq) return;
+    governanceError.value = errorMessage(e, '加载商户治理状态失败');
+  } finally {
+    if (seq === governanceSeq) governanceLoading.value = false;
+  }
+}
+
+async function reviewQualification(approve: boolean) {
+  const merchant = governanceMerchant.value;
+  if (!merchant || governanceActing.value) return;
+  if (approve && (!governance.value?.businessLicenseUrl || !governance.value?.legalPerson)) {
+    ElMessage.warning('资质资料不完整（缺营业执照或法人姓名），补齐前不能审核通过');
+    return;
+  }
+  // busy 必须在确认框前置位：确认框停留期间双击会开两个确认框、重复 POST
+  governanceActing.value = true;
+  let rejectReason = '';
+  try {
+    if (approve) {
+      await ElMessageBox.confirm(
+        `确认通过商户 ${merchant.merchantName || merchant.merchantId} 的资质审核？`,
+        '资质审核',
+        { type: 'warning', confirmButtonText: '确认通过', cancelButtonText: '取消' }
+      );
+    } else {
+      const res = await ElMessageBox.prompt(
+        '请填写资质驳回原因（商户可见口径以业务通知为准）：',
+        '资质驳回',
+        {
+          type: 'warning',
+          confirmButtonText: '确认驳回',
+          cancelButtonText: '取消',
+          inputPlaceholder: '驳回原因',
+          inputValidator: (v: string) => (v?.trim() ? true : '驳回原因必填')
+        }
+      );
+      rejectReason = res.value.trim();
+    }
+  } catch {
+    governanceActing.value = false;
+    return;
+  }
+  try {
+    governance.value = await api.request<GovernanceView>(
+      AdminEndpoints.merchantGovernanceQualificationReview(merchant.merchantId),
+      'POST',
+      approve ? { approve: true } : { approve: false, rejectReason }
+    );
+    ElMessage.success(approve ? '资质已通过' : '资质已驳回');
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '资质审核失败'));
+  } finally {
+    governanceActing.value = false;
+  }
+}
+
+async function governanceExitStep(
+  step: 'freeze' | 'observe' | 'settle' | 'disable-team',
+  label: string
+) {
+  const merchant = governanceMerchant.value;
+  if (!merchant || governanceActing.value) return;
+  governanceActing.value = true;
+  try {
+    await ElMessageBox.confirm(
+      `确认对商户 ${merchant.merchantName || merchant.merchantId} 执行「${label}」？退出四步须按序推进，后端状态机校验，执行后不可回退到上一步。`,
+      label,
+      { type: 'warning', confirmButtonText: '确认执行', cancelButtonText: '取消' }
+    );
+  } catch {
+    governanceActing.value = false;
+    return;
+  }
+  try {
+    governance.value = await api.request<GovernanceView>(
+      AdminEndpoints.merchantGovernanceExit(merchant.merchantId, step),
+      'POST'
+    );
+    ElMessage.success(`${label}已完成`);
+    await crudMerchants.load();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, `${label}失败`));
+  } finally {
+    governanceActing.value = false;
+  }
 }
 
 async function openMerchantScope(row: MerchantDto) {
@@ -1570,7 +1875,7 @@ function cascadeKeepPct(node: { platformRateBps?: number | null }) {
   if (node.platformRateBps == null || !Number.isFinite(Number(node.platformRateBps))) {
     return '未统计';
   }
-  return `${((10000 - Number(node.platformRateBps)) / 100).toFixed(1)}%`;
+  return bpsText(10000 - Number(node.platformRateBps));
 }
 
 const parentOptions = computed(() => {
@@ -1621,7 +1926,7 @@ const { onExport: exportMerchants } = useListCsv({
       .map((row) => [
         row.merchantId,
         row.merchantName,
-        row.platformRateBps == null ? '' : `${(row.platformRateBps / 100).toFixed(1)}%`,
+        row.platformRateBps == null ? '' : bpsText(row.platformRateBps),
         displayLabel('merchant_status', row.status, '未知'),
         row.parentMerchantId || '',
         row.packFieldEnabled === false ? '否' : '是',
@@ -2429,6 +2734,12 @@ onActivated(() => {
 .page-card-head__actions {
   display: flex;
   gap: var(--space-2);
+}
+.governance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 .link-cell {
   appearance: none;

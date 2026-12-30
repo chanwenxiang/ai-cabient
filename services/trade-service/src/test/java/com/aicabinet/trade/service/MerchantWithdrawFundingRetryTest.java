@@ -85,8 +85,9 @@ class MerchantWithdrawFundingRetryTest {
                 confirmTicketStore, notificationService, userMerchantRepository, null);
         ReflectionTestUtils.setField(service, "self", service);
         stubPayeeAndMerchant();
-        lenient().when(distributedLockService.tryLock(
-                MerchantWithdrawService.merchantWalletLockKey("M-1"), 60L, 5L)).thenReturn(true);
+        // 钱包锁 + 备付 gate 渠道锁（platform-fund:gate:*，gate+markPaying 原子化）默认放行
+        lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
+                .thenReturn(true);
         lenient().when(withdrawMapper.claimForPayout(anyLong(), anyString(), any())).thenReturn(1);
         lenient().when(withdrawMapper.finalizeIfPaying(anyLong(), eq("PAID"), any(), any(), any()))
                 .thenReturn(1);
@@ -94,10 +95,23 @@ class MerchantWithdrawFundingRetryTest {
                 .thenReturn(1);
         lenient().when(withdrawMapper.markAwaitingUserConfirm(anyLong(), any(), any(), any(), any()))
                 .thenReturn(1);
+        // 2026-12-30：所有打款路径（含备付恢复自动重试）都先过备付 gate；
+        // 默认台账充足放行，拦截场景在用例内单独 stub。
+        lenient().when(platformFundService.gatePayout(anyString(), anyLong(), anyLong()))
+                .thenReturn(Optional.empty());
+        // 打款前限额复查 fail-closed：渠道未注册即保留 APPROVED 不调 gate/渠道，
+        // 夹具须注册真实 WECHAT 渠道及渠道硬限额（单笔 ¥200/单收款人日 ¥2000/日总额 ¥50000）
+        com.aicabinet.trade.payout.PayoutChannel wechatChannel =
+                org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutChannel.class);
+        lenient().when(wechatChannel.channel()).thenReturn("WECHAT");
+        lenient().when(wechatChannel.channelLimits()).thenReturn(
+                new com.aicabinet.trade.payout.PayoutChannelLimits(20_000L, 200_000L, 5_000_000L));
+        lenient().when(payoutChannelRegistry.find(anyString()))
+                .thenReturn(Optional.of(wechatChannel));
     }
 
     @Test
-    void fundingRetry_usesChannelAuthorityAndSkipsLocalFundGate() {
+    void fundingRetry_passesFundGateBeforeCallingChannel() {
         MerchantWithdrawRequest request = candidate("APPROVED");
         when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
@@ -108,7 +122,8 @@ class MerchantWithdrawFundingRetryTest {
 
         assertEquals(1, attempted);
         assertEquals("PAID", request.getStatus());
-        verify(platformFundService, never()).gatePayout(anyString(), anyLong(), anyLong());
+        // 重试路径也必须先过备付 gate（exclude 自身单防在途双计），放行后才调渠道
+        verify(platformFundService).gatePayout("WECHAT", 1_000L, 1L);
         verify(payoutService).payout(any(), any(), any());
         verify(merchantWalletService).consumeFrozenSplit(eq("M-1"), eq(1_000L), eq(0L),
                 eq("WITHDRAW"), eq("1"), anyString());
@@ -266,8 +281,32 @@ class MerchantWithdrawFundingRetryTest {
                 anyString(), anyString(), anyString());
     }
 
+    /**
+     * 2026-12-30 验收回归：台账 ¥0.00 时备付恢复自动重试此前跳过 gate 直达微信转账。
+     * 现重试仍被 gate 拦：不调渠道、不标 PAYING、保留原状态并重新登记下一次重试
+     * （markFundingBlocked 计数递增，达上限走超限收尾）。
+     */
     @Test
-    void manualPayout_blockedByLocalFundLedgerSchedulesChannelRetry() {
+    void fundingRetry_stillBlockedByFundGate_neverCallsChannel() {
+        MerchantWithdrawRequest request = candidate("APPROVED");
+        when(withdrawMapper.findFundingRetryCandidates(any(), anyInt())).thenReturn(List.of(request));
+        when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
+        when(platformFundService.gatePayout("WECHAT", 1_000L, 1L))
+                .thenReturn(Optional.of("平台备付金不足"));
+
+        int attempted = service.retryFundingBlockedWithdraws();
+
+        assertEquals(1, attempted);
+        assertEquals("APPROVED", request.getStatus());
+        verify(platformFundService).gatePayout("WECHAT", 1_000L, 1L);
+        verify(payoutService, never()).payout(any(), any(), any());
+        verify(withdrawMapper, never()).claimForPayout(anyLong(), anyString(), any());
+        // 自动重试被 gate 拦计入重试计数（countAsAutoRetry=true）
+        verify(withdrawMapper).markFundingBlocked(eq(1L), eq("平台备付金不足"), any(), any(), eq(true));
+    }
+
+    @Test
+    void manualPayout_blockedByLocalFundLedgerSchedulesGatedRetry() {
         MerchantWithdrawRequest request = candidate("APPROVED");
         when(withdrawMapper.findById(1L)).thenReturn(Optional.of(request));
         when(platformFundService.gatePayout("WECHAT", 1_000L, 1L))
@@ -276,7 +315,8 @@ class MerchantWithdrawFundingRetryTest {
         MerchantWithdrawRequestDto dto = service.executePayout(1L);
 
         assertEquals("APPROVED", dto.status());
-        verify(withdrawMapper).markFundingBlocked(eq(1L), eq("平台备付金不足"), any(), any());
+        // 人工打款被 gate 拦不消耗自动重试额度（countAsAutoRetry=false）
+        verify(withdrawMapper).markFundingBlocked(eq(1L), eq("平台备付金不足"), any(), any(), eq(false));
         verify(payoutService, never()).payout(any(), any(), any());
     }
 
@@ -405,6 +445,9 @@ class MerchantWithdrawFundingRetryTest {
         when(merchantMapper.findById("M-1")).thenReturn(Optional.of(merchant));
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(1L);
+        // 打款前快照校验复核 owner/channel 与单据一致，夹具须给真实归属
+        account.setOwnerType(com.aicabinet.trade.payout.PayoutConstants.PAYEE_OWNER_MERCHANT);
+        account.setOwnerId("M-1");
         account.setChannel("WECHAT");
         when(payoutAccountMapper.findByAccountId(1L)).thenReturn(Optional.of(account));
         account.setStatus("ACTIVE"); // 2026-12-02 打款前拦截上线：默认启用的账户

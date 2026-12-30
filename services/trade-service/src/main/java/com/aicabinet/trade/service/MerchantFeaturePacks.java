@@ -20,7 +20,8 @@ public final class MerchantFeaturePacks {
             "merchant:temp:",
             "merchant:replenishment:",
             "merchant:alerts:",
-            "merchant:inventory:"
+            "merchant:inventory:",
+            "merchant:repair:"
     );
 
     private static final Set<String> BIZ_PREFIXES = Set.of(

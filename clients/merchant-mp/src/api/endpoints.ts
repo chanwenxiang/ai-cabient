@@ -69,6 +69,11 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/disputes/${encodeURIComponent(ticketId)}/resolve`,
   disputeClaim: (ticketId: string) =>
     `${API_PREFIX}/merchant/disputes/${encodeURIComponent(ticketId)}/claim`,
+  /** 维修申请：商户提交报修（POST）/ 查看本商户维修工单列表（GET，status+merchantId 收窄） */
+  repairRequests: `${API_PREFIX}/merchant/repair-tickets`,
+  /** 维修申请取消：仅 OPEN（待处理）可取消，处理中/终态由服务端拒绝 */
+  repairRequestCancel: (ticketId: string) =>
+    `${API_PREFIX}/merchant/repair-tickets/${encodeURIComponent(ticketId)}/cancel`,
   /** 钱包 / 线路钱包 */
   lineWallet: `${API_PREFIX}/merchant/line-wallet`,
   lineWalletWithdraw: `${API_PREFIX}/merchant/line-wallet/withdraw`,
@@ -94,6 +99,11 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/settlements/batches?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   /** 商户月度结算单（V330，CB-020）：from/to 为 yyyy-MM 可省略，后端默认近 12 个月 */
   settlementsMonthlyBills: `${API_PREFIX}/merchant/settlements/monthly-bills`,
+  /** 商户管理员确认月结单 / 提出异议（异议进争议队列，不自动改账） */
+  settlementBillConfirm: (billNo: string) =>
+    `${API_PREFIX}/merchant/settlements/monthly-bills/${encodeURIComponent(billNo)}/confirm`,
+  settlementBillObjection: (billNo: string) =>
+    `${API_PREFIX}/merchant/settlements/monthly-bills/${encodeURIComponent(billNo)}/objection`,
   /** 商户账单（图4 对照，2026-10-15）：销售报表口径，月×设备（deviceId 空=全部设备）+ 按日明细 */
   settlementsMonthlyBill: (month: string, deviceId?: string) =>
     withQuery(`${API_PREFIX}/merchant/settlements/monthly-bill`, { month, deviceId }),
@@ -296,6 +306,18 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/team/users/${encodeURIComponent(String(userId))}/enable`,
   teamUserResetPassword: (userId: number | string) =>
     `${API_PREFIX}/merchant/team/users/${encodeURIComponent(String(userId))}/reset-password`,
+  /** owner 转让（V605 后端已有，此前商户端无入口）：管理员转给同商户在职成员，转让者降为店员 */
+  teamUserTransferOwnership: (userId: number | string) =>
+    `${API_PREFIX}/merchant/team/users/${encodeURIComponent(String(userId))}/transfer-ownership`,
+  /** 账户状态自助只读：资质/退出/进件状态与驳回原因（此前只有运营后台可见） */
+  accountStatus: `${API_PREFIX}/merchant/account-status`,
+  /** 商户意见反馈：复用通用反馈链（提交/我的列表/撤回/满意度评价），运营后台同一队列回复 */
+  feedback: `${API_PREFIX}/feedback`,
+  feedbackMine: `${API_PREFIX}/feedback/mine`,
+  feedbackWithdraw: (feedbackId: number | string) =>
+    `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/withdraw`,
+  feedbackRating: (feedbackId: number | string) =>
+    `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/rating`,
   teamRoles: `${API_PREFIX}/merchant/team/roles`,
   notifyPrefs: `${API_PREFIX}/merchant/notify/prefs`,
   notifyWxBind: `${API_PREFIX}/merchant/notify/wx-bind`,
@@ -334,7 +356,30 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/receive`,
   /** 批次2 采购撤回：仅本人提交且 PENDING_APPROVAL/CREATED 未收货（merchant:replenishment:view） */
   satellitePurchaseWithdraw: (purchaseOrderId: number | string) =>
-    `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/withdraw`
+    `${API_PREFIX}/merchant/satellite-purchase/orders/${encodeURIComponent(String(purchaseOrderId))}/withdraw`,
+  /** 线长提现撤回：仅 PENDING_REVIEW（merchant:line-wallet:withdraw） */
+  lineWalletWithdrawWithdraw: (requestId: number | string) =>
+    `${API_PREFIX}/merchant/line-wallet/withdraws/${encodeURIComponent(String(requestId))}/withdraw`,
+  lineWalletWithdrawConfirmTicket: (requestId: number | string) =>
+    `${API_PREFIX}/merchant/line-wallet/withdraws/${encodeURIComponent(String(requestId))}/confirm-ticket`,
+  /** 租赁押金商户只读 */
+  rentalDeposits: `${API_PREFIX}/merchant/rental-deposits`,
+  rentalDepositEvents: (depositId: number | string) =>
+    `${API_PREFIX}/merchant/rental-deposits/${encodeURIComponent(String(depositId))}/events`,
+  /** 报损/临期下架发起（责任方待认定） */
+  deviceWriteOff: (deviceId: string) =>
+    `${API_PREFIX}/merchant/devices/${encodeURIComponent(deviceId)}/write-off`,
+  /** 调拨单（调入仓在本人范围）/ 收货 */
+  warehouseTransfers: `${API_PREFIX}/merchant/warehouse/transfers`,
+  warehouseTransferReceive: (transferId: number | string) =>
+    `${API_PREFIX}/merchant/warehouse/transfers/${encodeURIComponent(String(transferId))}/receive`,
+  /** 线长推广任务本人只读 */
+  linePromoTasks: `${API_PREFIX}/merchant/line-promo-tasks`,
+  /** 资质提交/重提、进件自助建单 */
+  qualificationSubmit: `${API_PREFIX}/merchant/qualification/submit`,
+  /** 营业执照照片上传（资质提交前置，multipart merchantId+file） */
+  qualificationBusinessLicense: `${API_PREFIX}/merchant/qualification/business-license`,
+  onboardingSubmit: `${API_PREFIX}/merchant/onboarding/submit`
 } as const;
 
 /**
@@ -358,5 +403,6 @@ export const MERCHANT_ENDPOINT_PILOT_LITERALS = [
   '/api/v2/merchant/exceptions',
   '/api/v2/merchant/notifications',
   '/api/v2/merchant/incident-alerts',
-  '/api/v2/merchant/satellite-'
+  '/api/v2/merchant/satellite-',
+  '/api/v2/merchant/repair'
 ] as const;

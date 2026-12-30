@@ -157,6 +157,22 @@
               label="撤回反馈"
               @click="onWithdraw(item)"
             />
+            <!-- 追问：已回复后可继续问，提交后回待处理重新排队 -->
+            <view v-if="canFollowUp(item)" class="follow-up-wrap">
+              <textarea
+                class="follow-up-input"
+                maxlength="1000"
+                placeholder="问题还没解决？补充说明继续追问客服"
+                :value="followUpDrafts[feedbackKey(item)] || ''"
+                @input="onFollowUpInput(item, $event)"
+              />
+              <app-button
+                label="提交追问"
+                :loading="followUpSubmittingId === feedbackKey(item)"
+                :disabled="!(followUpDrafts[feedbackKey(item)] || '').trim()"
+                @click="submitFollowUp(item)"
+              />
+            </view>
             <!-- 已回复/已处理后满意度评价，一次提交后只读 -->
             <view v-if="canRateItem(item)" class="rating-wrap">
               <satisfaction-rating
@@ -184,6 +200,7 @@ import {
   feedbackDraftKey,
   feedbackFingerprint,
   parseFeedbackDraft,
+  canFollowUpFeedback,
   resolveFeedbackIdempotencyKey,
   type FeedbackDraft
 } from '@/utils/feedback-draft';
@@ -380,6 +397,38 @@ async function onWithdraw(item: UserFeedbackDto) {
     await loadHistory();
   } finally {
     withdrawingId.value = '';
+  }
+}
+
+const followUpDrafts = ref<Record<string, string>>({});
+const followUpSubmittingId = ref('');
+
+function canFollowUp(item: UserFeedbackDto): boolean {
+  return canFollowUpFeedback(item.status);
+}
+
+function onFollowUpInput(item: UserFeedbackDto, e: unknown) {
+  followUpDrafts.value = {
+    ...followUpDrafts.value,
+    [feedbackKey(item)]: eventInputValue(e)
+  };
+}
+
+async function submitFollowUp(item: UserFeedbackDto) {
+  const id = feedbackKey(item);
+  const content = (followUpDrafts.value[id] || '').trim();
+  if (!id || !content || followUpSubmittingId.value || !canFollowUp(item)) return;
+  followUpSubmittingId.value = id;
+  try {
+    await consumerApi.followUpFeedback(id, content);
+    followUpDrafts.value = { ...followUpDrafts.value, [id]: '' };
+    showSuccess('追问已提交，客服会继续跟进');
+    await loadHistory();
+  } catch (e) {
+    showLongError(e, '追问提交失败，请稍后重试');
+    await loadHistory();
+  } finally {
+    followUpSubmittingId.value = '';
   }
 }
 
@@ -935,6 +984,21 @@ async function onSubmit() {
 }
 .reply-box--mine .reply-label {
   color: var(--text-muted);
+}
+.follow-up-wrap {
+  margin-top: var(--gap-sm);
+  padding-top: var(--gap-sm);
+  border-top: 1rpx solid var(--color-border-subtle);
+}
+.follow-up-input {
+  width: 100%;
+  min-height: 120rpx;
+  background: var(--page-bg);
+  border-radius: var(--radius-control);
+  padding: var(--gap-sm) var(--page-gutter);
+  font-size: var(--font-size-md);
+  box-sizing: border-box;
+  margin-bottom: var(--gap-xs);
 }
 .rating-wrap {
   margin-top: var(--gap-sm);

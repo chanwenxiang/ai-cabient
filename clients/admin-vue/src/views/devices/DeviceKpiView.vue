@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >设备可用性<HelpTip
-                content="单日口径：事件计数为该日创建的异常/审计记录。设备总数为全部台账（含未投放/已退役，与工作台投放柜数不可直接比）；历史日无快照时重算，设备总数取当前台账。自动锁机实为故障异常数，平均时长为异常处置时长（后端未下发样本数）。人工介入率=人工解锁/(自动+人工解锁)。"
+                content="单日口径：当日离线台数=离线区间与该日相交的设备去重（含跨日持续未恢复，当日另并入当前离线台账）；新增离线事件只数该日新建异常，持续离线次日不会重复计数，不能用它判断现在是否离线。设备总数为全部台账（含未投放/已退役，与工作台投放柜数不可直接比）；历史日无快照时重算，设备总数取当前台账。自动锁机实为故障异常数，平均时长为已处置异常的处置时长（未恢复不计，后端未下发样本数）。人工介入率=人工解锁/(自动+人工解锁)。"
                 aria-label="设备可用性统计口径"
             /></span>
           </div>
@@ -43,7 +43,11 @@
         <div class="kpi-value">{{ reportCountText(row?.deviceTotal) }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">离线异常事件（当日）</div>
+        <div class="kpi-label">当日离线台数（含跨日持续）</div>
+        <div class="kpi-value">{{ reportCountText(row?.offlineDevices) }}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">当日新增离线事件</div>
         <div class="kpi-value">{{ reportCountText(row?.offlineEvents) }}</div>
       </div>
       <div class="kpi-card">
@@ -75,7 +79,7 @@
     <!-- 趋势档位只作用于图表：顶部日期选择器与上方单日卡片口径不变 -->
     <div v-if="!loadFailed" class="trend-card">
       <div class="trend-head">
-        <span class="trend-title">离线异常 / 故障异常趋势（每日计数）</span>
+        <span class="trend-title">离线台数 / 新增离线事件 / 故障异常趋势（每日计数）</span>
         <el-radio-group v-model="trendRange" size="small" @change="loadTrend">
           <el-radio-button value="current">当前</el-radio-button>
           <el-radio-button value="7d">7 天</el-radio-button>
@@ -89,8 +93,9 @@
         :height="280"
       />
       <div class="trend-hint">
-        趋势以所选日期为末日向前取 7 / 30 天；缺日或请求失败显示断点，不会补 0（0
-        表示当天确实无事件）。
+        趋势以所选日期为末日向前取 7 / 30
+        天；离线台数含跨日持续离线，新增事件只数当日新建。缺日或请求失败显示断点，不会补 0（0
+        表示当天确实无离线/无事件）。
       </div>
     </div>
   </el-card>
@@ -114,6 +119,7 @@ interface DeviceKpiRow {
   kpiDate: string;
   deviceTotal: number;
   offlineEvents: number;
+  offlineDevices: number;
   autoLockCount: number;
   autoUnlockCount: number;
   manualUnlockCount: number;
@@ -178,7 +184,12 @@ const trendOption = computed<EChartsOption | null>(() => {
     labels,
     series: [
       {
-        name: '离线事件',
+        name: '离线台数（含跨日持续）',
+        values: trendSeriesValues(labels, rows, 'offlineDevices'),
+        color: DEVICE_KPI_EVENT_COLORS.offlineDevices
+      },
+      {
+        name: '新增离线事件',
         values: trendSeriesValues(labels, rows, 'offlineEvents'),
         color: DEVICE_KPI_EVENT_COLORS.offlineEvents
       },
@@ -196,6 +207,7 @@ const trendOption = computed<EChartsOption | null>(() => {
 });
 
 let trendSeq = 0;
+const trendCache = new Map<string, DeviceKpiRow>();
 
 async function loadTrend() {
   // 档位切得快时旧请求可能晚于新档返回：按序号丢弃过期结果，避免图表被前一档覆盖
@@ -212,22 +224,31 @@ async function loadTrend() {
     } else {
       // 锚点与单日卡片一致：以所选日期为末日（此前恒锚今天，看历史日时趋势与卡片不是同一窗）
       labels = trendDates(trendRange.value, date.value || todayStr());
-      // 7/30 天档：并发取各日快照；单日失败只置缺键 → series 投影为 null 断线，不拖垮整图
-      const results = await Promise.all(
-        labels.map(async (d) => {
+      // 7/30 天档：无区间接口时限并发（最多 5）+ 按日缓存，避免 30 请求齐发；
+      // 单日失败只置缺键 → series 投影为 null 断线，不拖垮整图。区间接口待后端补。
+      rows = new Map<string, DeviceKpiRow>();
+      const pending = labels.filter((d) => !trendCache.has(d));
+      let cursor = 0;
+      async function worker() {
+        while (cursor < pending.length) {
+          const d = pending[cursor];
+          cursor += 1;
           try {
             const r = await api.request<DeviceKpiRow>(
               AdminEndpoints.deviceAvailabilityKpiOn(d),
               'GET'
             );
-            return [d, r] as const;
+            trendCache.set(d, r);
           } catch {
-            return null;
+            // 失败不缓存，下次可重试
           }
-        })
-      );
-      rows = new Map<string, DeviceKpiRow>();
-      for (const res of results) if (res) rows.set(res[0], res[1]);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(5, pending.length) }, () => worker()));
+      for (const d of labels) {
+        const cached = trendCache.get(d);
+        if (cached) rows.set(d, cached);
+      }
     }
     if (seq !== trendSeq) return;
     trendRows.value = rows;

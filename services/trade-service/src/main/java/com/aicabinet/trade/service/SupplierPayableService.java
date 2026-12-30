@@ -326,12 +326,18 @@ public class SupplierPayableService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该采购单已有付款，不能直接退货；请先走供应商退款或人工资金处理");
         }
-        // 🔴 RETURN entry 记「实际冲减额」（old−new），不是请求额 returnedValueCents：
-        // 主表用 Math.max(0,…) 截断时（超退/重复退），流水若记请求额会破坏
-        // 「流水推算余额 ≡ 主表余额」的不变量，对账单会出现假差异。
+        // 🔴 冲减额不得超过应付余额：正常口径下应付余额=累计收货额−累计已退额
+        // （已付款上方已拒），本次退货额必然 ≤ 余额。超额只可能是重复冲减或
+        // 台账被人工改动——此前 Math.max(0,…) 静默截断会把重复冲减吞掉、
+        // 库存已扣而应付少冲，对账才暴露。fail-closed 整笔回滚，先核对台账。
         long oldAmount = payable.getAmountCents();
-        payable.setAmountCents(Math.max(0, oldAmount - returnedValueCents));
-        long actualReduced = oldAmount - payable.getAmountCents();
+        if (returnedValueCents > oldAmount) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "采购退货冲减额超过供应商应付余额（应付 " + oldAmount + " 分，本次退货 "
+                            + returnedValueCents + " 分），禁止退货，请先核对收货/退货应付台账");
+        }
+        payable.setAmountCents(oldAmount - returnedValueCents);
+        long actualReduced = returnedValueCents;
         if (payable.getAmountCents() <= 0) {
             payable.setStatus("CLOSED");
             payable.setPaidAt(Instant.now());

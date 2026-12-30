@@ -188,15 +188,15 @@ const OK_ENTRY =
   }
 }
 
-// ── 10) 真实仓面必须零业务问题（锚点：修复后 82 条组件路由全合规） ─────────
+// ── 10) 真实仓面必须零业务问题（锚点：84 条组件路由全合规；2026-12-30 新增入库调整单/增长报表两页，name/group/菜单登记齐全后锚点 82→84） ─────────
 {
   const r = analyzeRoutes(
     readFileSync(join(ROOT, 'clients/admin-vue/src/router/index.ts'), 'utf8'),
     parseNavGroups(readFileSync(join(ROOT, 'clients/admin-vue/src/config/menu.ts'), 'utf8'))
   );
   assert(
-    r.total === 82,
-    `真实路由组件页应为 82 条（锚点变了要么是加了页、要么解析器失效），实际 ${r.total}`
+    r.total === 84,
+    `真实路由组件页应为 84 条（锚点变了要么是加了页、要么解析器失效），实际 ${r.total}`
   );
   assert(r.problems.length === 0, `真实仓面应零问题，实际：${r.problems.join(' | ')}`);
 }

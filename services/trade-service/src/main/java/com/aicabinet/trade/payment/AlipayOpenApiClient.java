@@ -212,30 +212,81 @@ public class AlipayOpenApiClient {
                 + " host=" + host);
     }
 
+    /** 账单下载结果 + 诊断元数据（不含 URL/token/正文），供解析失败时定位渠道给了什么。 */
+    public record DownloadedBill(byte[] data, int httpStatus, String contentType,
+                                 String contentEncoding) {
+        public String diagnostic() {
+            return "httpStatus=" + httpStatus
+                    + ";contentType=" + (contentType == null ? "-" : contentType)
+                    + ";contentEncoding=" + (contentEncoding == null ? "-" : contentEncoding)
+                    + ";bytes=" + (data == null ? 0 : data.length);
+        }
+    }
+
+    /** 单跳原始响应：data 非空=终点；location 非空=待跟随重定向（绝不进诊断/日志）。 */
+    private record RawBillResponse(byte[] data, int httpStatus, String contentType,
+                                   String contentEncoding, String location) {}
+
     public byte[] download(String url) {
+        // 入口先过 host 白名单归一化（fail-closed），再委托 downloadBill 复检后发请求。
+        return downloadBill(normalizeBillDownloadUrl(url).toString()).data();
+    }
+
+    public DownloadedBill downloadBill(String url) {
         // 下载地址来自渠道响应，先归一化校验（见 normalizeBillDownloadUrl）；
         // 正文限长读取，不整包无界载入。
         java.net.URI uri = normalizeBillDownloadUrl(url);
-        return restClient.get()
-                .uri(uri)
-                .exchange((request, response) -> {
-                    if (!response.getStatusCode().is2xxSuccessful()) {
-                        throw new IllegalStateException(
-                                "alipay bill download http " + response.getStatusCode().value());
-                    }
-                    try (java.io.InputStream in = response.getBody()) {
-                        if (in == null) {
-                            return new byte[0];
+        // 2026-12-30：https 升级后的下载端点可能 302 到同域 CDN，此前 3xx 直接报 http 302
+        // 且无 Content-Type 可查。重定向只跟随仍落在 *.alipay.com 白名单内的地址
+        // （normalizeBillDownloadUrl 复检，跳外域/内网一律拒绝，token 不外泄），最多 3 跳。
+        for (int hop = 0; hop <= 3; hop++) {
+            java.net.URI current = uri;
+            RawBillResponse result = restClient.get()
+                    .uri(current)
+                    .exchange((request, response) -> {
+                        int status = response.getStatusCode().value();
+                        String contentType = response.getHeaders().getContentType() == null
+                                ? null : response.getHeaders().getContentType().toString();
+                        String contentEncoding = response.getHeaders()
+                                .getFirst(org.springframework.http.HttpHeaders.CONTENT_ENCODING);
+                        if (response.getStatusCode().is3xxRedirection()) {
+                            String location = response.getHeaders()
+                                    .getFirst(org.springframework.http.HttpHeaders.LOCATION);
+                            if (location == null || location.isBlank()) {
+                                throw new IllegalStateException("alipay bill download http " + status
+                                        + " without Location contentType=" + contentType);
+                            }
+                            return new RawBillResponse(null, status, contentType, contentEncoding, location);
                         }
-                        byte[] data = in.readNBytes(MAX_DOWNLOAD_BYTES + 1);
-                        if (data.length > MAX_DOWNLOAD_BYTES) {
-                            throw new IllegalStateException("alipay bill download exceeds size limit");
+                        if (!response.getStatusCode().is2xxSuccessful()) {
+                            throw new IllegalStateException("alipay bill download http " + status
+                                    + " contentType=" + contentType);
                         }
-                        return data;
-                    } catch (java.io.IOException e) {
-                        throw new IllegalStateException("alipay bill download read failed", e);
-                    }
-                });
+                        try (java.io.InputStream in = response.getBody()) {
+                            if (in == null) {
+                                return new RawBillResponse(new byte[0], status, contentType, contentEncoding, null);
+                            }
+                            byte[] data = in.readNBytes(MAX_DOWNLOAD_BYTES + 1);
+                            if (data.length > MAX_DOWNLOAD_BYTES) {
+                                throw new IllegalStateException("alipay bill download exceeds size limit");
+                            }
+                            return new RawBillResponse(data, status, contentType, contentEncoding, null);
+                        } catch (java.io.IOException e) {
+                            throw new IllegalStateException("alipay bill download read failed http "
+                                    + status + " contentType=" + contentType, e);
+                        }
+                    });
+            if (result.data() != null) {
+                return new DownloadedBill(result.data(), result.httpStatus(),
+                        result.contentType(), result.contentEncoding());
+            }
+            if (hop == 3) {
+                throw new IllegalStateException("alipay bill download too many redirects http "
+                        + result.httpStatus());
+            }
+            uri = normalizeBillDownloadUrl(current.resolve(result.location()).toString());
+        }
+        throw new IllegalStateException("alipay bill download too many redirects");
     }
 
     public String buildPagePayFormHtml(String method, Map<String, Object> bizContent, String returnUrl) {

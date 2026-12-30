@@ -101,10 +101,12 @@ public class OpsDeviceRentalController {
                                                            @RequestParam(required = false) String status,
                                                            @RequestParam(required = false) String deviceId,
                                                            @RequestParam(required = false) String keyword,
+                                                           @RequestParam(required = false) String overdue,
                                                            @RequestParam(defaultValue = "1") int page,
                                                            @RequestParam(defaultValue = "20") int size,
                                                            HttpServletRequest request) {
-        return ApiResponse.ok(rentalService.listBills(operatorId(request), billMonth, status, deviceId, keyword, page, size)); 
+        boolean overdueOnly = "1".equals(overdue) || "true".equalsIgnoreCase(overdue);
+        return ApiResponse.ok(rentalService.listBills(operatorId(request), billMonth, status, deviceId, keyword, overdueOnly, page, size));  
     }
 
     @RequiresPermissions("ops:rental:manage")

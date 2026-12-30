@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -145,7 +146,13 @@ try {
   }
   console.log(`${TAG} 全部用例：注入红 → 还原绿 ✔`);
 } finally {
-  rmSync(sandbox, { recursive: true, force: true });
+  // best-effort 清理：清不掉只告警残留路径，不掩盖前面的断言结果
+  try {
+    rmSync(sandbox, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(`${TAG} WARN 沙箱清理失败（best-effort）：${sandbox}（${e?.message ?? e}）`);
+  }
+  if (existsSync(sandbox)) console.warn(`${TAG} WARN 沙箱残留未删除：${sandbox}`);
 }
 
 // ── 3. 真实树零残留 ──

@@ -61,6 +61,21 @@ public class ConsumerFeedbackController {
                 body == null ? null : body.rating(), body == null ? null : body.comment()));
     }
 
+    public record FollowUpFeedbackRequest(
+            @jakarta.validation.constraints.NotBlank
+            @jakarta.validation.constraints.Size(max = 1000) String content) {}
+
+    // authz: self-service —— 仅可追问本人已回复反馈（归属/状态校验在 followUpMine，落审计）
+    @RateLimited(ApiRateLimitService.ACTION_FEEDBACK)
+    @PostMapping("/{feedbackId}/follow-up")
+    public ApiResponse<UserFeedbackDto> followUp(
+            HttpServletRequest request, @PathVariable Long feedbackId,
+            @Valid @RequestBody FollowUpFeedbackRequest body) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(feedbackService.followUpMine(userId, feedbackId,
+                body == null ? null : body.content()));
+    }
+
     @GetMapping("/mine")
     public ApiResponse<List<UserFeedbackDto>> mine(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);

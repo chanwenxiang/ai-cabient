@@ -4,7 +4,7 @@
  *
  *   node scripts/check-compose-ports.test.mjs
  */
-import { createSandbox, expectGreen, expectRed } from './lib/gate-sandbox.mjs';
+import { createSandbox, expectGreen, expectRed, runGateWithEnv } from './lib/gate-sandbox.mjs';
 
 const TAG = '[check-compose-ports.test]';
 let checks = 0;
@@ -27,6 +27,17 @@ try {
   src = src.replace('127.0.0.1:', '0.0.0.0:');
   fs.writeFileSync(compose, src);
   await expectRed('check-compose-ports.mjs', sb.root, '0.0.0.0');
+  ok();
+
+  // 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得把违规洗绿
+  const envR = await runGateWithEnv('check-compose-ports.mjs', sb.root, {
+    GATE_ROOT: sb.root + '/__decoy_missing__'
+  });
+  if (envR.status !== 1 || !(envR.stderr || '').includes('0.0.0.0')) {
+    throw new Error(
+      `旧 GATE_ROOT 不得改扫描根（应仍红并报 0.0.0.0）：exit=${envR.status} ${envR.stderr || ''}`
+    );
+  }
   ok();
 
   // 还原主 compose（用例 2 的注入不能带进用例 3）

@@ -154,8 +154,25 @@ class SupplierPayableServiceTest {
         assertEquals("CLOSED", existing.getStatus());
     }
 
+    /** 冲减额超应付余额=重复冲减/台账不一致，fail-closed 不静默截断到 0。 */
     @Test
-    void recordReturn_whenPayableHasAnyPayment_rejectsWithoutChangingLedger() {
+    void recordReturn_exceedingPayableBalance_rejectsWithoutChangingLedger() {
+        SupplierPayable existing = payable(3000L, 0L, "UNPAID");
+        when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.of(existing));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordReturn(1L, order(), 3001L));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        assertTrue(error.getReason().contains("超过供应商应付余额"));
+        assertEquals(3000L, existing.getAmountCents());
+        assertEquals("UNPAID", existing.getStatus());
+        verify(payableRepository, org.mockito.Mockito.never()).save(any());
+        verify(entryRepository, org.mockito.Mockito.never()).insert(any());
+    }
+
+    @Test
+    void recordReturn_whenPayableHasAnyPayment_rejectsWithoutChangingLedger() { 
         SupplierPayable existing = payable(10000L, 2000L, "PARTIAL");
         when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.of(existing));
 

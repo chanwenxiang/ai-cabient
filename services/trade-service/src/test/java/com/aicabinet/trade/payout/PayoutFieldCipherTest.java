@@ -140,13 +140,25 @@ class PayoutFieldCipherTest {
     }
 
     @Test
-    void demoSentinelPlaceholder_passesThroughUnencrypted() {
+    void demoSentinelPlaceholder_noLongerPassesThrough() {
         PayoutFieldCipher cipher = cipherWith(validKey());
         String sentinel = "DEMO-ENCRYPTED-PLACEHOLDER";
 
-        // 演示占位符原样保留，便于识别「这条不是真密文」
-        assertEquals(sentinel, cipher.encrypt(sentinel));
-        assertEquals(sentinel, cipher.decrypt(sentinel));
+        // 占位符与普通明文同等加密；当密文解密 fail-closed，不直通。
+        assertNotEquals(sentinel, cipher.encrypt(sentinel));
+        assertThrows(RuntimeException.class, () -> cipher.decrypt(sentinel));
+    }
+
+    @Test
+    void aadCiphertext_cannotBeMovedToAnotherOwner() {
+        PayoutFieldCipher cipher = cipherWith(validKey());
+        String encrypted = cipher.encrypt("2088123456789012", "MERCHANT:m1:ALIPAY:PERSONAL");
+        assertTrue(encrypted.startsWith("v2:"));
+        assertEquals("2088123456789012",
+                cipher.decrypt(encrypted, "MERCHANT:m1:ALIPAY:PERSONAL"));
+        assertThrows(RuntimeException.class,
+                () -> cipher.decrypt(encrypted, "MERCHANT:m2:ALIPAY:PERSONAL"));
+        assertThrows(RuntimeException.class, () -> cipher.decrypt(encrypted));
     }
 
     @Test

@@ -24,7 +24,7 @@
  * 不报错也不告警；而单测通常直接 `new XxxProperties(...)` 或 mocked，
  * 生产里「值其实是零」这件事没有任何测试能看见（lessons #315 同族）。
  *
- * 自测（红/绿两方向 + 解析器单测）：`node scripts/config-properties-binding.test.mjs`
+ * 自测（红/绿两方向 + 解析器单测）：`node scripts/check-config-properties-binding.test.mjs`
  *
  *   node scripts/check-config-properties-binding.mjs
  *   CONFIG_BINDING_ROOT=.tmp/fixture node scripts/check-config-properties-binding.mjs
@@ -540,9 +540,9 @@ export function checkProject(root, options = {}) {
 }
 
 function main() {
-  const root = process.env.CONFIG_BINDING_ROOT
-    ? resolve(process.env.CONFIG_BINDING_ROOT)
-    : REPO_ROOT;
+  // 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+  // （CI 可被改指假树假绿）；夹具走 checkProject(root) 注入。
+  const root = REPO_ROOT;
   const result = checkProject(root);
 
   if (!result.ok) {

@@ -436,6 +436,12 @@ const props = withDefaults(
      * 只读 + 删：原始表的写入口已撤掉（2026-09-23 决策，见模板顶部说明）。
      */
     manageTable?: string;
+    /**
+     * 界面偏好（列显隐/顺序/每页条数/自动刷新）隔离键：同路由多张表必须各传一个，
+     * 否则共用 route.path 一份偏好——在一张表藏列/改条数会串到同页另一张表（地基不一致）。
+     * 单表页面可不传（沿用路由键，旧偏好不丢）。
+     */
+    prefKey?: string;
   }>(),
   {
     rowKey: '',
@@ -448,7 +454,8 @@ const props = withDefaults(
     sortFieldLabel: '',
     showRefresh: true,
     autoRefresh: false,
-    manageTable: ''
+    manageTable: '',
+    prefKey: ''
   }
 );
 
@@ -826,12 +833,14 @@ const hasActions = computed(() => typeof props.actions === 'function');
 const slots = useSlots();
 const route = useRoute();
 const ACTION_COL_KEY = '__action__';
+/** 偏好隔离域：同路由多表靠 prefKey 分开，单表沿用路由（旧偏好不丢） */
+const prefScope = () => (props.prefKey ? `${route.path}#${props.prefKey}` : route.path);
 
 /**
  * 自动刷新开关的持久化键：按**路由**隔离，各列表页各自记住自己的开关与间隔。
  * tick 优先走 `silentRefresh()`（不闪 loading、不清勾选），旧控制器没有该方法时退回 refresh。
  */
-const autoRefreshStorageKey = computed(() => `admin:auto-refresh:${route.path}`);
+const autoRefreshStorageKey = computed(() => `admin:auto-refresh:${prefScope()}`);
 async function onAutoRefreshTick() {
   await (typeof table.silentRefresh === 'function' ? table.silentRefresh() : table.refresh());
 }
@@ -857,17 +866,17 @@ function flattenColVNodes(nodes: unknown[], out: VNode[] = []): VNode[] {
   return out;
 }
 
-const hiddenCols = ref<Set<string>>(new Set(readUiPrefList(route.path, PREF_HIDDEN)));
+const hiddenCols = ref<Set<string>>(new Set(readUiPrefList(prefScope(), PREF_HIDDEN)));
 /** 用户拖出来的列顺序（键数组）；空数组 = 未自定义，用页面的声明顺序 */
-const colOrder = ref<string[]>(readUiPrefList(route.path, PREF_ORDER));
+const colOrder = ref<string[]>(readUiPrefList(prefScope(), PREF_ORDER));
 
 // 路由变化（含 keep-alive 复用同一实例）时整套偏好跟着换页 ——
 // 否则会把上一页的列显示/顺序套到这一页（两页列集合不同，表现出来就是「列莫名其妙少了」）
 watch(
   () => route.path,
   () => {
-    hiddenCols.value = new Set(readUiPrefList(route.path, PREF_HIDDEN));
-    colOrder.value = readUiPrefList(route.path, PREF_ORDER);
+    hiddenCols.value = new Set(readUiPrefList(prefScope(), PREF_HIDDEN));
+    colOrder.value = readUiPrefList(prefScope(), PREF_ORDER);
   }
 );
 
@@ -929,7 +938,7 @@ const hiddenCount = computed(
 );
 
 function persistHiddenCols() {
-  writeUiPref(route.path, PREF_HIDDEN, [...hiddenCols.value]);
+  writeUiPref(prefScope(), PREF_HIDDEN, [...hiddenCols.value]);
 }
 
 function toggleCol(key: string, visible: unknown) {
@@ -956,7 +965,7 @@ function resetCols() {
   hiddenCols.value = new Set();
   colOrder.value = [];
   persistHiddenCols();
-  writeUiPref(route.path, PREF_ORDER, []);
+  writeUiPref(prefScope(), PREF_ORDER, []);
 }
 
 /* ── 列顺序拖拽 ─────────────────────────────────────────────────────────────
@@ -1094,7 +1103,7 @@ function onColDragEnd() {
   // 只是点了一下手柄、顺序没变：不写偏好，避免把「没改过」误记成「已自定义」（重置按钮会因此常亮）
   if (next.join('\u0000') === keys.join('\u0000')) return;
   colOrder.value = next;
-  writeUiPref(route.path, PREF_ORDER, next);
+  writeUiPref(prefScope(), PREF_ORDER, next);
 }
 
 /* ── 每页条数按路由记忆（与列设置共用同一套「按路由隔离的界面偏好」）───────────
@@ -1108,14 +1117,16 @@ function onColDragEnd() {
  * 只接受 ADMIN_LIST_PAGE_SIZES 里的值：脏数据（手改 / 旧版遗留）时回落页面默认值，
  * 顺便保证下拉候选与当前值一致（否则 EP 会显示一个不在候选里的条数）。
  */
-const rememberedSize = Number(readUiPref<unknown>(route.path, PREF_PAGE_SIZE, 0));
-if ((ADMIN_LIST_PAGE_SIZES as readonly number[]).includes(rememberedSize)) {
+const rememberedSize = Number(readUiPref<unknown>(prefScope(), PREF_PAGE_SIZE, 0));
+// 页面显式 pageSize（如审计/字典 50）是产品口径，不被路由记忆值覆盖；
+// 此前记忆值无条件盖掉显式值，同页多表还会互相改条数。
+if (!table.sizeExplicit && (ADMIN_LIST_PAGE_SIZES as readonly number[]).includes(rememberedSize)) {
   table.size = rememberedSize;
 }
 
 /** 改每页条数：先记偏好，钳制与重查仍交给控制器（不在组件里重复实现） */
 function onSizeChangeRemember(next: number) {
-  writeUiPref(route.path, PREF_PAGE_SIZE, next);
+  if (!table.sizeExplicit) writeUiPref(prefScope(), PREF_PAGE_SIZE, next);
   void table.onSizeChange();
 }
 

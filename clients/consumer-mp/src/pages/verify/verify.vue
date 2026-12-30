@@ -203,6 +203,7 @@ import {
 } from '@/utils/account';
 import { showDevTools } from '@/utils/runtime-flags';
 import { isRechargeAvailable } from '@/utils/recharge-availability';
+import { submitAlipaySignForm } from '@/utils/alipay-sign-form';
 
 const devTools = showDevTools();
 const isMpAlipay = ref(false);
@@ -415,13 +416,9 @@ async function onSignAlipay() {
       isH5Runtime = true;
       // #endif
       if (isH5Runtime && typeof document !== 'undefined') {
-        const blob = new Blob([res.signFormHtml], { type: 'text/html;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        // 页面即将整体跳走，blob URL 不会有机会再被引用——延迟回收防泄漏（审计 B3）。
-        // 60s 足够覆盖慢网下签约表单的提交；签约页起来后本页已卸载。
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        globalThis.location.href = url;
-        return;
+        // 中危：禁止 Blob URL 同源执行 signFormHtml（脚本可读本站会话）。
+        // 只解析表单字段直提支付宝网关（域名白名单），解析不过落下方兜底文案。
+        if (submitAlipaySignForm(res.signFormHtml)) return;
       }
       // 2026-12-10 用户确认芝麻先享尚未开通：MP 端不暴露签约按钮（见模板注释），
       // 本分支只是后端万一返回 pending 时的兜底，文案与「未开通」的事实一致。

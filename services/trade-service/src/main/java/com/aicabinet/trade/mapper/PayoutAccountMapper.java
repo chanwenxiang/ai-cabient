@@ -34,16 +34,22 @@ public interface PayoutAccountMapper extends BaseTradeMapper<PayoutAccount> {
     }
 
     /**
-     * 取默认账户（先按默认标记，再退到最早创建的一个可用账户）。
-     *
-     * <p>退化路径的用意：历史主体可能没有设默认（老数据/迁移前建过），
-     * 此时不该让提现直接失败，而是用最早的可用账户兜底并由上层告警。
+     * 取默认账户（只认显式默认标记，无默认返回 empty 由上层 fail-closed）。
      */
     default Optional<PayoutAccount> findDefault(String ownerType, String ownerId) {
-        List<PayoutAccount> active = findActiveByOwner(ownerType, ownerId);
-        return active.stream().filter(a -> Boolean.TRUE.equals(a.getIsDefault())).findFirst()
-                .map(Optional::of)
-                .orElseGet(() -> active.stream().findFirst());
+        // 只认显式默认标记：无默认时静默回落最早可用账户会把钱打到未经确认的
+        // 收款人（停用默认已同事务晋升下一个，建户首个强制默认，无默认只剩
+        // 历史/手工数据，应 fail-closed 提示先设默认）。
+        return findActiveByOwner(ownerType, ownerId).stream()
+                .filter(a -> Boolean.TRUE.equals(a.getIsDefault()))
+                .findFirst();
+    }
+
+    /** 同渠道同掩码候选账户（单收款人拆账户限额聚合的候选集，含停用行）。 */
+    default List<PayoutAccount> findByChannelAndMask(String channel, String accountNoMask) {
+        return selectList(Wrappers.<PayoutAccount>lambdaQuery()
+                .eq(PayoutAccount::getChannel, channel)
+                .eq(PayoutAccount::getAccountNoMask, accountNoMask));
     }
 
     default Optional<PayoutAccount> findByAccountId(long accountId) {

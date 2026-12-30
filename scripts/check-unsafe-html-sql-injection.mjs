@@ -27,9 +27,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// GATE_ROOT：负向夹具传临时沙箱目录（与 check-admin-label-no-identifier 同口径）
-const ROOT = process.env.GATE_ROOT ? path.resolve(process.env.GATE_ROOT) : process.cwd();
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿），也不再依赖 cwd；负向夹具把门禁复制进沙箱
+// scripts/ 后 spawn（与 check-admin-label-no-identifier 同口径）。
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-unsafe-html-sql-injection]';
 
 /** 逐条豁免：file 为仓库相对路径，pattern 为该行须命中的正则源，reason 必填。 */
@@ -155,8 +158,9 @@ if (backendFiles.length < 100) {
   problems.push(`后端扫描面塌陷：仅 ${backendFiles.length} 个文件（下限 100），拒绝假绿`);
 }
 
-// ---- 既有转义锚点（沙箱夹具用 GATE_ANCHORS=off 跳过真实文件锚点） ----
-if (process.env.GATE_ANCHORS !== 'off') {
+// ---- 既有转义锚点（恒查，不接受环境变量跳过：跳锚点与改根同为假绿口子；
+// 沙箱夹具在沙箱内摆同路径锚点文件，判据同口径） ----
+{
   const anchors = [
     {
       file: 'clients/admin-vue/src/utils/echarts.ts',

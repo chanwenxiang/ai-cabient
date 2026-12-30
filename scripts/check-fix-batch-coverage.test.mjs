@@ -124,6 +124,57 @@ const BATCH = {
   assert(problems.length === 0, `重排后的历史登记不应误报：${problems.join('|')}`);
 }
 
+// 3f) 登记后整批删除（laterDeleted，如支付宝壳）：文件在登记 commit diff 内、
+//     why 含删除语义 ⇒ 只豁免存在性，历史登记不抹 ⇒ 绿
+{
+  const batch = {
+    ...BATCH,
+    items: [{ id: 'X-1', files: ['clients/alipay-mp-shell/README.md'] }],
+    laterDeleted: [
+      {
+        file: 'clients/alipay-mp-shell/README.md',
+        why: '支付宝壳已整批删除，删除后仓内不存在，历史登记保留不抹'
+      }
+    ]
+  };
+  const p = evaluateBatch(batch, ['clients/alipay-mp-shell/README.md'], () => false);
+  assert(p.length === 0, `laterDeleted 如实标注后不应误报：${p.join('|')}`);
+}
+
+// 3g) 3f 的负向：why 无删除语义 / 登记条目未声明的文件 ⇒ 红（豁免不得滥用）
+{
+  const noSemantics = {
+    ...BATCH,
+    items: [{ id: 'X-1', files: ['clients/alipay-mp-shell/README.md'] }],
+    laterDeleted: [{ file: 'clients/alipay-mp-shell/README.md', why: '现在找不到了' }]
+  };
+  const p1 = evaluateBatch(noSemantics, ['clients/alipay-mp-shell/README.md'], () => false);
+  assert(
+    p1.some((x) => x.includes('没有删除语义')),
+    `laterDeleted why 无删除语义须红：${p1.join('|')}`
+  );
+  const undeclared = {
+    ...BATCH,
+    laterDeleted: [{ file: 'clients/ghost/README.md', why: '已整批删除' }]
+  };
+  const p2 = evaluateBatch(undeclared, ['services/a/A.java'], () => true);
+  assert(
+    p2.length === 1 && p2[0].includes('未声明'),
+    `laterDeleted 登记未声明文件须红：${p2.join('|')}`
+  );
+}
+
+// 3h) 3f 的负向：laterDeleted 文件不在登记 commit diff 内 ⇒ A26 照红（只豁免存在性）
+{
+  const batch = {
+    ...BATCH,
+    items: [{ id: 'X-1', files: ['clients/alipay-mp-shell/README.md'] }],
+    laterDeleted: [{ file: 'clients/alipay-mp-shell/README.md', why: '支付宝壳已整批删除' }]
+  };
+  const p = evaluateBatch(batch, ['services/a/A.java'], () => false);
+  assert(p.length === 1 && p[0].includes('A26'), `后删文件不在 diff 仍须 A26 红：${p.join('|')}`);
+}
+
 // 4) 覆盖对账不平：totalItems 与 items+notAdopted 不等 ⇒ 红
 {
   const p = evaluateBatch({ ...BATCH, totalItems: 3 }, ['services/a/A.java'], () => true);

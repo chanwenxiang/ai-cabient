@@ -6,7 +6,7 @@
           <div class="page-card-head__title">
             <span class="title"
               >平台资金池<HelpTip
-                content="商户提现打款前会校验对应渠道账户备付余额；未登记账户为软启动（只告警不拦截）。充值=公司向渠道账户入金（备付增加）；归集=渠道账户资金转回公司对公账户（备付减少，填正数）；调整为差错更正（可正可负）。渠道账户备付台账。备付余额为台账值（人工登记/打款流出/微信账单对账推进），非渠道实时余额，以渠道实盘为准；「更新/核对时间」= 余额上次变动或对账核对时间。"
+                content="商户提现打款前会校验对应渠道账户备付余额；未登记或已停用的渠道账户将拦截该渠道提现打款（fail-closed），须先新建账户并登记真实期初余额。充值=公司向渠道账户入金（备付增加）；归集=渠道账户资金转回公司对公账户（备付减少，填正数）；调整为差错更正（可正可负）。渠道账户备付台账。备付余额为台账值（人工登记/打款流出/微信账单对账推进），非渠道实时余额，以渠道实盘为准；「更新/核对时间」= 余额上次变动或对账核对时间。"
                 aria-label="平台资金池口径"
             /></span>
             <span class="hint">备付余额为台账值，以渠道实盘为准</span>
@@ -28,8 +28,19 @@
       </div>
     </template>
 
+    <InlineNotice
+      v-if="missingChannels.length"
+      type="warning"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 12px"
+      :title="missingChannelsTitle"
+      description="未登记渠道请点右上新建账户，按渠道实盘登记账户名称与真实期初余额；已停用渠道请在列表启用账户。登记/启用前该渠道提现打款会被拦截，不要填估算余额。"
+    />
+
     <CrudTable
       :table="accountCrud"
+      pref-key="accounts"
       row-key="accountId"
       selectable
       :csv="accountCsvOptions"
@@ -38,7 +49,7 @@
       :empty-text="
         accountKeyword.trim()
           ? '无匹配账户，请调整关键词'
-          : '暂无账户——提现软启动期间可直接使用，需要拦截时先建账'
+          : '暂无账户——未登记渠道的提现打款将被备付门禁拦截，请先新建账户登记真实期初余额'
       "
       @action="onAccountAction"
     >
@@ -53,6 +64,7 @@
         />
         <el-button type="primary" @click="searchAccounts">查询</el-button>
         <el-button @click="resetAccounts">重置</el-button>
+        <span class="hint">关键词对全量账户前端筛选（可搜微信/支付宝/银行）</span>
       </template>
       <el-table-column
         prop="accountId"
@@ -64,7 +76,7 @@
       />
       <el-table-column prop="channel" label="渠道" width="140">
         <template #default="{ row }">
-          <el-tag size="small">{{ row.channel }}</el-tag>
+          <el-tag size="small">{{ channelLabel(row.channel) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="accountName" label="账户名称" min-width="160" />
@@ -180,6 +192,7 @@
     <el-dialog v-model="flowsVisible" :title="`流水 — ${flowsAccountLabel}`" width="860px">
       <CrudTable
         :table="flowsCrud"
+        pref-key="flows"
         row-key="flowId"
         :show-refresh="false"
         max-height="480"
@@ -280,6 +293,7 @@ import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction, type CrudCsvOptions } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
+import InlineNotice from '@/components/InlineNotice.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 
@@ -361,18 +375,44 @@ onMounted(() => {
 
 // ── 账户列表（CrudTable 化：分页壳 / 空态 / 刷新 / 操作列统一收口） ────────
 const accountKeyword = ref('');
+// 全量账户（未过滤）：未登记渠道判定不能用 displayItems，关键词筛选会误报缺失；null=尚未加载不提示
+const allAccounts = ref<FundAccount[] | null>(null);
+function channelLabel(channel?: string): string {
+  const labels: Record<string, string> = { WECHAT: '微信', ALIPAY: '支付宝', BANK: '银行' };
+  return channel ? labels[channel] || `未知渠道（${channel}）` : '未知渠道';
+}
+const missingChannels = computed(() => {
+  if (!allAccounts.value) return [];
+  // 后端 gatePayout 对未登记与已停用（INACTIVE）同样 fail-closed 拦截：
+  // 只有 ACTIVE 账户算「已就绪」，停用账户不能让横幅消失假装可打款。
+  const present = new Set(
+    allAccounts.value.filter((r) => r.status === 'ACTIVE').map((r) => channelLabel(r.channel))
+  );
+  return ['微信', '支付宝', '银行'].filter((ch) => !present.has(ch));
+});
+const missingChannelsTitle = computed(
+  () =>
+    '未登记或已停用渠道：' +
+    missingChannels.value.join('、') +
+    '——该渠道提现打款将被备付门禁拦截（fail-closed）'
+);
+let accountSeq = 0;
 const accountCrud = useCrudTable<FundAccount>({
   rowKey: (r) => r.accountId,
   fetchPage: async () => {
+    const seq = ++accountSeq;
     const data = await api.request<FundAccount[]>(AdminEndpoints.platformFundAccounts, 'GET');
     // 全量接口（无分页参数）；关键词对全量集过滤后再分页，total 与命中集一致
     const rows = Array.isArray(data) ? data : [];
+    // 旁路全量集带竞态守卫：旧响应不得盖新口径的未登记判定
+    if (seq === accountSeq) allAccounts.value = rows;
     const kw = accountKeyword.value.trim().toLowerCase();
     if (!kw) return rows;
     return rows.filter((r) =>
       [
         String(r.accountId),
         r.channel,
+        channelLabel(r.channel),
         r.accountName || '',
         r.status,
         r.status === 'ACTIVE' ? '启用' : '停用'
@@ -405,7 +445,7 @@ const accountCsvOptions: CrudCsvOptions = {
   toRows: (rows) =>
     rows.map((r) => [
       r.accountId,
-      r.channel,
+      channelLabel(r.channel),
       r.accountName || '',
       centsToYuanCsv(r.balanceCents),
       r.status === 'ACTIVE' ? '启用' : displayLabel('enable_status', r.status, '未知'),
@@ -725,7 +765,7 @@ function flowTagType(t: string) {
 }
 
 async function openFlows(row: FundAccount) {
-  flowsAccountLabel.value = `${row.channel}（${row.accountName || row.accountId}）`;
+  flowsAccountLabel.value = `${channelLabel(row.channel)}（${row.accountName || row.accountId}）`;
   flowsAccountId.value = row.accountId;
   flowsVisible.value = true;
   await flowsCrud.load({ resetPage: true });

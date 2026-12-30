@@ -44,7 +44,7 @@ export const ANCHORS = [
   [
     'untracked-abort',
     '未跟踪迁移非空即中止（exit 1）',
-    /\[ -n "\$UNTRACKED_MIGRATIONS" \][\s\S]{0,400}?exit 1/
+    /\[ -n "\$UNTRACKED_MIGRATIONS" \](?:(?!\bfi\b)[\s\S]){0,200}?exit 1/
   ],
   [
     'expected-from-head',
@@ -80,7 +80,27 @@ export const ANCHORS = [
   [
     'watermark-equal',
     '库中水位与期望水位严格相等比对，不等即 exit 1',
-    /\[ "\$FLYWAY_HEAD_VERSION" = "\$FLYWAY_EXPECTED" \] \|\| \{[\s\S]{0,400}?exit 1/
+    /\[ "\$FLYWAY_HEAD_VERSION" = "\$FLYWAY_EXPECTED" \] \|\| \{[^}]*exit 1/
+  ],
+  [
+    'recent-per-version-query',
+    '逐版本回查最近 10 条 version/success/installed_on（只验水位答不了中间版本应用与否）',
+    /FLYWAY_RECENT=\$\([\s\S]{0,400}?select version, success, installed_on from flyway_schema_history[\s\S]{0,200}?order by installed_rank desc limit 10/
+  ],
+  [
+    'recent-nonempty',
+    '逐版本回查为空即 fail-closed 中止',
+    /\[ -n "\$FLYWAY_RECENT" \] \|\| \{[^}]*exit 1/
+  ],
+  [
+    'recent-in-evidence',
+    '逐版本记录落部署证据文件',
+    /flyway_recent_version_success_installed_on:[\s\S]{0,200}?FLYWAY_RECENT[\s\S]{0,400}?\.deploy-evidence\.txt/
+  ],
+  [
+    'evidence-history-append',
+    '部署证据追加历史文件（单份证据会被下一次部署覆盖）',
+    />> "\$DIR\/\.deploy-evidence-history\.txt"/
   ]
 ];
 

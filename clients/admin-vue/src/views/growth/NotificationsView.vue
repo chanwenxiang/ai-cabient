@@ -73,6 +73,7 @@
         >
           <el-option label="已受理" value="SENT" />
           <el-option label="失败" value="FAILED" />
+          <el-option :label="dictLabel('notification_log_status', 'CLOSED')" value="CLOSED" />
         </el-select>
       </el-form-item>
       <el-form-item class="filter-item-actions">
@@ -129,7 +130,12 @@
             label-class-name="col-status"
           >
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'FAILED' ? 'danger' : 'success'">
+              <el-tag
+                size="small"
+                :type="
+                  row.status === 'FAILED' ? 'danger' : row.status === 'CLOSED' ? 'info' : 'success'
+                "
+              >
                 {{ channelLabel(row.channel) }} · {{ statusLabel(row.status) }}
               </el-tag>
               <div v-if="row.channel === 'IN_APP'" class="muted">
@@ -144,7 +150,9 @@
             class-name="col-text"
             label-class-name="col-text"
           >
-            <template #default="{ row }">{{ sanitizeNotifyTitle(row.title) }}</template>
+            <template #default="{ row }">
+              {{ maskPhones(sanitizeNotifyTitle(row.title) || '') }}
+            </template>
           </el-table-column>
           <el-table-column label="内容" min-width="240" class-name="col-text">
             <template #default="{ row }">
@@ -261,9 +269,10 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Delete, Edit } from '@element-plus/icons-vue';
+import { CircleClose, Delete, Edit, RefreshRight } from '@element-plus/icons-vue';
 import { dictLabel } from '@aicabinet/shared-dict';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -295,10 +304,17 @@ type NotificationRow = {
   status?: string;
 };
 
-const keyword = ref('');
-const audienceFilter = ref('');
-const channelFilter = ref('');
-const statusFilter = ref('');
+// 深链 ?status=FAILED 等此前不读 query，失败通知无从定位（只能进页手动筛）；
+// 非法值回落全部，避免脏参数查出空列表被误判无记录。
+const route = useRoute();
+const queryText = (key: string, allowed: string[]) => {
+  const raw = typeof route.query[key] === 'string' ? route.query[key].trim().toUpperCase() : '';
+  return allowed.includes(raw) ? raw : '';
+};
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+const audienceFilter = ref(queryText('audience', ['CONSUMER', 'MERCHANT']));
+const channelFilter = ref(queryText('channel', ['IN_APP', 'WECHAT_SUBSCRIBE', 'SMS']));
+const statusFilter = ref(queryText('status', ['SENT', 'FAILED', 'CLOSED']));
 
 function search() {
   void crud.search();
@@ -338,7 +354,13 @@ function channelLabel(channel?: string) {
   );
 }
 function statusLabel(status?: string) {
-  return status === 'SENT' ? '已受理' : status === 'FAILED' ? '失败' : status || '未知';
+  return status === 'SENT'
+    ? '已受理'
+    : status === 'FAILED'
+      ? '失败'
+      : status === 'CLOSED'
+        ? dictLabel('notification_log_status', 'CLOSED')
+        : status || '未知';
 }
 
 const sending = ref(false);
@@ -358,9 +380,34 @@ const crud = useCrudTable<NotificationRow>({
     return api.request<{ items: NotificationRow[]; total: number }>(
       AdminEndpoints.growthNotificationsList(q)
     );
-  },
-  sort: { prop: 'id', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
+
+// keep-alive 缓存页再次深链进入时重新落位筛选（初始值只读一次）
+watch(
+  () =>
+    [route.query.status, route.query.audience, route.query.channel, route.query.keyword] as const,
+  () => {
+    const nextStatus = queryText('status', ['SENT', 'FAILED', 'CLOSED']);
+    const nextAudience = queryText('audience', ['CONSUMER', 'MERCHANT']);
+    const nextChannel = queryText('channel', ['IN_APP', 'WECHAT_SUBSCRIBE', 'SMS']);
+    const nextKeyword = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    if (
+      nextStatus === statusFilter.value &&
+      nextAudience === audienceFilter.value &&
+      nextChannel === channelFilter.value &&
+      nextKeyword === keyword.value
+    ) {
+      return;
+    }
+    statusFilter.value = nextStatus;
+    audienceFilter.value = nextAudience;
+    channelFilter.value = nextChannel;
+    keyword.value = nextKeyword;
+    void crud.search();
+  }
+);
 
 const csvOptions: CrudCsvOptions = {
   filePrefix: '消息记录',
@@ -394,7 +441,32 @@ const csvOptions: CrudCsvOptions = {
     ])
 };
 
+const failedBusyId = ref(0);
 function rowActions(row: NotificationRow): CrudRowAction[] {
+  // 投递失败处置（后端同闸）：外部渠道可重试重投，确认不再投递可关闭
+  if (row.status === 'FAILED') {
+    const busy = failedBusyId.value === row.id;
+    const actions: CrudRowAction[] = [];
+    if (row.channel !== 'IN_APP') {
+      actions.push({
+        key: 'retry',
+        label: '重试',
+        icon: RefreshRight,
+        type: 'primary',
+        perm: 'ops:notify:send',
+        disabled: busy
+      });
+    }
+    actions.push({
+      key: 'close',
+      label: '关闭',
+      icon: CircleClose,
+      type: 'danger',
+      perm: 'ops:notify:edit',
+      disabled: busy
+    });
+    return actions;
+  }
   // 仅未读手动站内信可改删（后端同闸）：系统/外部/已读消息不给死入口
   if (row.templateCode !== 'OPS_MANUAL' || row.channel !== 'IN_APP' || row.read) return [];
   return [
@@ -406,6 +478,66 @@ function rowActions(row: NotificationRow): CrudRowAction[] {
 function onAction({ key, row }: { key: string; row: NotificationRow }) {
   if (key === 'edit') openEdit(row);
   else if (key === 'delete') void removeRow(row);
+  else if (key === 'retry') void retryRow(row);
+  else if (key === 'close') void closeRow(row);
+}
+
+async function retryRow(row: NotificationRow) {
+  try {
+    await ElMessageBox.confirm(
+      `重试投递失败消息 #${row.id}（${channelLabel(row.channel)}）？将回置投递队列立即重投。`,
+      '重试投递',
+      { type: 'warning', confirmButtonText: '确认重试', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  failedBusyId.value = row.id;
+  try {
+    const updated = await api.request<NotificationRow>(
+      AdminEndpoints.growthNotificationRetry(row.id),
+      'POST',
+      {}
+    );
+    if (updated.status === 'SENT') ElMessage.success('重试投递成功');
+    else ElMessage.warning('本次重试仍失败，已回投递队列自动重试');
+    await crud.refresh();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '重试失败');
+  } finally {
+    failedBusyId.value = 0;
+  }
+}
+
+async function closeRow(row: NotificationRow) {
+  let reason = '';
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `关闭投递失败消息 #${row.id}？关闭后不再投递，记录保留可查。`,
+      '关闭失败消息',
+      {
+        type: 'warning',
+        inputPlaceholder: '关闭原因（可选，记审计）',
+        confirmButtonText: '确认关闭',
+        cancelButtonText: '取消'
+      }
+    );
+    reason = (value || '').trim();
+  } catch {
+    return;
+  }
+  failedBusyId.value = row.id;
+  try {
+    await api.request(AdminEndpoints.growthNotificationClose(row.id), 'POST', {
+      reason: reason || undefined
+    });
+    ElMessage.success(dictLabel('notification_log_status', 'CLOSED'));
+    await crud.refresh();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '关闭失败');
+  } finally {
+    failedBusyId.value = 0;
+  }
 }
 
 const sendVisible = ref(false);

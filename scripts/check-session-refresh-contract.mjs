@@ -41,9 +41,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-session-refresh-contract]';
-const ROOT = process.env.SESSION_REFRESH_GATE_ROOT
-  ? process.env.SESSION_REFRESH_GATE_ROOT
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；负向验证把门禁复制进沙箱 scripts/ 后 spawn。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const DICT_RUNTIME = join(ROOT, 'clients', 'merchant-mp', 'src', 'utils', 'dict-runtime.ts');
 const REQUEST_TS = join(ROOT, 'packages', 'shared-uni', 'src', 'request.ts');

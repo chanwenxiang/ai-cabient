@@ -85,6 +85,12 @@ public class InventoryAdjustment {
     /** V617 C9 效期核实放行时刻（BLOCKED 盘盈批次核实实际效期后置位）。 */
     private Instant expiryVerifiedAt;
 
+    /** V671 商户报损幂等键（客户端生成，同提交人同键回放原单防双击双单）；null=旧客户端。 */
+    private String idempotencyKey;
+
+    /** V672 报损载荷指纹 SHA-256 hex（同键异载荷 409）；V671 存量带键行为 null，回放回落字段比对。 */
+    private String payloadFingerprint;
+
     private Long submitterId;
 
     private Long approverId;

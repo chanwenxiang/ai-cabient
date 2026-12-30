@@ -187,7 +187,9 @@ function loadSources(root) {
 }
 
 function run() {
-  const root = process.env.GATE_ROOT ? resolve(process.env.GATE_ROOT) : DEFAULT_ROOT;
+  // 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根；
+  // 夹具把门禁复制进沙箱 scripts/ 后 spawn，DEFAULT_ROOT 即沙箱根。
+  const root = DEFAULT_ROOT;
   const sources = loadSources(root);
   if (sources.length === 0) {
     console.error(`${TAG} FAIL：services/ 扫描到 0 个源文件（解析器漂移，fail-closed）`);

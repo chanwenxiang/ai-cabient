@@ -171,6 +171,26 @@ describe('运营工作台今日需处理顶部带', () => {
     expect(analyticsView).toContain("{ online: 'OFFLINE', lifecycleStatus: 'DEPLOYED' }");
   });
 
+  it('审批/反馈/提现/退款/发票队列进工作台计数，下钻带同状态筛选', () => {
+    // 此前这些待处理队列不进工作台：审批待办无角标可长期无人处理。
+    expect(dashboardView).toContain('loadQueueCounts');
+    expect(dashboardView).toContain("label: '审批待办'");
+    expect(dashboardView).toContain("path: '/approval-inbox'");
+    expect(dashboardView).toContain("query: { tab: 'withdraws', status: 'PENDING_REVIEW' }");
+    expect(dashboardView).toContain("query: { status: 'PENDING_REVIEW' }");
+    expect(dashboardView).toContain("query: { status: 'PENDING' }");
+    expect(dashboardView).toContain("query: { status: 'RED_FLUSH_PENDING' }");
+    expect(dashboardView).toContain(
+      'Object.values(queueCounts.value).some((item) => item.unknown)'
+    );
+    const links = buildTodayBandLinks(
+      [link('补货任务', 1), link('审批待办', 2), link('待审提现', 3)],
+      null
+    );
+    expect(links.map((i) => i.label)).toEqual(['审批待办', '待审提现', '补货任务']);
+    expect(sumTodayBandLinks(links)).toBe(6);
+  });
+
   it('分析页过时响应不置 hydrated，全失败各块标失败', () => {
     expect(analyticsView).toContain('if (loadSeq.isCurrent(seq)) listHydrated.value = true;');
     expect(analyticsView).toContain('analyticsLoadingInflight');

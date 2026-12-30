@@ -182,6 +182,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "SUCCESS", "成功", "SETTLED", "已完结", "VOIDED", "已冲正")));
         map.put("merchant_status", t("商户状态", m(CabinetConstants.PROMOTION_STATUS_ACTIVE, "正常", INACTIVE, "停用", STATUS_PENDING, "待审核")));
         map.put("online_status", t("在线状态", m("ONLINE", "在线", "OFFLINE", "离线", "UNKNOWN", "未知")));
+        // V675：device_info.power_supply_status 纳入三方对齐（NULL=无电源信号，不入字典族）。
+        map.put("device_power_supply_status", t("设备供电状态", m("MAINS", "市电供电", "BATTERY", "备用电池")));
         map.put("device_lifecycle", t("设备生命周期", m(
                 "IDLE", "未投放", "INBOUND", "入库", "DEPLOYED", "投放", "RETURNING", "返厂中", "RETIRED", "退役")));
         map.put("device_coop_mode", t("设备合作方式", m(
@@ -190,6 +192,8 @@ public class SysDictBootstrap implements ApplicationRunner {
         map.put("repair_ticket_status", t("维修工单状态", m(
                 "OPEN", "待处理", STATUS_IN_PROGRESS, "处理中", "DONE", "已完成",
                 STATUS_CANCELLED, "已取消")));
+        map.put("repair_ticket_source", t("维修工单来源", m(
+                "OPS", "平台创建", "MERCHANT", "商户申请")));
         map.put("line_manager_status", t("线长状态", m(CabinetConstants.PROMOTION_STATUS_ACTIVE, "启用", CabinetConstants.SKU_STATUS_DISABLED, "停用")));
         map.put("announcement_status", t("公告状态", m(
                 CabinetConstants.PROMOTION_STATUS_DRAFT, "草稿", "PUBLISHED", "已发布", "ARCHIVED", "已归档",
@@ -217,9 +221,11 @@ public class SysDictBootstrap implements ApplicationRunner {
         map.put("user_account_status", t("账号状态", m(
                 CabinetConstants.PROMOTION_STATUS_ACTIVE, "正常", INACTIVE, "停用", "DELETED", "已注销")));
         // R20 P3-1 第 13 批：审批链两列域不同（instance 无 SKIPPED，task 有）——R2 要求 CHECK 与族字面相等，必须分族，不为凑数放宽。
-        // CANCELLED 仅存在于重启守卫的防御性读取（ApprovalWorkflowService:172），全仓无写点，不入域。
+        // V663：cancelPending 新增 CANCELLED 写点（业务单作废同步取消待审批实例），族与 CHECK 同步扩域；
+        // 此前族/CHECK 均无 CANCELLED，待审批采购单取消必撞约束回滚且只回泛化校验文案。
         map.put("approval_instance_status", t("审批单状态", m(
-                STATUS_PENDING, "待审批", "APPROVED", "已通过", "REJECTED", "已驳回")));
+                STATUS_PENDING, "待审批", "APPROVED", "已通过", "REJECTED", "已驳回",
+                STATUS_CANCELLED, "已取消")));
         map.put("approval_task_status", t("审批任务状态", m(
                 STATUS_PENDING, "待审批", "APPROVED", "已通过", "SKIPPED", "已跳过", "REJECTED", "已驳回")));
         // R20 P3-1 第 13 批：用户券状态（发放 UNUSED / 核销 USED / 过期任务 EXPIRED / 退款回滚 UNUSED；
@@ -234,7 +240,7 @@ public class SysDictBootstrap implements ApplicationRunner {
         map.put("ota_upgrade_status", t("OTA 升级状态", m(
                 "IDLE", "未开始", "DOWNLOADING", "下载中", "INSTALLING", "安装中", "SUCCESS", "成功", "FAILED", "失败")));
         map.put("notification_log_status", t("通知发送状态", m(
-                "SENT", "已发送", "FAILED", "投递失败")));
+                "SENT", "已发送", "FAILED", "投递失败", "CLOSED", "已关闭")));
         // R20 P3-1 第 15 批：线路链（V133/V358 重建后的新模型）。line_device {ACTIVE,INACTIVE} 恰等
         // active_inactive_status 通用族（bind=ACTIVE/unbind=INACTIVE）直接复用；读侧遗留 BOUND 为 V129 前旧表
         // 死值容忍（无写点，CHECK 不影响读）。
@@ -264,7 +270,8 @@ public class SysDictBootstrap implements ApplicationRunner {
         // R20 P3-1 第 19 批（CI 红灯）：10 份存量迁移的 13 个状态列 CHECK 最后定义未登记，
         // 三方对齐全盲；V651 同值域 NOT VALID 前向重建后纳入，文案取自各迁移 COMMENT。
         map.put("notification_dispatch_outbox_status", t("通知下发队列状态", m(
-                STATUS_PENDING, "待投递", "FAILED", "失败退避", "SENT", "已投递", "DEAD", "重试超限")));
+                STATUS_PENDING, "待投递", "FAILED", "失败退避", "SENT", "已投递", "DEAD", "重试超限",
+                "CLOSED", "已关闭停投")));
         map.put("settlement_payee_status", t("收款方状态", m(
                 "ACTIVE", "启用", "DISABLED", "停用")));
         map.put("settlement_payee_account_status", t("收款方账户状态", m(
@@ -342,7 +349,8 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "DISPUTE", "争议/售后", "COUPON", "优惠券", "POINTS", "积分",
                 "RECALL", "用户召回", "MERCHANT", "商户通知", "SETTLEMENT", "结算",
                 "SESSION", "购物会话", "OPS_MANUAL", "运营手工",
-                "DAILY_INCOME", "日结收入", "FEE_REMINDER", "欠费提醒")));
+                "DAILY_INCOME", "日结收入", "FEE_REMINDER", "欠费提醒",
+                "MERCHANT_QUALIFICATION", "商户资质审核"))); 
         // V436（MA-131）：设备租赁账单状态此前无字典，admin 自造 map 把作废写成 VOIDED
         // 而后端常量是 VOID ⇒ 状态裸码 +「已作废」筛选恒空。词表对齐同族 site_rent_bill_status。
         map.put("device_rental_bill_status", t("设备租赁账单状态", m(
@@ -450,7 +458,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 // 存量告警类型：缺字典会在商户端告警行首渲染成「未知」，标签与 exception_type 对齐
                 "BALANCE_INSUFFICIENT", "余额不足",
                 "JIANGYI_AUTO_RESTOCK_SYNC_FAIL", "商品上架同步失败",
-                "JIANGYI_MULTI_SHELF_FAIL", "多柜商品上架失败")));
+                "JIANGYI_MULTI_SHELF_FAIL", "多柜商品上架失败",
+                // 2026-12-30：撤回争议收尾失败带 deviceId 进商户待办，缺标签行首落「未知」；
+                // 线长票据缺失无 device 不下发商户，一并登记与 shared-dict merchant_alert_type 对齐。
+                "DISPUTE_WITHDRAW_FINALIZE_FAILED", "消费者撤回争议已扣款但工单收尾失败",
+                "LINE_WITHDRAW_TICKET_MISSING", "线长提现待确认但票据存储未装配")));
         map.put("device_ops_event", t("设备运维事件", m(
                 "OFFLINE", "离线", "NO_SALES", "无销售", "UNLOCK", "开锁",
                 "FAULT", "故障/锁机", "AISLE_AUDIT", "盘点巡检", "MAINBOARD", "主板")));
@@ -526,6 +538,9 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "COMPLAINT", "投诉", "SUGGESTION", "建议", "BUG", "缺陷", "PRAISE", "表扬")));
         map.put("feedback_status", t("反馈状态", m(
                 STATUS_PENDING, "待处理", "HANDLED", "已回复", STATUS_CLOSED, "已关闭",
+                "WITHDRAWN", "已撤回")));
+        map.put("device_fault_report_status", t("报修状态", m(
+                STATUS_PENDING, "待处理", PROCESSING, "处理中", "HANDLED", "已处理",
                 "WITHDRAWN", "已撤回")));
         map.put("exception_type", t("异常类型", m(
                 DISPUTE, "消费争议", LOW_STOCK, "低库存", "EXPIRY", "临期商品",
@@ -618,7 +633,11 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "WRITE_OFF_UNDETERMINED", "报损责任待认定",
                 "APPROVAL_TIMEOUT", "审批超时未处理",
                 "SETTLEMENT_ANOMALY", "结算异常",
-                "DEVICE_EMPTY_ORDER_RATE", "柜机空单率异常")));
+                "DEVICE_EMPTY_ORDER_RATE", "柜机空单率异常",
+                // 2026-12-30 消费者撤回争议/线长确认票据两类新卡（标签取 report title 原文；
+                // 类型码均 ≤32，ensureMissingDictItems 启动自愈补入，无需迁移种子）
+                "DISPUTE_WITHDRAW_FINALIZE_FAILED", "消费者撤回争议已扣款但工单收尾失败",
+                "LINE_WITHDRAW_TICKET_MISSING", "线长提现待确认但票据存储未装配"))); 
         map.put("device_fault_code", t("设备故障码", m(
                 "OFFLINE_TIMEOUT", "离线超时", "TEMP_ABNORMAL", "温度异常",
                 "DOOR_STUCK", "门锁异常", "CAMERA_FAULT", "摄像头故障",

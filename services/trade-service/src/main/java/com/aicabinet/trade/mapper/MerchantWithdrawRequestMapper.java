@@ -207,24 +207,77 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
      * @param excludeRequestId 排除的提现单（校验某单时排除它自身，避免双计）
      */
     default long sumNetPendingByChannel(String channel, Long excludeRequestId) {
+        return sumNetPendingByChannel(channel, excludeRequestId,
+                Instant.now().minus(30, java.time.temporal.ChronoUnit.DAYS));
+    }
+
+    /**
+     * 在途口径（2026-12-30 资金中危收口）：
+     * <ul>
+     *   <li>APPROVED/PAYING 全计（付款义务已成立/在途）；</li>
+     *   <li>FAILED 只计已登记备付自动重试的（last_payout_block_reason 非空）——
+     *       历史 FAILED（渠道拒绝/待人工取消）永久占在途会把备付可用算没，
+     *       人工重试时 gate 会在渠道锁内重新校验，不靠这里预占；</li>
+     *   <li>PAID 但资金池 PAYOUT 流水未登记（paidAt 在回溯窗内）计入——
+     *       finalize 提交到 recordPayoutQuietly 落账之间、或登记失败时，
+     *       台账余额尚未扣减，不计入等于备付虚高可双花。流水登记后自动退出。</li>
+     * </ul>
+     */
+    default long sumNetPendingByChannel(String channel, Long excludeRequestId,
+                                        Instant paidUnrecordedSince) {
         if (channel == null) {
             return 0L;
         }
         List<MerchantWithdrawRequest> rows = selectList(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
                 .eq(MerchantWithdrawRequest::getPayChannel, channel)
-                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "PAYING", "FAILED")
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "PAYING", "FAILED", "PAID")
+                .and(w -> w.ne(MerchantWithdrawRequest::getStatus, "PAID")
+                        .or().ge(MerchantWithdrawRequest::getPaidAt, paidUnrecordedSince))
                 .ne(excludeRequestId != null, MerchantWithdrawRequest::getRequestId, excludeRequestId));
         long sum = 0;
         for (MerchantWithdrawRequest row : rows) {
-            if (row.getAmountCents() == null
-                    || ("FAILED".equals(row.getStatus())
-                            && Boolean.TRUE.equals(row.getChannelRejected()))) {
+            if (row.getAmountCents() == null) {
+                continue;
+            }
+            if ("FAILED".equals(row.getStatus())
+                    && (Boolean.TRUE.equals(row.getChannelRejected())
+                    || row.getLastPayoutBlockReason() == null
+                    || row.getLastPayoutBlockReason().isBlank())) {
+                continue;
+            }
+            if ("PAID".equals(row.getStatus())
+                    && (row.getPaidAt() == null || row.getPaidAt().isBefore(paidUnrecordedSince)
+                    || countPlatformFundPayoutFlow(row.getRequestId()) > 0)) {
                 continue;
             }
             long fee = row.getFeeCents() == null ? 0L : row.getFeeCents();
             sum += Math.max(0L, row.getAmountCents() - fee);
         }
         return sum;
+    }
+
+    /** 该提现单是否已登记平台资金池 PAYOUT 流水（ref 口径同 PlatformFundService）。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT COUNT(1) FROM platform_fund_flow
+            WHERE ref_type = 'MERCHANT_WITHDRAW' AND ref_id = CAST(#{requestId} AS TEXT)
+            """)
+    int countPlatformFundPayoutFlow(@org.apache.ibatis.annotations.Param("requestId") long requestId);
+
+    /**
+     * 打款前确定未出款的终态 CAS（快照账户删除/户名渠道不一致/停用等）：
+     * APPROVED/FAILED → FAILED 并置 channel_rejected（快照不可变，同号重试无意义，
+     * 引导取消后重新申请）。返回 1 才可释放 APPROVED 单的冻结（FAILED 已释放）。
+     */
+    default int failBeforePayout(long requestId, Instant now, String message) {
+        return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
+                .set(MerchantWithdrawRequest::getStatus, "FAILED")
+                .set(MerchantWithdrawRequest::getPayoutMessage, message)
+                .set(MerchantWithdrawRequest::getChannelRejected, Boolean.TRUE)
+                .set(MerchantWithdrawRequest::getLastPayoutBlockReason, null)
+                .set(MerchantWithdrawRequest::getNextPayoutRetryAt, null)
+                .set(MerchantWithdrawRequest::getUpdatedAt, now)
+                .eq(MerchantWithdrawRequest::getRequestId, requestId)
+                .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));
     }
 
     /**
@@ -260,7 +313,12 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
                 .in(MerchantWithdrawRequest::getPayChannel, "WECHAT", "ALIPAY")
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED")
                 .isNotNull(MerchantWithdrawRequest::getLastPayoutBlockReason)
-                .lt(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries)
+                // 渠道已明确拒绝的单同号重试必撞终态拒绝，不进自动重试（NULL 按未拒绝）
+                .and(w -> w.isNull(MerchantWithdrawRequest::getChannelRejected)
+                        .or().eq(MerchantWithdrawRequest::getChannelRejected, Boolean.FALSE))
+                // NULL 计数按 0：历史行 NULL 时 lt 永不命中，单据既不重试也不收尾卡死
+                .and(w -> w.isNull(MerchantWithdrawRequest::getPayoutRetryCount)
+                        .or().lt(MerchantWithdrawRequest::getPayoutRetryCount, maxRetries))
                 .le(MerchantWithdrawRequest::getNextPayoutRetryAt, now)
                 .orderByAsc(MerchantWithdrawRequest::getNextPayoutRetryAt)
                 .last("LIMIT 100"));
@@ -279,12 +337,24 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
 
     /** 备付不足跳过打款：保留原状态与冻结，只登记下一小时自动重试。 */
     default int markFundingBlocked(long requestId, String reason, Instant nextRetryAt, Instant now) {
+        return markFundingBlocked(requestId, reason, nextRetryAt, now, true);
+    }
+
+    /**
+     * @param countAsAutoRetry 仅自动重试路径计入重试计数；人工点打款被 gate 拦下
+     *                         不得消耗自动重试额度（否则人工多点几次就触发超限收尾解冻）。
+     */
+    default int markFundingBlocked(long requestId, String reason, Instant nextRetryAt, Instant now,
+                                   boolean countAsAutoRetry) {
         return update(null, Wrappers.<MerchantWithdrawRequest>lambdaUpdate()
                 .set(MerchantWithdrawRequest::getLastPayoutBlockReason, reason)
                 .set(MerchantWithdrawRequest::getNextPayoutRetryAt, nextRetryAt)
                 // COALESCE：历史行 payout_retry_count 为 NULL 时 NULL+1 仍为 NULL，
                 // 重试扫描的 lt/ge 比较永远不命中，单据既不重试也不收尾。
-                .setSql("payout_retry_count = COALESCE(payout_retry_count, 0) + 1")
+                .setSql(countAsAutoRetry,
+                        "payout_retry_count = COALESCE(payout_retry_count, 0) + 1")
+                .setSql(!countAsAutoRetry,
+                        "payout_retry_count = COALESCE(payout_retry_count, 0)")
                 .set(MerchantWithdrawRequest::getUpdatedAt, now)
                 .eq(MerchantWithdrawRequest::getRequestId, requestId)
                 .in(MerchantWithdrawRequest::getStatus, "APPROVED", "FAILED"));

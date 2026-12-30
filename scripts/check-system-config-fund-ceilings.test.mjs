@@ -230,4 +230,22 @@ check('2026-12-25 新键：盘盈免审上限 1_000_000L 放大到 10_000_000L �
   );
 });
 
+// 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得改扫描根（仍按固定仓根判绿）
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const { dirname, join, resolve } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const envR = await runAsync(
+    process.execPath,
+    [join(root, 'scripts', 'check-system-config-fund-ceilings.mjs')],
+    { env: { ...process.env, GATE_ROOT: join(root, '__decoy_missing__') } }
+  );
+  assert.equal(
+    envR.status,
+    0,
+    `旧 GATE_ROOT 改根不得生效（应仍绿）：${(envR.stderr || '').slice(-200)}`
+  );
+}
+
 console.log(`${TAG} OK：${checks} 项断言全过`);

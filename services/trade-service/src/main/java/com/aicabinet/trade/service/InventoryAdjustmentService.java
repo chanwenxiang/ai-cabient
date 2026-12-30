@@ -10,6 +10,7 @@ import com.aicabinet.trade.mapper.DeviceSkuInventoryMapper;
 import com.aicabinet.trade.mapper.InventoryAdjustmentMapper;
 import com.aicabinet.trade.mapper.InventoryWriteOffMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
+import com.aicabinet.trade.support.IdempotencyKeys;
 import com.aicabinet.trade.support.ScheduleZones;
 import com.aicabinet.trade.util.BizIds;
 import org.slf4j.Logger;
@@ -441,6 +442,15 @@ public class InventoryAdjustmentService {
                                                  String batchNo, Long operatorId, String reason,
                                                  String responsibleParty, String reasonCategory,
                                                  String claimNo, Long claimAmountCents, String refId) {
+        return requestLossQuantityInternal(deviceId, skuId, quantity, batchNo, operatorId,
+                reason, responsibleParty, reasonCategory, claimNo, claimAmountCents, refId, null);
+    }
+
+    private LossRequestResult requestLossQuantityInternal(String deviceId, String skuId, int quantity,
+                                                 String batchNo, Long operatorId, String reason,
+                                                 String responsibleParty, String reasonCategory,
+                                                 String claimNo, Long claimAmountCents, String refId,
+                                                 String idempotencyKey) {
         requireSubmitterId(operatorId);
         String party = requireResponsibleParty(responsibleParty);
         if (quantity <= 0) {
@@ -454,10 +464,123 @@ public class InventoryAdjustmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "报损数量超过当前可售库存：sku=" + skuId + " 当前=" + current + " 报损=" + quantity);
         }
-        return requestLoss(deviceId, SOURCE_DEVICE_WRITE_OFF, operatorId,
+        // V672 载荷指纹：柜/SKU/量/批次/原因码/说明（reason=原因码+说明）任一变化即异载荷。
+        String payloadFingerprint = idempotencyKey == null ? null
+                : IdempotencyKeys.fingerprint(deviceId.trim(), skuId.trim(),
+                        String.valueOf(quantity), blankToNull(batchNo),
+                        trimToNull(reasonCategory), trimToNull(reason));
+        return requestLossInternal(deviceId, SOURCE_DEVICE_WRITE_OFF, operatorId,
                 "设备报损 " + reason + " ×" + quantity, null, refId, party, reasonCategory,
                 claimNo, claimAmountCents, reason,
-                List.of(new LossLine(skuId, current - quantity, current, blankToNull(batchNo))));
+                List.of(new LossLine(skuId, current - quantity, current, blankToNull(batchNo))),
+                idempotencyKey, payloadFingerprint); 
+    }
+
+    /**
+     * 商户自助报损/临期下架发起：仅本人商户柜机，原因限 DAMAGED/EXPIRED，
+     * 责任方强制 UNDETERMINED 待运营认定（商户不得自选供应商/物流甩责），
+     * 走既有盘亏分级审批/报损台账（超阈值待审批、库存未动）。
+     */
+    @Transactional
+    public LossRequestResult requestLossQuantityMine(Long userId, String deviceId, String skuId,
+                                                     int quantity, String batchNo,
+                                                     String reasonCode, String note) {
+        return requestLossQuantityMine(userId, deviceId, skuId, quantity, batchNo,
+                reasonCode, note, null);
+    }
+
+    /**
+     * @param idempotencyKey 客户端幂等键（低危：此前无键双击即两单二次扣库存）；
+     *                       同提交人同键回放原单。无键旧客户端走短窗同载荷防重。
+     */
+    @Transactional
+    public LossRequestResult requestLossQuantityMine(Long userId, String deviceId, String skuId,
+                                                     int quantity, String batchNo,
+                                                     String reasonCode, String note,
+                                                     String idempotencyKey) {
+        requireSubmitterId(userId);
+        String dev = deviceId == null ? "" : deviceId.trim();
+        String sku = skuId == null ? "" : skuId.trim();
+        if (dev.isEmpty() || sku.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deviceId/skuId 必填");
+        }
+        if (merchantScopeService == null || !merchantScopeService.isDeviceInMerchantScope(userId, dev)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该柜机");
+        }
+        String code = reasonCode == null ? "" : reasonCode.trim().toUpperCase();
+        if (!com.aicabinet.common.constants.WriteOffReasonCategory.DAMAGED.equals(code)
+                && !com.aicabinet.common.constants.WriteOffReasonCategory.EXPIRED.equals(code)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "商户报损原因仅支持 DAMAGED（破损）/EXPIRED（过期临期）");
+        }
+        String key = IdempotencyKeys.normalize(idempotencyKey);
+        String reason = code + (note == null || note.isBlank() ? "" : " " + note.trim());
+        String payloadFingerprint = key == null ? null : IdempotencyKeys.fingerprint(
+                dev, sku, String.valueOf(quantity), blankToNull(batchNo), code, reason);
+        // 幂等回放预检（库存已被首单扣减时第二下不得先撞「超过可售库存」409）；
+        // 并发双提的最终判定在 requestLoss 日锁+柜锁内复检。
+        LossRequestResult replay = replayMerchantWriteOff(userId, dev, sku, quantity, code, key,
+                payloadFingerprint, blankToNull(batchNo), reason);
+        if (replay != null) {
+            return replay;
+        }
+        String refId = "MWO-" + dev + "-" + sku + "-" + BizIds.nextNumeric(); 
+        if (reason.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "报损说明最多 200 字");
+        }
+        return requestLossQuantityInternal(dev, sku, quantity, batchNo, userId, reason,
+                PARTY_UNDETERMINED, code, null, null, refId, key);
+    }
+
+    /**
+     * 商户报损幂等回放：有键按 (提交人,键)+V672 载荷指纹（柜/SKU/量/批次/
+     * 原因码/说明任一变化 409；V671 存量带键行指纹为 null 时回落字段比对），
+     * 无键按 120 秒内同载荷短窗防重。
+     */
+    private LossRequestResult replayMerchantWriteOff(Long userId, String dev, String sku,
+                                                     int quantity, String code, String key,
+                                                     String payloadFingerprint, String batchNo,
+                                                     String reason) {
+        List<InventoryAdjustment> existing;
+        if (key != null) {
+            existing = adjustmentRepository.findBySubmitterIdAndIdempotencyKey(userId, key);
+            if (!existing.isEmpty()) {
+                boolean samePayload = existing.stream().allMatch(row -> {
+                    if (row.getPayloadFingerprint() != null) {
+                        return row.getPayloadFingerprint().equals(payloadFingerprint);
+                    }
+                    // V671 存量行无指纹：按落行字段比对（含批次/原因码/说明），
+                    // row.reason 为「设备报损 <原因码+说明> ×<量>」落行形态。
+                    return dev.equals(row.getDeviceId()) && sku.equals(row.getSkuId())
+                            && row.getDelta() == -quantity
+                            && code.equals(row.getWriteOffReason())
+                            && java.util.Objects.equals(batchNo, row.getBatchNo())
+                            && (reason.equals(row.getReason())
+                                    || ("设备报损 " + reason + " ×" + quantity)
+                                            .equals(row.getReason()));
+                });
+                if (!samePayload) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "idempotencyKey 已用于不同报损内容，请更换后重新提交");
+                }
+                return toReplayResult(existing);
+            }
+            return null;
+        } 
+        return adjustmentRepository.findRecentLossBySubmitterDeviceSku(userId, dev, sku,
+                        -quantity, code, Instant.now().minusSeconds(120))
+                .map(row -> toReplayResult(
+                        adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(row.getDocNo())))
+                .orElse(null);
+    }
+
+    private LossRequestResult toReplayResult(List<InventoryAdjustment> rows) {
+        long total = rows.stream()
+                .mapToLong(row -> row.getTotalCostCents() == null ? 0L : row.getTotalCostCents())
+                .sum();
+        boolean pending = rows.stream().anyMatch(row -> STATUS_PENDING.equals(row.getStatus()));
+        return new LossRequestResult(rows.get(0).getDocNo(),
+                rows.stream().map(this::toDto).toList(), pending, total, List.of());
     }
 
     @Transactional
@@ -466,6 +589,17 @@ public class InventoryAdjustmentService {
                                          String responsibleParty, String reasonCategory,
                                          String claimNo, Long claimAmountCents, String writeOffReason,
                                          List<LossLine> lines) {
+        return requestLossInternal(deviceId, source, submitterId, reason, evidenceUrl, refDocNo,
+                responsibleParty, reasonCategory, claimNo, claimAmountCents, writeOffReason,
+                lines, null, null); 
+    }
+
+    private LossRequestResult requestLossInternal(String deviceId, String source, Long submitterId,
+                                         String reason, String evidenceUrl, String refDocNo,
+                                         String responsibleParty, String reasonCategory,
+                                         String claimNo, Long claimAmountCents, String writeOffReason,
+                                         List<LossLine> lines, String idempotencyKey,
+                                         String payloadFingerprint) { 
         requireSubmitterId(submitterId);
         String party = requireResponsibleParty(responsibleParty);
         if (deviceId == null || deviceId.isBlank()) {
@@ -505,6 +639,19 @@ public class InventoryAdjustmentService {
         }
         try {
             return inventoryLotService.withDeviceLotLock(dev, () -> {
+                // 商户报损幂等复检：日锁+柜锁串行后，第二笔必见首单并回放，
+                // 不二次扣库存（预检在入口，竞态在此收口；唯一索引 V671 兜底）。
+                if (refDocNo != null && refDocNo.startsWith("MWO-") && lines.size() == 1
+                        && lines.get(0).expectedQuantity() != null) {
+                    LossLine only = lines.get(0);
+                    int quantity = only.expectedQuantity() - only.countedQuantity();
+                    LossRequestResult replay = replayMerchantWriteOff(submitterId, dev,
+                            only.skuId().trim(), quantity, category, idempotencyKey,
+                            payloadFingerprint, blankToNull(only.batchNo()), trimmedReason); 
+                    if (replay != null) {
+                        return replay;
+                    }
+                }
                 java.util.Map<String, SkuCatalog> skuById = loadedSkus == null ? java.util.Map.of()
                         : loadedSkus.stream().collect(Collectors.toMap(
                                 SkuCatalog::getSkuId, s -> s, (a, b) -> a));
@@ -566,6 +713,8 @@ public class InventoryAdjustmentService {
                     row.setClaimNo(blankToNull(claimNo));
                     row.setClaimAmountCents(claimAmountCents);
                     row.setSubmitterId(submitterId);
+                    row.setIdempotencyKey(idempotencyKey);
+                    row.setPayloadFingerprint(payloadFingerprint); 
                     row.setCreatedAt(Instant.now());
                     rows.add(row);
                 }

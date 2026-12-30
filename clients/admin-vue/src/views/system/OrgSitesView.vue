@@ -271,6 +271,16 @@
               :value="item.value"
             />
           </el-select>
+          <el-select
+            v-if="feeBillKind === 'SITE_RENT'"
+            v-model="billOverdue"
+            clearable
+            placeholder="逾期"
+            style="width: 150px"
+            @change="onBillFilterChange"
+          >
+            <el-option label="仅逾期（账期已过）" value="1" />
+          </el-select>
           <el-input
             v-model="billKeyword"
             clearable
@@ -800,6 +810,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { Delete, Edit, Refresh, Share, Tickets } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
@@ -841,7 +852,9 @@ const loadSeq = createLoadSeq();
 /** loading 在途数（loadAll/loadBills 共用；清理不受过时守卫影响，防遮罩卡死） */
 let loadingInflight = 0;
 const saving = ref(false);
-const tab = ref('org');
+// 工作台下钻 ?tab=bills&overdue=1：落到费用账单并预置场地租金逾期筛选
+const route = useRoute();
+const tab = ref(route.query.tab === 'bills' ? 'bills' : 'org');
 const orgTree = ref<OrgNodeDto[]>([]);
 const contractBatchLoading = ref(false);
 const contractKeyword = ref('');
@@ -1029,6 +1042,8 @@ const billSize = ref(20);
 const billTotal = ref(0);
 const billMonthFilter = ref('');
 const billStatusFilter = ref('');
+/** 场地租金逾期筛选（后端 overdue=1：UNPAID 且账期早于当前月；仅场地租金生效）。 */
+const billOverdue = ref(route.query.overdue === '1' ? '1' : '');
 /** 费用账单关键词（场地租金/流量费共用，后端 keyword 与账期/状态/数据范围取交集）。 */
 const billKeyword = ref('');
 const billStatusOptions = useDictOptions('site_rent_bill_status');
@@ -1133,6 +1148,22 @@ watch(tab, (name) => {
     void loadBills();
   }
 });
+
+watch(
+  () => [route.query.tab, route.query.overdue] as const,
+  ([tabQuery, overdueQuery]) => {
+    if (tabQuery !== 'bills') return;
+    const nextOverdue = overdueQuery === '1' ? '1' : '';
+    const changed = nextOverdue !== billOverdue.value || tab.value !== 'bills';
+    billOverdue.value = nextOverdue;
+    feeBillKind.value = FEE_KIND_RENT;
+    tab.value = 'bills';
+    if (changed) {
+      billPage.value = 1;
+      void loadBills();
+    }
+  }
+);
 
 async function loadAll() {
   const seq = loadSeq.begin('loadAll');
@@ -1533,6 +1564,8 @@ async function loadBills() {
     });
     if (billMonthFilter.value) q.set('billMonth', billMonthFilter.value);
     if (billStatusFilter.value) q.set('status', billStatusFilter.value);
+    if (billOverdue.value && feeBillKind.value !== FEE_KIND_DATA)
+      q.set('overdue', billOverdue.value);
     if (billKeyword.value.trim()) q.set('keyword', billKeyword.value.trim());
     if (feeBillKind.value === FEE_KIND_DATA) {
       const data = await api.request<{ items: DeviceDataFeeBillDto[]; total: number }>(

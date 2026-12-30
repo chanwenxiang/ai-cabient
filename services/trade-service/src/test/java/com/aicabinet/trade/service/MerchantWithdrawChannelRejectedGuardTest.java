@@ -75,8 +75,9 @@ class MerchantWithdrawChannelRejectedGuardTest {
                 payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService, fundService, null,
                 confirmTicketStore, null, null, null);
         ReflectionTestUtils.setField(service, "self", service);
+        // 钱包锁 + 备付 gate 渠道锁（platform-fund:gate:*，gate+markPaying 原子化）默认放行
         org.mockito.Mockito.lenient().when(distributedLockService.tryLock(
-                MerchantWithdrawService.merchantWalletLockKey("M-1"), 60L, 5L)).thenReturn(true);
+                anyString(), eq(60L), eq(5L))).thenReturn(true);
     }
 
     private MerchantWithdrawRequest failedRequest(boolean channelRejected) {
@@ -166,12 +167,26 @@ class MerchantWithdrawChannelRejectedGuardTest {
         paying.setAmountCents(10_000L);
         paying.setFeeCents(0L);
         paying.setStatus("PAYING");
+        paying.setPayChannel("WECHAT");
+        paying.setPayoutAccountId(11L);
         paying.setIdemKey("MW11");
         when(withdrawMapper.findByIdemKey("MW11")).thenReturn(Optional.of(paying));
         when(withdrawMapper.findById(11L)).thenReturn(Optional.of(paying));
         when(withdrawMapper.finalizeIfPaying(eq(11L), eq("FAILED"), any(), eq("WX-BILL-11"), anyString())).thenReturn(1);
+        // 回调终态落账前核金额==净额、openid==快照账户解密账号，夹具须给齐
+        com.aicabinet.trade.domain.PayoutAccount account =
+                new com.aicabinet.trade.domain.PayoutAccount();
+        account.setAccountId(11L);
+        account.setOwnerType(com.aicabinet.trade.payout.PayoutConstants.PAYEE_OWNER_MERCHANT);
+        account.setOwnerId("M-1");
+        account.setChannel("WECHAT");
+        account.setStatus("ACTIVE");
+        when(payoutAccountMapper.findByAccountId(11L)).thenReturn(Optional.of(account));
+        PayoutAccountService.ResolvedPayee payee = new PayoutAccountService.ResolvedPayee();
+        payee.accountNoPlain = "openid-11";
+        when(payoutAccountService.resolveForPayout(account)).thenReturn(payee);
 
-        service.handleTransferNotify("MW11", "CANCELLED", "WX-BILL-11");
+        service.handleTransferNotify("MW11", "CANCELLED", "WX-BILL-11", 10_000L, "openid-11");
 
         verify(withdrawMapper).markChannelRejected(11L);
     }
@@ -190,8 +205,9 @@ class MerchantWithdrawChannelRejectedGuardTest {
         when(withdrawMapper.findByStatusAndUpdatedAtBefore(eq("PAYING"), any())).thenReturn(java.util.List.of(paying));
         when(withdrawMapper.findById(12L)).thenReturn(Optional.of(paying));
         when(payoutChannelRegistry.find("WECHAT")).thenReturn(Optional.of(channel));
+        // 查单终态双核：微信金额缺失 fail-closed 不收口，BillState 须带与净额一致的金额
         when(channel.queryBill("MW12")).thenReturn(Optional.of(
-                new com.aicabinet.trade.payout.PayoutChannel.BillState("FAIL", false, true, "WX-BILL-12", "REJECT")));
+                new com.aicabinet.trade.payout.PayoutChannel.BillState("FAIL", false, true, "WX-BILL-12", "REJECT", 10_000L, null)));
         when(withdrawMapper.finalizeIfPaying(eq(12L), eq("FAILED"), any(), eq("WX-BILL-12"), anyString())).thenReturn(1);
 
         service.failStalePayingWithdraws();

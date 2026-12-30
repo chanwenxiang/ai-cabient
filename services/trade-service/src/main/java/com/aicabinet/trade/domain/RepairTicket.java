@@ -37,6 +37,12 @@ public class RepairTicket {
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private Instant updatedAt;
     private Instant closedAt;
+    /** 工单来源：OPS 平台创建（存量默认）/ MERCHANT 商户申请（V665）。 */
+    private String source;
+    /** V672 商户维修创建幂等键（同创建人同键回放原单）；null=平台建单/旧客户端。 */
+    private String idempotencyKey;
+    /** V672 载荷指纹 SHA-256 hex（同键异载荷 409）；与 idempotencyKey 同生同灭。 */
+    private String payloadFingerprint;
 
     @TableLogic(value = "false", delval = "true")
     @TableField("is_deleted")

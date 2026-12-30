@@ -17,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -142,6 +143,36 @@ class FundBillServiceTest {
         verify(permissionService, never()).requirePermission(any(), anyString());
         verify(scope, never()).isGlobalScope(any());
         verify(marginLockMapper).save(any());
+    }
+
+    /**
+     * 2026-12-30：显式传今天/未来日期必须 400 拒绝，不能静默改写成昨天固化错日；
+     * 未传才默认昨天（定时任务口径）。拒绝须发生在取锁与写全局日键之前，
+     * 否则错日行已落库、事后只能靠人工清理。
+     */
+    @Test
+    void solidifyMargin_todayOrFutureDate_rejected400BeforeLockAndSave() {
+        PermissionService permissionService = mock(PermissionService.class);
+        MerchantScopeService scope = mock(MerchantScopeService.class);
+        FinanceMarginDailyLockMapper marginLockMapper = mock(FinanceMarginDailyLockMapper.class);
+        DistributedLockService lockService = mock(DistributedLockService.class);
+        when(scope.isGlobalScope(1L)).thenReturn(true);
+        FundBillService service = new FundBillService(
+                mock(OrderRevenueSplitMapper.class), mock(DeviceInfoMapper.class), mock(MerchantMapper.class),
+                marginLockMapper, mock(PaymentReconciliationMapper.class), mock(CabinetOrderMapper.class),
+                mock(CabinetOrderLineMapper.class), mock(InventoryWriteOffMapper.class), scope, permissionService,
+                lockService, mock(SystemConfigService.class), null);
+
+        // 与实现同口径取 Asia/Shanghai 的「今天」；边界是 !isBefore，今天本身也必须被拒。
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        for (LocalDate bizDate : List.of(today, today.plusDays(1))) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> service.solidifyMargin(1L, bizDate));
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertTrue(ex.getReason() != null && ex.getReason().contains("今天及未来日期不可固化"));
+        }
+        verify(lockService, never()).tryLock(anyString(), anyLong(), anyLong());
+        verify(marginLockMapper, never()).save(any());
     }
 
     /** 2026-12-28 子集A：非法日期/倒置区间/超长跨度必须是 400，不能 500 或全量拉内存。 */

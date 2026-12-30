@@ -2,12 +2,14 @@ package com.aicabinet.trade.service;
 
 import com.aicabinet.trade.config.MerchantWithdrawProperties;
 import com.aicabinet.trade.domain.MerchantWithdrawRequest;
+import com.aicabinet.trade.domain.PayoutAccount;
 import com.aicabinet.trade.mapper.MerchantMapper;
 import com.aicabinet.trade.mapper.MerchantWithdrawRequestMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.mapper.PayoutAccountMapper;
 import com.aicabinet.trade.payout.PayoutChannelRegistry;
 import com.aicabinet.trade.payout.PayoutConfirmTicketStore;
+import com.aicabinet.trade.payout.PayoutConstants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -90,6 +92,20 @@ class MerchantWithdrawNotifyStateTest {
         request.setAmountCents(10L);
         request.setFeeCents(0L);
         request.setStatus("PAYING");
+        request.setPayChannel("WECHAT");
+        request.setPayoutAccountId(9L);
+        // 回调终态落账前核金额==净额（10 分）、openid==快照账户解密账号；
+        // 夹具给齐快照账户与解密结果，调用走生产同款五参入口。
+        PayoutAccount account = new PayoutAccount();
+        account.setAccountId(9L);
+        account.setOwnerType(PayoutConstants.PAYEE_OWNER_MERCHANT);
+        account.setOwnerId(MERCHANT_ID);
+        account.setChannel("WECHAT");
+        account.setStatus("ACTIVE");
+        lenient().when(payoutAccountMapper.findByAccountId(9L)).thenReturn(Optional.of(account));
+        PayoutAccountService.ResolvedPayee payee = new PayoutAccountService.ResolvedPayee();
+        payee.accountNoPlain = "openid-42";
+        lenient().when(payoutAccountService.resolveForPayout(account)).thenReturn(payee);
         lenient().when(withdrawMapper.findById(REQUEST_ID)).thenReturn(Optional.of(request));
         lenient().when(withdrawMapper.findByIdemKey(IDEM_KEY)).thenReturn(Optional.of(request));
         // 终态闸默认「抢占成功」；重复回调用例里手动置 PAID 模拟竞争失败（0 行）
@@ -126,25 +142,25 @@ class MerchantWithdrawNotifyStateTest {
     @Test
     @DisplayName("SUCCESS（终态）→ PAID + 消费冻结")
     void successFinalizesPaid() {
-        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-S1"));
+        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-S1", 10L, "openid-42"));
         assertFinalized(true);
     }
 
     @Test
     @DisplayName("FAIL / CANCELLED（终态）→ FAILED + 释放冻结")
     void terminalFailFinalizesFailed() {
-        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-F1"));
+        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-F1", 10L, "openid-42"));
         assertFinalized(false);
         clearInvocations(withdrawMapper, merchantWalletService);
 
-        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "CANCELLED", "BILL-F2"));
+        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "CANCELLED", "BILL-F2", 10L, "openid-42"));
         assertFinalized(false);
     }
 
     @Test
     @DisplayName("🔴 MA-409 回归：CANCELING 是非终态——绝不落 FAILED 释放冻结")
     void cancelingStaysPayingAndKeepsFrozen() {
-        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "CANCELING", "BILL-C1"));
+        assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, "CANCELING", "BILL-C1", 10L, "openid-42"));
         assertNothingHappened();
     }
 
@@ -154,25 +170,25 @@ class MerchantWithdrawNotifyStateTest {
         // 非终态（官方标注）5 个 + 1 个未知态：全部保持 PAYING
         for (String s : new String[]{"ACCEPTED", "PROCESSING", "WAIT_USER_CONFIRM",
                 "TRANSFERING", "CANCELING", "SOME_FUTURE_STATE"}) {
-            assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, s, "B-" + s));
+            assertEquals(Optional.of(REQUEST_ID), service.handleTransferNotify(IDEM_KEY, s, "B-" + s, 10L, "openid-42"));
             assertNothingHappened();
             clearInvocations(withdrawMapper, merchantWalletService, auditService, confirmTicketStore);
         }
         // 终态 3 个：各自推进一次
-        service.handleTransferNotify(IDEM_KEY, "SUCCESS", "B-S");
+        service.handleTransferNotify(IDEM_KEY, "SUCCESS", "B-S", 10L, "openid-42");
         assertFinalized(true);
         clearInvocations(withdrawMapper, merchantWalletService, auditService, confirmTicketStore);
-        service.handleTransferNotify(IDEM_KEY, "FAIL", "B-F");
+        service.handleTransferNotify(IDEM_KEY, "FAIL", "B-F", 10L, "openid-42");
         assertFinalized(false);
         clearInvocations(withdrawMapper, merchantWalletService, auditService, confirmTicketStore);
-        service.handleTransferNotify(IDEM_KEY, "CANCELLED", "B-C");
+        service.handleTransferNotify(IDEM_KEY, "CANCELLED", "B-C", 10L, "openid-42");
         assertFinalized(false);
     }
 
     @Test
     @DisplayName("重复回调幂等：终态已落，第二次通知 0 行让路，不再重复动钱包")
     void duplicateNotifyIsIdempotent() {
-        service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-D1");
+        service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-D1", 10L, "openid-42");
         assertFinalized(true);
         clearInvocations(withdrawMapper, merchantWalletService);
 
@@ -199,14 +215,14 @@ class MerchantWithdrawNotifyStateTest {
         ReflectionTestUtils.setField(service, "self", selfSpy);
 
         // 成功回调：终态推进打在代理位上，且事务体内动作（条件 UPDATE→消费冻结）顺序不变
-        assertTrue(service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-SELF1").isPresent());
+        assertTrue(service.handleTransferNotify(IDEM_KEY, "SUCCESS", "BILL-SELF1", 10L, "openid-42").isPresent());
         verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(true), eq("BILL-SELF1"), anyString());
         assertFinalized(true);
 
         clearInvocations(withdrawMapper, merchantWalletService);
 
         // 终态失败回调：同样必须走代理位，且显式传 channelRejected=true（V543 禁同号重试）
-        assertTrue(service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-SELF2").isPresent());
+        assertTrue(service.handleTransferNotify(IDEM_KEY, "FAIL", "BILL-SELF2", 10L, "openid-42").isPresent());
         verify(selfSpy).finalizeFromChannel(eq(REQUEST_ID), eq(false), eq("BILL-SELF2"), anyString(), eq(true));
         assertFinalized(false);
     }

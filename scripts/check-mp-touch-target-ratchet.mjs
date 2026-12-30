@@ -620,7 +620,13 @@ function selfTest() {
       collectCssFor(join(tmp, 'd.vue'), vue('./nope.css')).trim() === ''
     ]);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch (e) {
+      console.warn(
+        `[check-mp-touch-target-ratchet] WARN 沙箱清理失败（best-effort，不改变已定版结果）：${tmp}（${e?.message ?? e}）`
+      );
+    }
   }
   for (const [why, ok] of srcCases) {
     if (!ok) bad++;

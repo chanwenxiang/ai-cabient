@@ -14,7 +14,7 @@
  *   ② 数据库所有表列名转驼峰（`contact_name` → `contactName`）；
  *   ③ 各端源码里自己声明的字段（`interface X { … }` / `type X = { … }` / 常量对象字面量）。
  *
- * 扫描面（四端）：admin-vue、consumer-mp（含支付宝条件编译）、merchant-mp、alipay-mp-shell。
+ * 扫描面（三端）：admin-vue、consumer-mp（含支付宝条件编译）、merchant-mp。
  *
  * 用法：
  *   node scripts/audit/ghost-field-scan.mjs [--only 关键字] [--json 路径]
@@ -30,8 +30,7 @@ const ONLY = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : '';
 const CLIENTS = [
   { key: 'admin', label: '管理系统', dirs: ['clients/admin-vue/src'] },
   { key: 'consumer', label: '消费者小程序(含支付宝)', dirs: ['clients/consumer-mp/src'] },
-  { key: 'merchant', label: '商户小程序', dirs: ['clients/merchant-mp/src'] },
-  { key: 'alipay', label: '支付宝壳', dirs: ['clients/alipay-mp-shell'] }
+  { key: 'merchant', label: '商户小程序', dirs: ['clients/merchant-mp/src'] }
 ];
 
 /** 不是「数据行字段」的常见成员名 */

@@ -36,8 +36,21 @@ public record CreatePurchaseReturnRequest(
          * <p>🔴 留空而非默认 false：null = 未标记，能与「确认不是残次」区分开。
          */
         Boolean defective,
+        /**
+         * V668：客户端幂等键（≤64 字符）。同键同载荷重试回放原退货单，
+         * 不再二次扣仓/二次冲减应付；同键异载荷或原单已作废返回 409。
+         * 可空仅为兼容旧客户端（无键走旧行为），后台新建退货一律带键。
+         */
+        String idempotencyKey,
         @NotEmpty @Valid List<PurchaseReturnLineRequest> lines
 ) {
+    /** 兼容旧构造签名（无幂等键）；新调用方应显式传 idempotencyKey。 */
+    public CreatePurchaseReturnRequest(Long purchaseOrderId, String notes, String reasonCategory,
+                                       String responsibleParty, Boolean defective,
+                                       List<PurchaseReturnLineRequest> lines) {
+        this(purchaseOrderId, notes, reasonCategory, responsibleParty, defective, null, lines);
+    }
+
     public record PurchaseReturnLineRequest(
             @NotNull Long purchaseLineId,
             @NotNull Long sourceAllocationId,

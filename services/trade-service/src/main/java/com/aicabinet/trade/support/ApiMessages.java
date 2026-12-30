@@ -92,10 +92,14 @@ public final class ApiMessages {
     public static final String REPLENISHMENT_TASK_ALREADY_COMPLETED = "补货任务已完成，无需重复操作";
     public static final String REPLENISHMENT_NO_GAP = "当前无补货缺口";
     public static final String REPLENISHMENT_ROUTE_NOT_FOUND = "补货路线不存在";
+    /**
+     * 已有已应用（上架/下架）明细的任务不可取消：库存真值已动，取消回滚会造假账。
+     * 未上架（含已签收未上柜）可取消并回仓；已上架商品后续处理走报损或柜机盘点。
+     */
     public static final String REPLENISHMENT_CANCEL_NOT_EMPTY =
-            "任务已有上架记录，不能按空任务取消";
+            "任务已有上架记录，不能取消；已上架商品如需处理请走报损或柜机盘点";
     public static final String REPLENISHMENT_ROUTE_CANCEL_BLOCKED =
-            "路线下仍有不可取消的任务（已有上架记录），请先处理后再取消";
+            "路线下仍有不可取消的任务（已有上架记录），已上架商品请走报损或柜机盘点处理后再取消路线";
     /** 无任务行且出库无明细时禁止签到，避免空任务签到后冻柜又无法 cancel-empty */
     public static final String REPLENISHMENT_CHECK_IN_NO_LINES =
             "任务暂无可履约明细，请先在仓库页领货出库或录入上架清单后再签到";

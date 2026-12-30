@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { yuanText as yuan } from '@/utils/display';
 import { maskEmailDisplay, maskTaxNoDisplay } from '@/utils/phone-mask';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, RefreshLeft } from '@element-plus/icons-vue';
@@ -95,6 +95,26 @@ const crud = useCrudTable<InvoiceRow>({
     return { items: data.items || [], total: Number(data.total) || 0 };
   }
 });
+
+// 工作台「待开票/待红冲发票」下钻 ?status=…：页面 keep-alive 缓存时初始 routeStatus
+// 不再重读，旧状态 tab 会挡住下钻目标，故监听 query 变化重新落位并查询。
+watch(
+  () => [route.query.status, route.query.keyword] as const,
+  ([status, kw]) => {
+    let changed = false;
+    const nextStatus = typeof status === 'string' ? status.toUpperCase() : '';
+    if (nextStatus && INVOICE_STATUSES.includes(nextStatus) && nextStatus !== statusTab.value) {
+      statusTab.value = nextStatus;
+      changed = true;
+    }
+    const nextKeyword = typeof kw === 'string' ? kw : '';
+    if (nextKeyword !== keyword.value) {
+      keyword.value = nextKeyword;
+      changed = true;
+    }
+    if (changed) void crud.search();
+  }
+);
 
 const statusOptions = [
   { value: '', label: '全部' },

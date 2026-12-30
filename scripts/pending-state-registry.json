@@ -1699,6 +1699,64 @@
           "why": "调拨单收口靠签收，无定时推进器；终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
         }
       ]
+    },
+    {
+      "entity": "DeviceFaultReport",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/DeviceFaultReport.java",
+      "terminal": [
+        "HANDLED",
+        "WITHDRAWN"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceFaultReportService.java",
+          "anchor": "doReport",
+          "from": [],
+          "to": "PENDING",
+          "alert": "DEVICE_FAULT"
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceFaultReportService.java",
+          "anchor": "doReport",
+          "from": [],
+          "to": "PROCESSING"
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceFaultReportService.java",
+          "anchor": "withdrawMine",
+          "from": [
+            "PENDING"
+          ],
+          "to": "WITHDRAWN"
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceFaultReportService.java",
+          "anchor": "syncFromException",
+          "from": [
+            "PENDING"
+          ],
+          "to": "PROCESSING"
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceFaultReportService.java",
+          "anchor": "syncFromException",
+          "from": [
+            "PENDING",
+            "PROCESSING"
+          ],
+          "to": "HANDLED"
+        }
+      ],
+      "gaps": [
+        {
+          "state": "PENDING",
+          "why": "无超时自动推进器：靠运营异常卡 DEVICE_FAULT 人工领取/结案经 syncFromException 回流；卡长期无人领取时报修行停 PENDING（异常卡本身在运营台可见）"
+        },
+        {
+          "state": "PROCESSING",
+          "why": "无超时自动推进器：靠运营结案异常卡经 syncFromException 回流 HANDLED；卡被非结案路径关闭时报修行可能停 PROCESSING 待人工核对"
+        }
+      ]
     }
   ],
   "nonLifecycle": [

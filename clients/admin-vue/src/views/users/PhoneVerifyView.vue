@@ -217,9 +217,8 @@ const crud = useCrudTable<PhoneVerifyRow>({
       AdminEndpoints.phoneVerifyLogsList(q),
       'GET'
     );
-  },
-  // 记录ID 本地排序：默认升序，方向由壳内「升/降序」按钮切换
-  sort: { prop: 'logId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 // 导出移入 CrudTable 内建工具条；勾选行时仅导出选中（原 pickSelected 语义）

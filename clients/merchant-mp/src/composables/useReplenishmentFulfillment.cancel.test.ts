@@ -89,13 +89,15 @@ describe('useReplenishmentFulfillment.cancelTask', () => {
 
   /** 服务端判据（有已上架明细 ⇒ 409）必须原样透传到文案，前端不自行放宽。 */
   it('surfaces the backend rejection instead of cancelling locally', async () => {
-    cancelReplenishmentTask.mockRejectedValue(new Error('任务已有上架记录，不能按空任务取消'));
+    cancelReplenishmentTask.mockRejectedValue(
+      new Error('任务已有上架记录，不能取消；已上架商品如需处理请走报损或柜机盘点')
+    );
     const { svc, selected } = make('IN_PROGRESS');
 
     await svc.cancelTask();
 
     expect(showLongError).toHaveBeenCalledWith(
-      '任务已有上架记录，不能按空任务取消',
+      '任务已有上架记录，不能取消；已上架商品如需处理请走报损或柜机盘点',
       '取消失败',
       3600
     );

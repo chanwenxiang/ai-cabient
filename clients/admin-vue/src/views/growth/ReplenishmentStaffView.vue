@@ -72,7 +72,7 @@
           <el-input
             v-model="keyword"
             clearable
-            placeholder="姓名 / 工号 / 手机"
+            placeholder="姓名 / 工号 / 手机（脱敏值）"
             @keyup.enter="search"
             @clear="search"
           />
@@ -85,6 +85,7 @@
 
       <CrudTable
         :table="crud"
+        pref-key="staff"
         row-key="userId"
         selectable
         :csv="csvOptions"
@@ -220,6 +221,7 @@
 
       <CrudTable
         :table="tallyCrud"
+        pref-key="tally"
         row-key="lineId"
         selectable
         :csv="tallyCsvOptions"
@@ -308,6 +310,7 @@
       <!-- row-key 由 useCrudTable 的 rowKey 函数提供（补货员×SKU 复合键，prop 只收字符串字段名） -->
       <CrudTable
         :table="compareCrud"
+        pref-key="compare"
         selectable
         :csv="compareCsvOptions"
         :empty-text="
@@ -363,6 +366,7 @@
 import { ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import HelpTip from '@/components/HelpTip.vue';
 import CrudTable, { type CrudCsvOptions } from '@/components/CrudTable.vue';
@@ -421,9 +425,12 @@ async function exportReplenishmentDetail() {
   if (!q || exportingReplenishment.value) return;
   exportingReplenishment.value = true;
   try {
-    await downloadAuthFile(
-      AdminEndpoints.replenishmentRecordsExport(q),
-      csvFileName('补货记录明细')
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.replenishmentRecordsExport(q),
+        csvFileName('补货记录明细')
+      ),
+      '已导出补货记录明细'
     );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
@@ -437,7 +444,10 @@ async function exportSalesSummary() {
   if (!q || exportingSales.value) return;
   exportingSales.value = true;
   try {
-    await downloadAuthFile(AdminEndpoints.salesSummaryExport(q), csvFileName('销售汇总'));
+    notifyExportResult(
+      await downloadAuthFile(AdminEndpoints.salesSummaryExport(q), csvFileName('销售汇总')),
+      '已导出销售汇总'
+    );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
   } finally {
@@ -591,13 +601,12 @@ watch(activeTab, (tab) => {
 function filterByKeyword(rows: StaffRow[]): StaffRow[] {
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return rows;
+  // 只按脱敏展示值匹配：按完整手机号匹配是脱敏 oracle（逐位试探可还原号码），
+  // 与 UserAnalysis 同口径。完整手机号搜不到，placeholder 已明示。
   return rows.filter(
     (row) =>
       (row.name || '').toLowerCase().includes(kw) ||
       String(row.userId).includes(kw) ||
-      String(row.phone ?? '')
-        .toLowerCase()
-        .includes(kw) ||
       maskPhone(row.phone).toLowerCase().includes(kw)
   );
 }

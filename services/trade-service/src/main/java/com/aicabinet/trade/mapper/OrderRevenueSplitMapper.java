@@ -323,13 +323,20 @@ public interface OrderRevenueSplitMapper extends BaseTradeMapper<OrderRevenueSpl
         }
         List<OrderRevenueSplit> rows = selectList(Wrappers.<OrderRevenueSplit>lambdaQuery()
                 .eq(OrderRevenueSplit::getMerchantId, merchantId)
-                .in(OrderRevenueSplit::getStatus, "LEDGER_ONLY", "SETTLED")
                 .isNotNull(OrderRevenueSplit::getSettleAfter)
-                .gt(OrderRevenueSplit::getSettleAfter, settledBy));
+                .gt(OrderRevenueSplit::getSettleAfter, settledBy)
+                .and(w -> w.in(OrderRevenueSplit::getStatus, "LEDGER_ONLY", "SETTLED")
+                        .or().gt(OrderRevenueSplit::getWalletPendingSettleCents, 0L)));
         long sum = 0L;
         for (OrderRevenueSplit row : rows) {
-            // merchantCents 是原始 long（非包装类型），不存在 null；负数按 0 处理
-            sum += Math.max(0L, row.getMerchantCents());
+            // LEDGER_ONLY/SETTLED：merchantCents 已入钱包；VOIDED/ACCRUED 只认
+            // walletPendingSettleCents（平台承担保留/补记额），防 VOIDED 绕 T+1，
+            // 也防商户承担 VOIDED（钱包已冲正）被重复扣减。
+            if ("LEDGER_ONLY".equalsIgnoreCase(row.getStatus())
+                    || "SETTLED".equalsIgnoreCase(row.getStatus())) {
+                sum += Math.max(0L, row.getMerchantCents());
+            }
+            sum += Math.max(0L, row.getWalletPendingSettleCents());
         }
         return sum;
     }

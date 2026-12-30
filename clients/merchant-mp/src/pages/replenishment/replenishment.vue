@@ -54,12 +54,12 @@
       <!-- M-18：还有未加载页时首屏 pending=0 不代表无待办，空态须等全部加载完 -->
       <view v-if="!loading && pendingCount === 0 && !hasMoreTasks && !loadError" class="idle-tip">
         <text class="idle-title">{{
-          lowStockList.length ? '今日暂无系统派发的补货任务' : '今日暂无待补货任务'
+          lowStockList.length ? '当前暂无系统派发的待补货任务' : '当前暂无待补货任务'
         }}</text>
         <text class="idle-desc">{{
           lowStockList.length
             ? `有 ${lowStockList.length} 台柜机有缺口，可在下方「缺货巡柜」直接生成`
-            : '新任务由调度下发，可扫码巡柜或切换「已完成」回顾记录'
+            : '待办含跨日未完成任务；新任务由调度下发，可扫码巡柜或切换「已完成」回顾记录'
         }}</text>
       </view>
 

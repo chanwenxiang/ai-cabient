@@ -107,21 +107,13 @@
             row-key="managerId"
             class="report-table"
             empty-text=" "
-            :default-sort="idDefaultSort"
-            @sort-change="onIdSortChange"
           >
             <template #empty
               ><el-empty
                 v-if="managersHydrated && !managersLoading"
                 :description="keyword.trim() ? `没有匹配「${keyword.trim()}」的线长` : '暂无线长'"
             /></template>
-            <el-table-column
-              prop="managerId"
-              label="经理编号"
-              width="100"
-              class-name="col-text"
-              sortable="custom"
-            >
+            <el-table-column prop="managerId" label="经理编号" width="100" class-name="col-text">
               <template #default="{ row }">
                 <span class="cell-id">{{ row.managerId }}</span>
               </template>
@@ -351,12 +343,13 @@
               label-class-name="col-status"
             />
             <el-table-column
-              prop="phone"
               label="手机"
               width="120"
               class-name="col-text"
               label-class-name="col-text"
-            />
+            >
+              <template #default="{ row }">{{ maskPhoneDisplay(row.phone) || '—' }}</template>
+            </el-table-column>
             <el-table-column
               label="收款方"
               min-width="160"
@@ -711,7 +704,7 @@
     <el-dialog v-model="bindVisible" title="绑柜" destroy-on-close>
       <el-form label-width="auto">
         <el-form-item label="线长"
-          >{{ bindTarget?.managerName }} · {{ bindTarget?.phone }}</el-form-item
+          >{{ bindTarget?.managerName }} · {{ maskPhoneDisplay(bindTarget?.phone) }}</el-form-item
         >
         <el-form-item label="设备" required>
           <el-select
@@ -740,7 +733,8 @@
     <el-dialog v-model="unbindDlgVisible" title="解绑柜机" destroy-on-close>
       <el-form label-width="auto">
         <el-form-item label="线长"
-          >{{ unbindTarget?.managerName }} · {{ unbindTarget?.phone }}</el-form-item
+          >{{ unbindTarget?.managerName }} ·
+          {{ maskPhoneDisplay(unbindTarget?.phone) }}</el-form-item
         >
         <el-form-item label="柜机" required>
           <el-select v-model="unbindDeviceId" placeholder="选择要解绑的柜机" style="width: 100%">
@@ -757,7 +751,8 @@
     <el-dialog v-model="identityDlgVisible" title="线长身份核验" destroy-on-close>
       <el-form label-width="auto">
         <el-form-item label="线长"
-          >{{ identityTarget?.managerName }} · {{ identityTarget?.phone }}</el-form-item
+          >{{ identityTarget?.managerName }} ·
+          {{ maskPhoneDisplay(identityTarget?.phone) }}</el-form-item
         >
         <el-form-item label="实名姓名" required>
           <el-input v-model="identityForm.realName" placeholder="须与身份证姓名一致" />
@@ -1062,7 +1057,6 @@ import { useDeviceOptions } from '@/composables/useDeviceOptions';
 import { displayBizNo, formatDateTime } from '@aicabinet/shared-uni/format';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { useDictOptions } from '@/composables/useDictOptions';
-import { useIdColumnSort } from '@/composables/useIdColumnSort';
 import { bpsText, yuanText as yuan, yuanToCents, centsToYuanNumber } from '@/utils/display';
 import { maskPhoneDisplay } from '@/utils/phone-mask'; // 钱包/佣金/KPI 缺失显未统计，不假 ¥0.00
 import {
@@ -1216,11 +1210,7 @@ let withdrawsLoadingInflight = 0;
 const managersHydrated = ref(false);
 const withdrawsHydrated = ref(false);
 const saving = ref(false);
-const { idDefaultSort, onIdSortChange, sortById } = useIdColumnSort('managerId', {
-  onChange: () => {
-    managers.value = sortById([...managers.value]);
-  }
-});
+// 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 
 const managers = ref<Manager[]>([]);
 const mPage = ref(1);
@@ -1232,7 +1222,10 @@ const withdraws = ref<Withdraw[]>([]);
 const wPage = ref(1);
 const wSize = ref(20);
 const wTotal = ref(0);
-const wStatus = ref('');
+// 工作台「线长待审提现」下钻 ?tab=withdraws&status=PENDING_REVIEW：此前不读 status
+const wStatus = ref(
+  typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : ''
+);
 /** 提现关键词：深链 requestId 直接落入关键词做服务端过滤（不再只高亮当前页）。 */
 const withdrawKeyword = ref(focusWithdrawId.value);
 /** 地推任务关键词（后端 keyword）。 */
@@ -1364,7 +1357,7 @@ async function loadManagers() {
     );
     // R11-A-N2：成功路径也须判代际（守卫只挂 catch 会放旧响应回写列表）
     if (!loadSeq.isCurrent(seq, 'loadManagers')) return;
-    managers.value = sortById(res.items || []);
+    managers.value = res.items || [];
     mTotal.value = Number(res.total || 0);
   } catch (e) {
     if (!loadSeq.isCurrent(seq, 'loadManagers')) return;
@@ -1433,6 +1426,7 @@ function onTab() {
   const query: Record<string, string> = {};
   if (tab.value !== 'managers') query.tab = tab.value;
   if (focusWithdrawId.value) query.requestId = focusWithdrawId.value;
+  if (wStatus.value) query.status = wStatus.value;
   void router.replace({ query });
   if (tab.value === 'managers') loadManagers();
   else if (tab.value === 'promo') loadPromoTasks();
@@ -1442,15 +1436,19 @@ function onTab() {
 function applyRouteTab() {
   const next = tabFromRoute();
   const nextFocus = typeof route.query.requestId === 'string' ? route.query.requestId.trim() : '';
-  const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
+  const nextStatus =
+    typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : '';
+  const changed =
+    next !== tab.value || nextFocus !== focusWithdrawId.value || nextStatus !== wStatus.value;
   tab.value = next;
   focusWithdrawId.value = nextFocus;
+  wStatus.value = nextStatus;
   // 深链单号落关键词服务端过滤；无深链时不覆盖运营手输的提现关键词
   if (nextFocus) withdrawKeyword.value = nextFocus;
   return changed;
 }
 watch(
-  () => [route.query.tab, route.query.requestId] as const,
+  () => [route.query.tab, route.query.requestId, route.query.status] as const,
   () => {
     if (applyRouteTab()) onTab();
   }

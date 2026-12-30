@@ -8,6 +8,8 @@ import { displayLabel } from '@aicabinet/shared-dict';
  * 在支付宝包内被查到时直接 displayLabel 会把竞品字样渲染进支付宝端——
  * 机审/品牌口径红线。故支付宝端按渠道码中性化，字典标签再兜底扫一遍品牌词。
  * 微信端/H5 保持字典原文（事实表述，不改）。
+ * 本文件是消费者端唯一允许直调渠道字典的收口（泄漏门禁按精确路径豁免
+ * 直渲染禁令，脚本泄漏扫描仍覆盖本文件）；其他文件一律走 payChannelLabel。
  */
 export type PayChannelLabelPlatform = 'wechat' | 'alipay' | 'other';
 
@@ -38,7 +40,14 @@ export function payChannelLabelForPlatform(
   return label;
 }
 
-/** 当前编译端平台（与 account.detectRuntimeEntryChannel 同口径的条件编译判定）。 */
+/** UA 判定支付宝内浏览器/H5 形态（中危 56：条件编译 other 不得漏品牌词）。 */
+export function payChannelLabelPlatformForUserAgent(ua: string): PayChannelLabelPlatform {
+  if (/AlipayClient|AliApp|AlipayIDE/i.test(String(ua || ''))) return 'alipay';
+  if (/MicroMessenger/i.test(String(ua || ''))) return 'wechat';
+  return 'other';
+}
+
+/** 当前平台：编译端优先，H5 按 UA 识别支付宝/微信内浏览器。 */
 export function currentPayChannelLabelPlatform(): PayChannelLabelPlatform {
   // #ifdef MP-ALIPAY
   return 'alipay';
@@ -46,6 +55,9 @@ export function currentPayChannelLabelPlatform(): PayChannelLabelPlatform {
   // #ifdef MP-WEIXIN
   return 'wechat';
   // #endif
+  if (typeof navigator !== 'undefined') {
+    return payChannelLabelPlatformForUserAgent(navigator.userAgent || '');
+  }
   return 'other';
 }
 

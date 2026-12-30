@@ -591,16 +591,21 @@ function stripAuthCodeFromUrl() {
 }
 
 function wxLoginCode(): Promise<string> {
+  // 条件编译真排除：竞品品牌文案只进非支付宝产物（转义字面量已被泄漏门禁解码判红）
+  let failText = '授权失败';
+  // #ifndef MP-ALIPAY
+  failText = '微信授权失败';
+  // #endif
   return new Promise((resolve, reject) => {
     uni.login({
       provider: 'weixin',
       success(res) {
         if (res.code) resolve(res.code);
-        else reject(new Error('\u5fae\u4fe1授权失败'));
+        else reject(new Error(failText));
       },
       fail(_err) {
         // 不带原始 errMsg（第五轮门禁类 D）：login:fail cancel 类英文平台串不上浮
-        reject(new Error('\u5fae\u4fe1授权失败'));
+        reject(new Error(failText));
       }
     });
   });
@@ -1156,6 +1161,27 @@ export const consumerApi = {
     return request<import('@aicabinet/shared-types').DisputeTicketDto>(path);
   },
   uploadDisputeEvidence: (filePath: string) => uploadDisputeEvidenceFile(filePath),
+  /** 争议补充证据/说明：仅本人 OPEN 工单，附图总量后端守 5 张 */
+  supplementDisputeEvidence: (
+    ticketId: string,
+    body: {
+      evidenceFileIds?: number[];
+      note?: string;
+      /** V672 幂等键：同键同载荷回放不重复追加 */
+      idempotencyKey?: string;
+    }
+  ) =>
+    request<import('@aicabinet/shared-types').DisputeTicketDto>(
+      ConsumerEndpoints.disputeSupplementEvidence(ticketId),
+      'POST',
+      body
+    ),
+  /** 争议撤回：仅本人 OPEN；已付不动钱，未付按确认账单扣款（金额以后端 billPaid 口径为准） */
+  withdrawDispute: (ticketId: string) =>
+    request<import('@aicabinet/shared-types').DisputeTicketDto>(
+      ConsumerEndpoints.disputeWithdraw(ticketId),
+      'POST'
+    ),
   /** 争议结案满意度评价。W-11：旧回退端点后端不存在、回退必然再404，已删，只走主端点。 */
   rateDispute: (ticketId: string, body: { rating: number; comment?: string }) =>
     request<unknown>(ConsumerEndpoints.disputeRating(ticketId), 'POST', body),
@@ -1215,6 +1241,13 @@ export const consumerApi = {
         promisedDeliverAt?: string;
         promiseWorkingDays?: number;
         deliveredAt?: string;
+        // 后端 InvoiceRequestDto 本就回带，旧类型丢弃导致驳回理由/接收邮箱/红冲额
+        // 消费者看不到（后台驳回了只显示「已驳回」不知原因）。
+        rejectReason?: string;
+        email?: string;
+        createdAt?: string;
+        issuedAt?: string;
+        redFlushRefundCents?: number | null;
       }>
     >(ConsumerEndpoints.accountInvoices),
   /** 批次2 开票撤回：仅待开票 */
@@ -1245,6 +1278,28 @@ export const consumerApi = {
       ConsumerEndpoints.deviceFaultReport(deviceId),
       'POST',
       body
+    ),
+  /** V666 本人报修进度（状态/处理结果，最近 50 条） */
+  listMyFaultReports: () =>
+    request<
+      Array<{
+        reportId: number;
+        deviceId: string;
+        issueType: string;
+        issueTypeLabel?: string;
+        description?: string;
+        status: string;
+        statusLabel?: string;
+        handleNote?: string;
+        handledAt?: string;
+        createdAt?: string;
+      }>
+    >(ConsumerEndpoints.deviceFaultReportsMine),
+  /** V666 撤回报修：仅待处理 */
+  withdrawFaultReport: (reportId: number | string) =>
+    request<{ reportId: number; status: string; statusLabel?: string }>(
+      ConsumerEndpoints.deviceFaultReportWithdraw(reportId),
+      'POST'
     ),
   /** V611 录像单独同意状态（首次开门前查询；consented=false 须弹勾选窗）。 */
   videoRecordingConsentStatus: () =>
@@ -1277,6 +1332,13 @@ export const consumerApi = {
     request<import('@aicabinet/shared-types').UserFeedbackDto>(
       ConsumerEndpoints.feedbackWithdraw(feedbackId),
       'POST'
+    ),
+  /** 反馈追问：仅已回复，追问后回待处理重新排队 */
+  followUpFeedback: (feedbackId: number | string, content: string) =>
+    request<import('@aicabinet/shared-types').UserFeedbackDto>(
+      ConsumerEndpoints.feedbackFollowUp(feedbackId),
+      'POST',
+      { content }
     ),
   /**
    * 反馈已回复/已处理后满意度评价：主路径 ConsumerEndpoints.feedbackRating

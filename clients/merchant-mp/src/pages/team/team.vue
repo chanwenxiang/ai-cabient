@@ -178,6 +178,20 @@
             />
           </view>
 
+          <!-- owner 转让（V605 后端已有，此前商户端无入口）：仅当前管理员可转给在职成员 -->
+          <view v-if="canTransferOwnership" class="section">
+            <text class="section-title">转让管理员</text>
+            <text class="hint">
+              转让后对方成为商户管理员，你将降为店员，双方当前会话立即失效，需重新登录。
+            </text>
+            <app-button
+              variant="danger-outline"
+              :loading="saving"
+              label="转让管理员给该成员"
+              @click="onTransferOwnership"
+            />
+          </view>
+
           <view
             v-if="
               manageUser &&
@@ -227,6 +241,20 @@ const canEdit = computed(() => hasPerm(me.value, 'merchant:users:edit'));
 const canDisable = computed(() => hasPerm(me.value, 'merchant:users:disable'));
 const canReset = computed(() => hasPerm(me.value, 'merchant:users:reset-password'));
 const canManage = computed(() => canEdit.value || canDisable.value || canReset.value);
+/** 本人是否商户管理员（owner 语义）：以成员列表中 self 行的角色为准，不猜权限码。 */
+const selfIsAdmin = computed(() => {
+  const self = list.value.find((u) => u.self);
+  const roleKey = String(self?.roleKey || '').toLowerCase();
+  return roleKey === 'merchant' || roleKey === 'merchant_admin';
+});
+const canTransferOwnership = computed(
+  () =>
+    canEdit.value &&
+    selfIsAdmin.value &&
+    !!manageUser.value &&
+    !manageUser.value.self &&
+    manageUser.value.status === 'ACTIVE'
+);
 
 const loading = ref(true);
 const saving = ref(false);
@@ -541,6 +569,34 @@ async function onEnable() {
     await load();
   } catch (e) {
     showLongError(e, '启用失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function onTransferOwnership() {
+  if (!manageUser.value || saving.value || !canTransferOwnership.value) return;
+  const userId = manageUser.value.userId;
+  const title = teamMemberTitle(
+    manageUser.value.displayName,
+    manageUser.value.phoneNumber,
+    manageUser.value.userId
+  );
+  const confirmed = await showConfirm({
+    title: '转让管理员？',
+    content: `转让后「${title}」成为商户管理员，你将降为店员，双方当前会话立即失效，需重新登录。`,
+    confirmText: '确认转让'
+  });
+  if (!confirmed) return;
+  if (saving.value || manageUser.value?.userId !== userId) return;
+  saving.value = true;
+  try {
+    await merchantApi.transferTeamOwnership(userId);
+    manageVisible.value = false;
+    showSuccess('已转让管理员，请重新登录');
+    await load();
+  } catch (e) {
+    showLongError(e, '转让失败');
   } finally {
     saving.value = false;
   }

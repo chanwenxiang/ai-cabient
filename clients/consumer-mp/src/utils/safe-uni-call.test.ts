@@ -123,8 +123,8 @@ describe('safe-uni-call（C9 平台守卫）', () => {
   });
 
   it('选图 unsupported 文案按平台（支付宝端不引导去微信）', () => {
-    // vitest 无条件编译预处理，MP-ALIPAY 块在源码里直接执行 ⇒ 断言支付宝口径；
-    // 微信/H5 构建时该块被裁掉，保留「微信小程序」原文案。
+    // vitest 无条件编译预处理，两分支按源码顺序都执行、支付宝分支在后 ⇒ 断言支付宝口径；
+    // 真构建时支付宝产物裁掉微信分支（竞品字面不进包）、微信/H5 产物裁掉支付宝分支。
     const msg = chooseImageErrorMessage({ paths: [], denied: false, status: 'unsupported' });
     expect(msg).toContain('支付宝小程序');
     expect(msg).not.toContain('微信');

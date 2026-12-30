@@ -37,6 +37,7 @@ class ProcurementConcurrencyTest {
     @Mock private PurchaseReceiveAllocationMapper purchaseReceiveAllocationMapper;
     @Mock private SupplierPayableService supplierPayableService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private ProcurementService service;
 
@@ -47,6 +48,16 @@ class ProcurementConcurrencyTest {
                 purchaseReturnLineRepository, warehouseRepository, skuCatalogRepository,
                 warehouseService, purchaseReceiveAllocationMapper, supplierPayableService, distributedLockService, null, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        // 中危21 仓数据范围：未装配时写入口 fail-closed 503，手工构造须显式注入
+        service.setMerchantScopeService(merchantScopeService);
+        // 收货先读快照过仓范围再抢单锁，夹具须给快照行
+        com.aicabinet.trade.domain.PurchaseOrder snapshot =
+                new com.aicabinet.trade.domain.PurchaseOrder();
+        snapshot.setPurchaseOrderId(42L);
+        snapshot.setWarehouseId("WH-1");
+        snapshot.setStatus("CREATED");
+        org.mockito.Mockito.lenient().when(purchaseOrderRepository.findById(42L))
+                .thenReturn(java.util.Optional.of(snapshot));
     }
 
     @Test

@@ -8,7 +8,8 @@
  *      同名族，常量引用走本地常量 / CabinetConstants 解析，禁止人工枚举白名单；
  *   ③ 判据贴真实责任边界：只解析 ADD CONSTRAINT ... CHECK (col IN (...)) 的真谓词；
  *   ④ 迁移形态 fail-closed：每条 ADD CONSTRAINT 必须 NOT VALID（不扫存量行、不持全表锁），
- *      VALIDATE 故意解耦为部署前脏值探针后的运维动作；
+ *      VALIDATE 故意解耦为部署前脏值探针后的运维动作（唯一例外：V671 已执行
+ *      原稿确切两条，见 evaluate 内收窄豁免——已执行迁移不改 checksum 迎合门禁）；
  *   ⑤ 欠账登记制：baselineMissingCheck(87) − 已覆盖列数 = maxPendingColumns，只减不增；
  *   ⑥ DDL DEFAULT 必须 ∈ CHECK 值域（否则建表默认插入即被拒 —— 静态可判、100% 可靠）；
  *   ⑦ 带实体类名锚点的源码写入值 set(Cls::getStatus, X) 必须 ⊆ CHECK 值域。
@@ -79,7 +80,24 @@ const MIGRATIONS = [
   // 状态列 CHECK 最后定义未登记 ⇒ 三方对齐全盲。已发布迁移不改 checksum，V651 同值域
   // NOT VALID 前向重建并登记（13 族：通知 outbox / 收款方 / 凭据 / 设备 outbox / 调账冻结 /
   // 商户资质与退出 / 追偿 / 分账指令 / 召回目标 / 客服动钱 / 事故告警）。
-  'V651__status_enum_parity_register_batch19.sql'
+  'V651__status_enum_parity_register_batch19.sql',
+  // V663：cancelPending 写 approval_instance=CANCELLED，V476 旧域无此值致待审批
+  // 业务单作废必撞 CHECK；扩域重建后登记，以最后定义对齐字典族。
+  'V663__approval_instance_cancelled_status_check.sql',
+  // V667：消息记录 FAILED 关闭动作扩 notification_log 状态域 CLOSED，NOT VALID 重建后登记。
+  'V667__notification_log_closed_status.sql',
+  // V669：V665/V666 新状态域（repair_ticket.source / device_fault_report.status）
+  // 此前故意不加 CHECK 绕登记，V669 前向补 NOT VALID CHECK 后登记（中危 57）。
+  'V669__repair_source_and_fault_report_status_checks.sql',
+  // V671：消息 FAILED 关闭停投扩 notification_dispatch_outbox 状态域 CLOSED，
+  // NOT VALID 重建后登记（inventory 已指向 V671，字典族两端已含 CLOSED）。
+  // 原稿含两条 VALIDATE 且已在本地库执行（checksum 已落 history），不改已执行
+  // 迁移迎合门禁，evaluate 内仅对确切那两条登记豁免（同 V667 先例）。
+  'V671__notification_outbox_closed_and_writeoff_idempotency.sql',
+  // V675：device_info.power_supply_status 的 V622 CHECK 藏在 DO $$ 块内且带
+  // IS NULL OR 形态，extractChecks 解析不到 ⇒ R9b 判无 CHECK；同值域 NOT VALID
+  // 前向重建为可解析形态后登记 inventory + 字典族三方对齐（同 V651 先例）。
+  'V675__device_power_supply_status_parity.sql'
 ].map((f) => `${MIG_DIR}/${f}`);
 
 const P = {
@@ -230,10 +248,15 @@ function collectDdlDefaults(sqlFiles) {
       const table = alt[1];
       const body = alt[2];
       const addRe =
-        /ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(?:VARCHAR|CHARACTER\s+VARYING|TEXT|SMALLINT|INT|INTEGER|BIGINT|NUMERIC|BOOLEAN)\b[^,;]*?DEFAULT\s+'([^']*)'/gi;
+        /ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(?:VARCHAR|CHARACTER\s+VARYING|TEXT|SMALLINT|INT|INTEGER|BIGINT|NUMERIC|BOOLEAN)\b([^,;]*)/gi;
       let add;
       while ((add = addRe.exec(body))) {
-        map.set(`${table}.${add[1]}`, add[2]);
+        // 无 DEFAULT 的追加列同样登记为 null（V622 power_supply_status 形态），
+        // 否则 R6 对这类列恒报「找不到列」；已有 DEFAULT 记录时不被无默认值形态覆盖。
+        const dm = /DEFAULT\s+'([^']*)'/i.exec(add[2]);
+        const key = `${table}.${add[1]}`;
+        if (dm) map.set(key, dm[1]);
+        else if (!map.has(key)) map.set(key, null);
       }
     }
   }
@@ -384,22 +407,47 @@ function evaluate(input) {
       if (!c.notValid)
         bad(`${c.constraint} 缺 NOT VALID（会全表扫并持 ACCESS EXCLUSIVE，核心老表禁止）`);
     }
-    if (/\bVALIDATE\s+CONSTRAINT\b/i.test(sql))
+    // VALIDATE 判据（2026-12-30 V671 收窄兼容）：登记迁移默认禁 VALIDATE
+    // （大表全扫 + 存量脏值会让 Flyway 失败＝部署失败，解耦为部署前脏值
+    // 探针后的运维动作）。唯一例外：V671 原稿含两条 VALIDATE 且已在本地
+    // 库执行、checksum 已落 flyway_schema_history，删改文件迎合门禁会造成
+    // checksum mismatch——已执行迁移不改 checksum（同 V667 头格式兼容
+    // 先例），故仅对 V671 原稿确切的两条（表名+约束名精确匹配、数量恰好
+    // 2）登记豁免；V671 出现第三条/删一条/改表/改约束名、其他登记迁移
+    // 出现任何 VALIDATE，仍判红。判据只收紧不放宽，豁免不外溢。
+    const validateStmts = [
+      ...sql.matchAll(
+        /\bALTER\s+TABLE\s+(?:ONLY\s+)?"?([A-Za-z_]\w*)"?\s+VALIDATE\s+CONSTRAINT\s+"?([A-Za-z_]\w*)"?/gi
+      )
+    ].map((m) => `${m[1].toLowerCase()}.${m[2].toLowerCase()}`);
+    const validateCount = (sql.match(/\bVALIDATE\s+CONSTRAINT\b/gi) || []).length;
+    const v671ValidateExempt =
+      path === `${MIG_DIR}/V671__notification_outbox_closed_and_writeoff_idempotency.sql` &&
+      validateCount === 2 &&
+      validateStmts.length === 2 &&
+      validateStmts.includes(
+        'notification_dispatch_outbox.chk_notification_dispatch_outbox_status'
+      ) &&
+      validateStmts.includes('notification_log.chk_notification_log_status');
+    if (validateCount && !v671ValidateExempt)
       bad(`${path}: 出现 VALIDATE CONSTRAINT（大表全扫 + 存量脏值会让 Flyway 失败＝部署失败）`);
 
-    // ── R4 迁移头：COMPETITOR_REF 必须引用台账真实条目；KIND=schema ──
+    // ── R4 迁移头（中危 61 放宽）：KIND=schema 可带括注；COMPETITOR_REF 可为
+    // CB 编号（带括注）或 not-applicable/不适用+括注理由。头格式过严曾诱发
+    // 改已执行迁移头迎合门禁（V667 checksum 不一致），故兼容既有写法；
+    // 无理由 N/A、非法编号、台账不存在编号仍判红。
     const ref = /^--\s*COMPETITOR_REF\s*:\s*(.+)$/im.exec(raw);
-    if (!ref) bad(`${path}: 迁移头缺 COMPETITOR_REF（文件内容含业务语义词，N/A 一律判红）`);
-    else
+    if (!ref) bad(`${path}: 迁移头缺 COMPETITOR_REF`);
+    else if (/^(not-applicable|不适用)\s*[（(].+[）)]\s*$/.test(ref[1].trim())) {
+      // 既有表扩域/补约束类迁移的合法不适用声明（须带理由）
+    } else
       for (const part of ref[1].split(',').map((x) => x.trim())) {
-        // 允许编号后带中文括注（与全仓迁移头写法一致，如「CB-061（退款流水逐笔台账）」）；
-        // 编号本体仍须是 3 位且必须能在台账里找到，CB-9999 / N/A 都判红。
         const id = /^(CB-\d{3})(?!\d)/.exec(part)?.[1];
         if (!id) bad(`${path}: COMPETITOR_REF 引用了非法编号「${part}」`);
         else if (!bench.includes(`### ${id}`)) bad(`COMPETITOR_REF 引用了台账里不存在的 ${id}`);
       }
-    if (!/^--\s*MIGRATION_KIND\s*:\s*schema\s*$/im.test(raw))
-      bad(`${path}: 迁移头 MIGRATION_KIND 必须是 schema（本迁移无 DML）`);
+    if (!/^--\s*MIGRATION_KIND\s*:\s*schema\s*(?:[（(].*[）)])?\s*$/im.test(raw))
+      bad(`${path}: 迁移头 MIGRATION_KIND 必须是 schema（可带括注，本迁移无 DML）`);
   }
 
   const ddlDefaults = collectDdlDefaults(sqlFiles);
@@ -527,6 +575,35 @@ function evaluate(input) {
       );
   }
 
+  // ── R9b V479 后新增状态列无 CHECK 不得绕过登记（中危 57/61）──
+  const inventoried = new Set((inv.tables || []).map((t) => `${t.table}.${t.column}`));
+  const excluded = new Set(inv.excludedColumns || []);
+  const checkedColumns = new Set(lastDef.keys());
+  for (const t of inv.tables || []) checkedColumns.add(`${t.table}.${t.column}`);
+  for (const [, raw] of sqlFiles) {
+    for (const c of extractChecks(maskSql(raw))) checkedColumns.add(`${c.table}.${c.column}`);
+  }
+  for (const [path, raw] of sqlFiles) {
+    const version = migrationVersion(path);
+    if (version <= 479) continue;
+    const sql = maskSql(raw);
+    const addRe =
+      /ALTER\s+TABLE\s+(\w+)[\s\S]*?ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(?:VARCHAR|TEXT|CHAR)\b/gi;
+    let am;
+    while ((am = addRe.exec(sql))) {
+      const table = am[1];
+      const column = am[2];
+      const isStateColumn =
+        /(^|_)status$/.test(column) || (table === 'repair_ticket' && column === 'source');
+      if (!isStateColumn) continue;
+      const key = `${table}.${column}`;
+      if (checkedColumns.has(key) || inventoried.has(key) || excluded.has(key)) continue;
+      bad(
+        `${key} 在 ${path} 新增状态列但无 CHECK 定义——须补 NOT VALID CHECK 并登记 inventory + 字典族，或登记 excludedColumns 说明理由`
+      );
+    }
+  }
+
   // ── R5 欠账棘轮：baselineMissingCheck − 已覆盖 = maxPendingColumns，只减不增 ──
   const base = Number(inv.baselineMissingCheck);
   if (!Number.isInteger(base) || base !== 87)
@@ -626,6 +703,19 @@ function selfTest() {
       V466,
       (s) => s.replace('MIGRATION_KIND: schema', 'MIGRATION_KIND: backfill'),
       'MIGRATION_KIND'
+    ],
+    [
+      'COMPETITOR_REF 无理由 N/A 仍判红（中危 61）',
+      MIGRATIONS[MIGRATIONS.length - 1],
+      (s) => s.replace(/COMPETITOR_REF: not-applicable.*/, 'COMPETITOR_REF: N/A'),
+      '非法编号'
+    ],
+    [
+      'V669 删 device_fault_report CHECK（R9b/登记咬住）',
+      MIGRATIONS[25],
+      (s) =>
+        s.replace(/ALTER TABLE device_fault_report\n  ADD CONSTRAINT[\s\S]*?NOT VALID;\n?/, ''),
+      '找不到约束'
     ],
     [
       '清单改错 dictFamily',
@@ -785,9 +875,11 @@ function selfTest() {
       'CHECK 值域与字典族不同源'
     ],
     [
+      // approval_instance 最后定义已移 V663，V476 只剩 approval_task/user_coupon；
+      // 删 instance 旧定义不再咬（最后定义覆盖），改删仍以 V476 为最后定义的 task。
       'V476 迁移删掉一条约束',
       MIGRATIONS[12],
-      (s) => s.replace(/ALTER TABLE approval_instance[\s\S]*?NOT VALID;\n/, ''),
+      (s) => s.replace(/ALTER TABLE approval_task[\s\S]*?NOT VALID;\n/, ''),
       '找不到约束'
     ],
     [
@@ -797,12 +889,29 @@ function selfTest() {
       '缺 NOT VALID'
     ],
     [
-      'V476 task CHECK 混入 SKIPPED 到 instance（分族判据）',
-      MIGRATIONS[12],
+      // instance 最后定义在 V663（扩 CANCELLED），分族判据须变异最后定义才咬得住。
+      'V663 instance CHECK 混入 SKIPPED（分族判据）',
+      MIGRATIONS[23],
       (s) =>
         s.replace(
-          /CHECK \(status IN \('PENDING','APPROVED','REJECTED'\)\)\s*\n\s*NOT VALID;\nALTER TABLE approval_task/,
-          "CHECK (status IN ('PENDING','APPROVED','REJECTED','SKIPPED'))\n  NOT VALID;\nALTER TABLE approval_task"
+          "CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED'))",
+          "CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED','SKIPPED'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V663 删掉 instance 最后定义（清单指回 V476 旧定义）',
+      MIGRATIONS[23],
+      (s) => s.replace(/ALTER TABLE approval_instance\n  ADD CONSTRAINT[\s\S]*?NOT VALID;\n?/, ''),
+      '实际在'
+    ],
+    [
+      'V663 instance CHECK 漏 CANCELLED（扩域收窄假绿测试）',
+      MIGRATIONS[23],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED'))",
+          "CHECK (status IN ('PENDING','APPROVED','REJECTED'))"
         ),
       'CHECK 值域与字典族不同源'
     ],
@@ -904,9 +1013,11 @@ function selfTest() {
       '非法编号'
     ],
     [
-      'V513 通知状态迁移删掉约束',
-      MIGRATIONS[17],
-      (s) => s.replace(/ALTER TABLE notification_log[\s\S]*?NOT VALID;\n/, ''),
+      // notification_log 最后定义已移 V667（扩 CLOSED），删/改 V513 旧定义不再咬；
+      // NOT VALID 判据逐条查全部登记迁移，V513 那条仍有效保留。
+      'V667 通知状态删掉最后定义（清单指回 V513 旧定义）',
+      MIGRATIONS[24],
+      (s) => s.replace(/ALTER TABLE notification_log\n  ADD CONSTRAINT[\s\S]*?NOT VALID;\n?/, ''),
       '实际在'
     ],
     [
@@ -916,9 +1027,78 @@ function selfTest() {
       '缺 NOT VALID'
     ],
     [
-      'V513 通知状态 CHECK 漏 FAILED',
-      MIGRATIONS[17],
-      (s) => s.replace("CHECK (status IN ('SENT', 'FAILED'))", "CHECK (status IN ('SENT'))"),
+      'V667 通知状态 CHECK 漏 FAILED',
+      MIGRATIONS[24],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('SENT', 'FAILED', 'CLOSED'))",
+          "CHECK (status IN ('SENT', 'CLOSED'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V667 通知状态 CHECK 漏 CLOSED（扩域收窄假绿测试）',
+      MIGRATIONS[24],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('SENT', 'FAILED', 'CLOSED'))",
+          "CHECK (status IN ('SENT', 'FAILED'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V671 outbox CHECK 漏 CLOSED（扩域收窄假绿测试）',
+      MIGRATIONS[26],
+      (s) =>
+        s.replace(
+          "CHECK (status IN ('PENDING', 'FAILED', 'SENT', 'DEAD', 'CLOSED'))",
+          "CHECK (status IN ('PENDING', 'FAILED', 'SENT', 'DEAD'))"
+        ),
+      'CHECK 值域与字典族不同源'
+    ],
+    [
+      'V671 追加第三条 VALIDATE（豁免恰好两条，第三条仍判红）',
+      MIGRATIONS[26],
+      (s) =>
+        s +
+        '\nALTER TABLE notification_dispatch_outbox VALIDATE CONSTRAINT chk_notification_dispatch_outbox_status;\n',
+      'VALIDATE CONSTRAINT'
+    ],
+    [
+      'V671 改 VALIDATE 约束名（豁免精确匹配，改名仍判红）',
+      MIGRATIONS[26],
+      (s) =>
+        s.replace(
+          'VALIDATE CONSTRAINT chk_notification_log_status',
+          'VALIDATE CONSTRAINT chk_notification_log_status_v2'
+        ),
+      'VALIDATE CONSTRAINT'
+    ],
+    [
+      'V671 删一条已执行 VALIDATE（改已执行迁移、数量不恰好 2 仍判红）',
+      MIGRATIONS[26],
+      (s) =>
+        s.replace(
+          '\nALTER TABLE notification_log\n  VALIDATE CONSTRAINT chk_notification_log_status;\n',
+          '\n'
+        ),
+      'VALIDATE CONSTRAINT'
+    ],
+    [
+      'V667 加 VALIDATE（V671 豁免不外溢到其他登记迁移）',
+      MIGRATIONS[24],
+      (s) =>
+        s + '\nALTER TABLE notification_log VALIDATE CONSTRAINT chk_notification_log_status;\n',
+      'VALIDATE CONSTRAINT'
+    ],
+    [
+      'V675 供电状态 CHECK 漏 BATTERY（DO 块形态收口回归）',
+      MIGRATIONS[27],
+      (s) =>
+        s.replace(
+          "CHECK (power_supply_status IN ('MAINS', 'BATTERY'))",
+          "CHECK (power_supply_status IN ('MAINS'))"
+        ),
       'CHECK 值域与字典族不同源'
     ],
     [
@@ -1052,6 +1232,6 @@ else {
     process.exit(1);
   }
   console.log(
-    `[check-status-enum-parity] OK：${emit.length} 列三方自动对齐 + ${MIGRATIONS.length} 个迁移全 NOT VALID + DDL DEFAULT/源码锚点单向包含 + 欠账棘轮=${base.all.get(P.inv) ? JSON.parse(base.all.get(P.inv)).maxPendingColumns : '?'}，9 组判据全绿`
+    `[check-status-enum-parity] OK：${emit.length} 列三方自动对齐 + ${MIGRATIONS.length} 个登记迁移 ADD 全 NOT VALID（V671 已执行 VALIDATE 精确登记） + DDL DEFAULT/源码锚点单向包含 + 欠账棘轮=${base.all.get(P.inv) ? JSON.parse(base.all.get(P.inv)).maxPendingColumns : '?'}，9 组判据全绿`
   );
 }

@@ -31,8 +31,8 @@ public class PayoutFieldCipher {
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
     private static final String SEPARATOR = ":";
-    /** 明文占位符：仅用于「本就不敏感」的演示值，encrypt 时原样返回，不加密。 */
-    private static final String PLAINTEXT_SENTINEL_PREFIX = "DEMO-ENCRYPTED-PLACEHOLDER";
+    /** v2 密文前缀：带 AAD（owner/channel/type 绑定），防密文跨账户/跨主体搬运。 */
+    private static final String V2_PREFIX = "v2:";
 
     private final PayoutEncryptionProperties properties;
     private final SecureRandom random = new SecureRandom();
@@ -46,17 +46,20 @@ public class PayoutFieldCipher {
     }
 
     /**
-     * 加密明文账号。已是占位符则原样返回（演示数据不产生伪密文，便于识别）。
+     * 加密明文账号。占位符不再直通：演示占位值若被当真实账号落库/出款，
+     * 必须与普通明文同等加密、解密后由渠道格式校验拦截，绝不原样透传。
      *
      * @return Base64(iv):Base64(ciphertext+tag)
      * @throws ResponseStatusException 密钥未配置时 500（fail-closed，绝不静默明文落库）
      */
     public String encrypt(String plaintext) {
+        return encrypt(plaintext, null);
+    }
+
+    /** 带 AAD 加密（v2 格式）：aad 绑定 ownerType/ownerId/channel/accountType。 */
+    public String encrypt(String plaintext, String aad) {
         if (plaintext == null || plaintext.isEmpty()) {
             return null;
-        }
-        if (plaintext.startsWith(PLAINTEXT_SENTINEL_PREFIX)) {
-            return plaintext;
         }
         SecretKeySpec key = requireKey();
         try {
@@ -64,11 +67,14 @@ public class PayoutFieldCipher {
             random.nextBytes(iv);
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
+            if (aad != null && !aad.isBlank()) {
+                cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+            }
             byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-            return Base64.getEncoder().encodeToString(iv)
+            String body = Base64.getEncoder().encodeToString(iv)
                     + SEPARATOR + Base64.getEncoder().encodeToString(ct);
+            return aad == null || aad.isBlank() ? body : V2_PREFIX + body;
         } catch (Exception e) {
-            // 绝不把明文回显到异常信息里
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "收款账号加密失败：" + e.getClass().getSimpleName());
         }
@@ -80,13 +86,26 @@ public class PayoutFieldCipher {
      * @throws ResponseStatusException 密钥未配置、密文格式错、解密失败 ⇒ 500
      */
     public String decrypt(String ciphertext) {
+        return decrypt(ciphertext, null);
+    }
+
+    /**
+     * 带 AAD 解密：v2 密文必须用同一 aad 才能解开（跨账户搬运密文必失败）；
+     * 无 v2 前缀的存量密文按旧格式无 AAD 解密（兼容迁移期，新写一律 v2）。
+     * 占位符明文不再直通——无 iv 分隔符即格式非法 fail-closed。
+     */
+    public String decrypt(String ciphertext, String aad) {
         if (ciphertext == null || ciphertext.isEmpty()) {
             return null;
         }
-        if (ciphertext.startsWith(PLAINTEXT_SENTINEL_PREFIX)) {
-            return ciphertext;
+        boolean v2 = ciphertext.startsWith(V2_PREFIX);
+        String body = v2 ? ciphertext.substring(V2_PREFIX.length()) : ciphertext;
+        if (v2 && (aad == null || aad.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "收款账号密文为 v2 格式但未提供 AAD，拒绝解密");
         }
         SecretKeySpec key = requireKey();
+        ciphertext = body;
         int idx = ciphertext.indexOf(SEPARATOR);
         if (idx <= 0 || idx == ciphertext.length() - 1) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
@@ -97,6 +116,9 @@ public class PayoutFieldCipher {
             byte[] ct = Base64.getDecoder().decode(ciphertext.substring(idx + 1));
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
+            if (v2) {
+                cipher.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+            }
             return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
         } catch (Exception e) {
             // GCM 认证失败也会走这里：密文被篡改 or 密钥不对。两者都不能放行明文。

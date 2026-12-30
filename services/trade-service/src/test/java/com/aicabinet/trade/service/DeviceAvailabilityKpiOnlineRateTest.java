@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.trade.domain.DeviceAvailabilityKpiDaily;
 import com.aicabinet.trade.domain.DeviceDailyOnlineRate;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.OpsException;
@@ -196,6 +197,32 @@ class DeviceAvailabilityKpiOnlineRateTest {
         assertEquals(expectedOffline, row.getOfflineMinutes().longValue());
         assertEquals(0, row.getOnlineMinutes());
         assertEquals(0.0, row.getRate(), 1e-9);
+    }
+
+    @Test
+    void getByDate_offlineDevices_countsCrossDayOngoingDistinctFromNewEvents() {
+        // 快照当日新增离线事件为 0，但 CAB-A 前日离线未恢复、CAB-B 当日离线后恢复：
+        // 离线台数必须为 2，不能因新增事件 0 显示成无人离线；同设备重复段去重。
+        DeviceAvailabilityKpiDaily snapshot = new DeviceAvailabilityKpiDaily();
+        snapshot.setKpiDate(DAY);
+        snapshot.setDeviceTotal(4);
+        snapshot.setOfflineEvents(0);
+        snapshot.setAutoLockCount(0);
+        snapshot.setAutoUnlockCount(0);
+        snapshot.setManualUnlockCount(0);
+        when(kpiRepository.selectById(DAY)).thenReturn(snapshot);
+        Instant dayStart = DAY.atStartOfDay(ZONE).toInstant();
+        Instant dayEnd = DAY.plusDays(1).atStartOfDay(ZONE).toInstant();
+        when(exceptionRepository.findOfflineSegmentsOverlapping(dayStart, dayEnd)).thenReturn(List.of(
+                offlineSegment("CAB-A", dayStart.minusSeconds(86400), null),
+                offlineSegment("CAB-A", dayStart.minusSeconds(3600), null),
+                offlineSegment("CAB-B", dayStart.plusSeconds(3600), dayStart.plusSeconds(7200)),
+                offlineSegment(" ", dayStart, null)));
+
+        var dto = service.getByDate(DAY);
+
+        assertEquals(0, dto.offlineEvents());
+        assertEquals(2, dto.offlineDevices());
     }
 
     @Test

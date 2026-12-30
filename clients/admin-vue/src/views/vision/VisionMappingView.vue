@@ -760,6 +760,7 @@ import CrudTable, { type CrudCsvOptions, type CrudRowAction } from '@/components
 import HelpTip from '@/components/HelpTip.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { errorMessage } from '@/utils/error-message';
+import { sortByPrimaryKey } from '@/utils/sort-by-pk';
 import { formatDateTime } from '@aicabinet/shared-uni/format';
 import VisionFlowSteps from '@/components/vision/VisionFlowSteps.vue';
 
@@ -1075,9 +1076,10 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
   rowKey: (r) => r.id,
   errorMessage: '加载映射失败',
   autoLoad: false,
-  sort: { prop: 'classId', mode: 'local' },
+  // 全量接口：server 模式让方向切换重查，fetchPage 对全量先排序再切片（local 只排本页是假顺序）
+  sort: { prop: 'classId', mode: 'server' },
   pageSize: 20,
-  fetchPage: async ({ page, size }) => {
+  fetchPage: async ({ page, size, sortDir }) => {
     if (!deviceId.value) return { items: [], total: 0 };
     // R2-A13：binding/allMappings 的赋值发生在 useCrudTable 丢弃过期页（isCurrent）之前 ——
     // 切柜时慢返回的旧柜响应会把 BOUND 态与全量映射盖到新柜上（分页 items 被丢弃，
@@ -1108,10 +1110,12 @@ const crud = useCrudTable<JiangyiClassMappingRow>({
             .includes(kw)
         )
       : allMappings.value;
+    // 先对全量排序再切片：此前先切片后 local 排序，跨页顺序断裂
+    const sorted = sortByPrimaryKey(visible, 'classId', sortDir ?? 'asc');
     const start = page * size;
     return {
-      items: visible.slice(start, start + size),
-      total: visible.length
+      items: sorted.slice(start, start + size),
+      total: sorted.length
     };
   }
 });

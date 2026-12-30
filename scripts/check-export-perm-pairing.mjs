@@ -44,12 +44,11 @@ import {
 
 const TAG = '[check-export-perm-pairing]';
 
-const ROOT = process.env.EXPORT_PERM_ROOT
-  ? resolve(process.env.EXPORT_PERM_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const REGISTRY_FILE = process.env.EXPORT_PERM_PAIRING_FILE
-  ? resolve(process.env.EXPORT_PERM_PAIRING_FILE)
-  : join(ROOT, 'scripts', 'export-perm-pairing.json');
+// 扫描根与登记表固定仓内路径（2026-12-30 gate-root-env-ban）：不接受
+// 环境变量改根/改登记表（CI 可被改指假树/空登记表假绿）；夹具走
+// judgeExportPairing({ files, registry }) 注入。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REGISTRY_FILE = join(ROOT, 'scripts', 'export-perm-pairing.json');
 
 const EXPORT_RE = /export/i;
 
@@ -275,8 +274,9 @@ function main() {
   const verdict = judgeExportPairing({ files, registry });
   problems.push(...verdict.problems);
 
-  const minControllers = Number(process.env.EXPORT_PERM_MIN_CONTROLLERS || 30);
-  const minEndpoints = Number(process.env.EXPORT_PERM_MIN_ENDPOINTS || 5);
+  // 扫描面锚点固定（环境变量调低锚点与改根同为假绿口子，一并封死）
+  const minControllers = 30;
+  const minEndpoints = 5;
   if (files.length < minControllers) {
     problems.push(
       `只扫到 ${files.length} 个 controller（锚点 ${minControllers}）——扫描面塌了，零命中不可信`

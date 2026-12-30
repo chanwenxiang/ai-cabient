@@ -45,6 +45,14 @@ assert(judge(['V663__a.sql', 'V663.0__b.sql']).problems.length === 1, 'V663 与 
 // 解析不出的 V 文件 fail-closed，不放行
 assert(judge(['V__no_version.sql']).problems.length === 1, 'V__ 无版本号必须红');
 assert(judge(['V663_no_double_underscore.sql']).problems.length === 1, '缺双下划线的 V 文件必须红');
+// 语义补（2026-12-30）：R__ 同描述跨 locations、小写 v、V663.1 与 V663_1
+assert(
+  judge(['R__seed_view.sql'], ['R__seed_view.sql']).problems.some((p) => p.includes('可重复迁移')),
+  'R__ 同描述跨 migration/seed 必须红'
+);
+assert(judge(['v663__a.sql', 'V663__b.sql']).problems.length === 1, '小写 v663 与 V663 必须红');
+assert(judge(['V663.1__a.sql', 'V663_1__b.sql']).problems.length === 1, 'V663.1 与 V663_1 必须红');
+
 // 空面：计数 0（主程序据下限 fail-closed）
 assert(judge([]).versionedCount === 0, '空目录计数应为 0');
 

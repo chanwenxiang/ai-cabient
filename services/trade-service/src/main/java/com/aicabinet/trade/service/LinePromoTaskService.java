@@ -63,6 +63,27 @@ public class LinePromoTaskService {
         return new PageResult<>(items, p, s, total);
     }
 
+    /** 线长本人推广任务（只读）：按登录账号绑定的线长身份收窄，未绑定 fail-closed 空列表。 */
+    @Transactional(readOnly = true)
+    public PageResult<LinePromoTaskDto> myTasks(Long userId, String status, int page, int size) {
+        return lineManagerService.findByUserId(userId)
+                .map(manager -> {
+                    String st = status == null || status.isBlank() ? null
+                            : status.trim().toUpperCase();
+                    if (st != null && !STATUSES.contains(st)) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status");
+                    }
+                    int p = Math.max(0, page);
+                    int s = Math.min(Math.max(1, size), 200);
+                    long total = taskMapper.countByManager(manager.getManagerId(), st, null);
+                    List<LinePromoTaskDto> items = taskMapper
+                            .findByManager(manager.getManagerId(), st, null, p * s, s)
+                            .stream().map(this::toDto).toList();
+                    return new PageResult<>(items, p, s, total);
+                })
+                .orElseGet(() -> new PageResult<>(List.of(), 0, Math.min(Math.max(1, size), 200), 0));
+    }
+
     @Transactional
     public LinePromoTaskDto upsert(Long operatorId, Long taskId, UpsertLinePromoTaskRequest req) {
         permissionService.requirePermission(operatorId, "ops:line-manager:edit");

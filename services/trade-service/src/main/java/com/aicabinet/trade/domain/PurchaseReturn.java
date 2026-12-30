@@ -37,6 +37,10 @@ public class PurchaseReturn {
      * <p>null = 未标记，能与「确认不是残次」区分开。
      */
     private Boolean defectiveFlag;
+    /** V668：客户端幂等键（部分唯一索引）；NULL=历史单/无键旧客户端。 */
+    private String idempotencyKey;
+    /** V668：提交载荷 SHA-256 指纹，同键异载荷判定依据。 */
+    private String payloadFingerprint;
     private Long operatorId;
     private Instant createdAt;
 

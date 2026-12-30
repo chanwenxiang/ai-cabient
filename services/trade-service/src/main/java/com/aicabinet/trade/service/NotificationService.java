@@ -155,6 +155,29 @@ public class NotificationService {
                 "SAFETY"));
     }
 
+    /**
+     * 商户站内信直发（不依赖模板行存在）：资质审核结果等必须送达的商户实体事项用。
+     * 口径拍板（2026-12-30，测试环境可决定）：商户实体事项全团队可见（audience=MERCHANT
+     * 一条），已读按人（V657 merchant_notification_read）；个人事项（如反馈回复）仍只发本人。
+     * clientMsgId 为幂等键（insertIgnore 唯一键去重），重复调用不重复落库。
+     */
+    @Transactional
+    public void notifyMerchantDirectInApp(String merchantId, String templateCode, String title,
+                                          String body, String bizType, String bizId,
+                                          String clientMsgId) {
+        if (merchantId == null || merchantId.isBlank()
+                || title == null || title.isBlank() || body == null || body.isBlank()) {
+            return;
+        }
+        saveLog(new NotificationLogDraft(
+                templateCode == null || templateCode.isBlank() ? "direct_in_app" : templateCode,
+                IN_APP,
+                new NotificationLogDraft.NotificationTarget(MERCHANT, null, merchantId.trim()),
+                new NotificationLogDraft.NotificationContent(title, body, bizType, bizId),
+                clientMsgId == null || clientMsgId.isBlank() ? null : "inapp:" + clientMsgId,
+                "MERCHANT"));
+    }
+
     @Transactional(readOnly = true)
     public List<NotificationDto> opsNotifications(Long userId, int limit) {
         return logRepository.findOpsRecent(userId, limit).stream().map(this::toDto).toList();
@@ -833,6 +856,118 @@ public class NotificationService {
             }
         }
         return deleted;
+    }
+
+    /**
+     * 运营重试投递失败消息（消息记录 FAILED 行此前无任何处置动作）。
+     * 仅 FAILED 且非站内信渠道可重试；按 clientMsgId 找 outbox 行回置重投
+     * （payload 只在 outbox，log 行重构不出模板参数）。无 outbox 行 fail-closed 409，
+     * 引导关闭；outbox 已 SENT 说明实际已送达，只修正 log 状态不重复发。
+     * 不加 @Transactional：外部投递在事务外，状态推进走单语句 CAS。
+     */
+    public NotificationDto retryFailed(Long operatorId, Long id) {
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "消息 ID 无效");
+        }
+        return runWithNotificationLogLock(id, () -> {
+            NotificationLog logEntry = logRepository.selectById(id);
+            if (logEntry == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL);
+            }
+            if (!"FAILED".equals(logEntry.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅投递失败的消息可重试，当前状态：" + logEntry.getStatus());
+            }
+            if (IN_APP.equals(logEntry.getChannel())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "站内信无外部投递可重试，请关闭该记录");
+            }
+            String key = logEntry.getClientMsgId();
+            if (key == null || key.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该失败记录无幂等键，无法定位投递队列，请关闭后按业务重新触发");
+            }
+            String outcome = outboxService.manualRetryByKey(key.trim());
+            if ("CLOSED".equals(outcome)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该消息投递已被运营关闭停止，不可重试；请关闭该记录后按业务重新触发");
+            }
+            if ("BUSY".equals(outcome)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该消息正在投递处理中，请稍后刷新查看结果");
+            }
+            if ("NOT_FOUND".equals(outcome)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "投递队列中无此消息（直发路径无 payload 可重放），请关闭该记录后按业务重新触发");
+            }
+            if ("SENT".equals(outcome) || "DISPATCHED".equals(outcome)) {
+                if (logRepository.updateStatusCas(id, "FAILED", "SENT") == 0) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "消息状态已变化，请刷新后重试");
+                }
+                logEntry.setStatus("SENT");
+            }
+            auditService.appendLog(operatorId, "NOTIFY_RETRY", "NOTIFICATION_LOG",
+                    String.valueOf(id), "channel=" + logEntry.getChannel()
+                            + ",template=" + logEntry.getTemplateCode() + ",outcome=" + outcome);
+            log.info("notification retry by={} id={} outcome={}", operatorId, id, outcome);
+            return toDto(logEntry);
+        });
+    }
+
+    /**
+     * 运营关闭投递失败消息（确认不再投递）：先停投 outbox（PENDING/FAILED/DEAD
+     * →CLOSED，与投递同锁串行，高危4），再 FAILED→CLOSED CAS 关 log；只关 log
+     * 会被 outbox 自动重试继续投递。outbox 已 SENT 说明实际已送达，拒绝关闭
+     * 并引导重试修正 log 状态。关闭原因必填进审计（低危：此前可空，事后无从
+     * 追溯为何停投）。已关闭重复调用 409 明示，不静默当成功。
+     */
+    public NotificationDto closeFailed(Long operatorId, Long id, String reason) {
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "消息 ID 无效");
+        }
+        String trimmedReason = reason == null ? "" : reason.trim();
+        if (trimmedReason.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "关闭原因不能为空");
+        }
+        if (trimmedReason.length() > 512) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "关闭原因不能超过 512 字");
+        }
+        return runWithNotificationLogLock(id, () -> {
+            NotificationLog logEntry = logRepository.selectById(id);
+            if (logEntry == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, LITERAL);
+            }
+            if (!"FAILED".equals(logEntry.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "仅投递失败的消息可关闭，当前状态：" + logEntry.getStatus());
+            }
+            String outboxOutcome = "NOT_FOUND";
+            if (!IN_APP.equals(logEntry.getChannel())
+                    && logEntry.getClientMsgId() != null
+                    && !logEntry.getClientMsgId().isBlank()) {
+                outboxOutcome = outboxService.closeByKey(
+                        logEntry.getClientMsgId().trim(), trimmedReason);
+                if ("SENT".equals(outboxOutcome)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该消息实际已送达（投递队列已 SENT），不能关闭；请执行重试修正记录状态");
+                }
+                if ("BUSY".equals(outboxOutcome)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "该消息正在投递处理中，请稍后刷新后再关闭");
+                }
+            }
+            if (logRepository.updateStatusCas(id, "FAILED", "CLOSED") == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "消息状态已变化，请刷新后重试");
+            }
+            logEntry.setStatus("CLOSED");
+            auditService.appendLog(operatorId, "NOTIFY_CLOSE", "NOTIFICATION_LOG",
+                    String.valueOf(id), "channel=" + logEntry.getChannel()
+                            + ",template=" + logEntry.getTemplateCode()
+                            + ",outbox=" + outboxOutcome
+                            + ",reason=" + trimmedReason);
+            log.info("notification closed by={} id={}", operatorId, id);
+            return toDto(logEntry);
+        });
     }
 
     /**

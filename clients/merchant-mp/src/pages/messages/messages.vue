@@ -88,6 +88,7 @@ import OfflineBar from '@/components/OfflineBar.vue';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
 import { setMessagesTabBadge } from '@/utils/todo-badge';
 import { writeAlertsClearHandoff } from '@/utils/alerts-kpi-handoff';
+import { deviceNotificationTarget } from '@/utils/notification-nav';
 import { showError, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { merchantApi, hasPerm } from '@/utils/merchant-api';
@@ -103,6 +104,7 @@ import {
 import {
   buildMessageDayGroups,
   dedupeNotifications,
+  markableMessageItems,
   type MessageRow
 } from '@/utils/message-groups';
 
@@ -282,7 +284,13 @@ function applyEntryQuery(opts?: Record<string, string | undefined>) {
     filter.value = 'all';
     return;
   }
-  if (raw === 'DEVICE' || raw === 'ALERT' || raw === 'ANNOUNCEMENT') {
+  if (
+    raw === 'DEVICE' ||
+    raw === 'ALERT' ||
+    raw === 'ANNOUNCEMENT' ||
+    raw === 'FEEDBACK' ||
+    raw === 'OPS_MANUAL'
+  ) {
     filter.value = 'OTHER';
     return;
   }
@@ -353,6 +361,8 @@ function bizTypeLabel(type?: string) {
   if (t === 'WALLET' || t === 'WITHDRAW') return '钱包';
   if (t === 'DEVICE' || t === 'ALERT') return '告警';
   if (t === 'ANNOUNCEMENT') return '公告';
+  if (t === 'FEEDBACK') return '反馈';
+  if (t === 'OPS_MANUAL') return '平台消息';
   return '';
 }
 
@@ -427,8 +437,10 @@ async function ensureWalletAccess(): Promise<boolean> {
   return true;
 }
 
-async function navigateWallet(_id: string) {
-  if (await ensureWalletAccess()) uni.navigateTo({ url: '/pages/wallet/wallet' });
+async function navigateWallet(id: string) {
+  // 中危 52：带定位键进钱包，命中提现行高亮、未命中明示，不丢键打开全部
+  const query = id ? `?requestNo=${encodeURIComponent(id)}` : '';
+  if (await ensureWalletAccess()) uni.navigateTo({ url: `/pages/wallet/wallet${query}` });
 }
 
 /**
@@ -444,10 +456,23 @@ function navigateDailyIncome(id: string) {
   uni.navigateTo({ url: `/pages/bills/bills${query}` });
 }
 
-function navigateAlerts(_id: string) {
-  // bizId 语义未核实（不猜是柜机号）：至少清掉待办页旧类别/柜机筛选，不让告警被藏空
+function navigateDevice(type: string, id: string) {
+  // DEVICE/ALERT：bizId 即 deviceId（语义核实见 utils/notification-nav），
+  // 直达柜机详情当前记录；无 bizId 的存量通知无定位键，清筛选进待办，
+  // 不拿空键冒充定位。bizId 非可访问柜机时详情页明示错误。
+  const target = deviceNotificationTarget(type, id);
+  if (target.kind === 'device-detail') {
+    uni.navigateTo({ url: target.url });
+    return;
+  }
   writeAlertsClearHandoff();
   uni.switchTab({ url: '/pages/alerts/alerts' });
+}
+
+function navigateFeedback(id: string) {
+  // 中危 52：带 feedbackId 定位到该条反馈，未命中明示，不打开全部冒充定位
+  const query = id ? `?feedbackId=${encodeURIComponent(id)}` : '';
+  uni.navigateTo({ url: `/pages/feedback/feedback${query}` });
 }
 
 function navigateAnnouncement(id: string) {
@@ -471,9 +496,10 @@ const NOTIFICATION_NAVIGATORS: Record<string, (id: string) => void> = {
   FEE_REMINDER: navigateWallet,
   WALLET: navigateWallet,
   WITHDRAW: navigateWallet,
-  DEVICE: navigateAlerts,
-  ALERT: navigateAlerts,
-  ANNOUNCEMENT: navigateAnnouncement
+  DEVICE: (id: string) => navigateDevice('DEVICE', id),
+  ALERT: (id: string) => navigateDevice('ALERT', id),
+  ANNOUNCEMENT: navigateAnnouncement,
+  FEEDBACK: navigateFeedback
 };
 
 function navigateForNotification(type: string, id: string) {
@@ -481,7 +507,7 @@ function navigateForNotification(type: string, id: string) {
 }
 
 let openingRow = false;
-async function onOpenRow(row: MessageRow) {
+async function onOpenRow(row: RowView) {
   // 连点防重：标已读是 await，期间二次点击会重复标已读并重复 navigateTo 叠页
   if (openingRow) return;
   const lead = row.items[0];
@@ -493,8 +519,12 @@ async function onOpenRow(row: MessageRow) {
     if (['FEE_REMINDER', 'WALLET', 'WITHDRAW'].includes(type)) {
       if (!(await ensureWalletAccess())) return;
     }
-    // 聚合行里的每一条都标记已读（否则未读圆点会一直挂着）；跳转按最新一条
-    const marked = await Promise.all(row.items.map((m) => markNotificationReadIfNeeded(m)));
+    // 中危 52：只标正文真正展示出来的条目；折叠的「另有 N 条」没看过，
+    // 一并标已读是误标。日结行只展示一行摘要，按 1 条正文计。跳转按最新一条。
+    const visibleCount = row.dailyText ? 1 : visibleBodies(row).length;
+    const marked = await Promise.all(
+      markableMessageItems(row, visibleCount).map((m) => markNotificationReadIfNeeded(m))
+    );
     const markedCount = marked.filter(Boolean).length;
     if (markedCount > 0 && serverUnreadCount.value != null) {
       serverUnreadCount.value = Math.max(0, serverUnreadCount.value - markedCount);

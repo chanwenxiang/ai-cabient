@@ -120,4 +120,21 @@ public class DeviceController {
         Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
         return ApiResponse.ok(deviceFaultReportService.report(userId, deviceId, body));
     }
+
+    /** V666 消费者查本人报修进度（状态/处理结果）。 */
+    @GetMapping("/fault-reports/mine")
+    public ApiResponse<List<DeviceFaultReportService.FaultReportView>> myFaultReports(
+            HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(deviceFaultReportService.listMine(userId));
+    }
+
+    // authz: self-service —— userId 只取登录态 ATTR_USER_ID；仅可撤回本人待处理报修
+    // （归属/状态/CAS 校验在 DeviceFaultReportService.withdrawMine，落审计）
+    @PostMapping("/fault-reports/{reportId}/withdraw")
+    public ApiResponse<DeviceFaultReportService.FaultReportView> withdrawFaultReport(
+            HttpServletRequest request, @PathVariable Long reportId) {
+        Long userId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(deviceFaultReportService.withdrawMine(userId, reportId));
+    }
 }

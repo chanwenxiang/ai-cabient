@@ -253,11 +253,21 @@ public class UserFeedbackService {
             feedbackMessageRepository.save(message);
             messageId = message.getMessageId();
         }
+        String fromStatus = item.getStatus();
         item.setReply(reply);
         item.setHandlerId(operatorId);
         item.setStatus("HANDLED");
         item.setHandledAt(Instant.now());
         UserFeedback saved = repository.save(item);
+        // 回复即状态变更（PENDING/REPLIED→HANDLED，HANDLED 追加）：此前回复成功、
+        // 用户端可见却无审计，无法回答谁何时回复。审计与删除/撤回/评价同规范：
+        // 只记类型、状态迁移、回复长度与消息号，不落回复全文（审计表全员可读）。
+        auditService.appendLog(operatorId, "USER_FEEDBACK_REPLY", "USER_FEEDBACK",
+                String.valueOf(feedbackId),
+                "type=" + saved.getFeedbackType()
+                        + ",from=" + fromStatus + ",to=HANDLED"
+                        + ",replyLength=" + reply.length()
+                        + ",messageId=" + messageId);
         UserFeedbackDto dto = toDtoWithMessages(saved, false);
         if (notificationService != null && saved.getUserId() != null) {
             // 通知必须在回复事务提交后发：notifyConsumerDirectInApp 是 REQUIRED
@@ -406,6 +416,85 @@ public class UserFeedbackService {
             UserFeedback saved = repository.save(item);
             auditService.appendLog(userId, "USER_FEEDBACK_RATING", "USER_FEEDBACK",
                     String.valueOf(feedbackId), "satisfactionRating=" + rating);
+            return toDtoWithMessages(saved, true);
+        });
+    }
+
+    /**
+     * 消费者追问（2026-12-30 残留闭环）：运营回复后此前只能评价、不能继续问，
+     * 问题没解决只能新开一条反馈丢上下文。仅本人、仅已回复（HANDLED/REPLIED）
+     * 可追问：追加 USER 消息（与运营回复同一消息串），状态回 PENDING 重新进
+     * 待处理队列并按类型重置 SLA，handledAt 清空（旧处理时间不冒充本轮进度）；
+     * reply 列保留最新运营回复兼容展示。已撤回/已关闭/未知状态拒绝（fail-closed），
+     * 待处理时补充请等回复后再追问，避免消息串与状态机分叉。满意度评价保留，
+     * 追问后不可重复评价（rateMine 只评一次口径不变）。
+     */
+    @Transactional
+    public UserFeedbackDto followUpMine(Long userId, Long feedbackId, String content) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (feedbackId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "feedbackId required");
+        }
+        String text = content == null ? "" : content.trim();
+        if (text.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "追问内容不能为空");
+        }
+        if (text.length() > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "追问内容不能超过 1000 字");
+        }
+        return runWithFeedbackLock(feedbackId, () -> {
+            UserFeedback item = repository.findByIdForUpdate(feedbackId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "反馈不存在"));
+            if (!userId.equals(item.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权追问他人的反馈");
+            }
+            if (!"HANDLED".equals(item.getStatus()) && !"REPLIED".equals(item.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "PENDING".equals(item.getStatus())
+                                ? "反馈待处理中，客服回复后可继续追问"
+                                : "该反馈当前状态不可追问（当前 " + item.getStatus() + "）");
+            }
+            if (feedbackMessageRepository == null) {
+                // 消息仓未注入时追问无处落库，宁可明确失败也不假报已提交
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "追问服务暂不可用，请稍后重试");
+            }
+            // 历史反馈只有 reply 列、无消息行：追问前先回填旧回复（同 doReply 口径），
+            // 否则消息串非空后旧回复在消费者/运营页消失。
+            if (item.getReply() != null && !item.getReply().isBlank()
+                    && feedbackMessageRepository.findByFeedbackIdOrderByCreatedAtAsc(feedbackId).isEmpty()) {
+                UserFeedbackMessage legacy = new UserFeedbackMessage();
+                legacy.setFeedbackId(feedbackId);
+                legacy.setAuthorType("PLATFORM");
+                legacy.setAuthorId(item.getHandlerId());
+                legacy.setBody(item.getReply());
+                feedbackMessageRepository.save(legacy);
+            }
+            UserFeedbackMessage message = new UserFeedbackMessage();
+            message.setFeedbackId(feedbackId);
+            message.setAuthorType("USER");
+            message.setAuthorId(userId);
+            message.setBody(text);
+            feedbackMessageRepository.save(message);
+            String fromStatus = item.getStatus();
+            item.setStatus("PENDING");
+            item.setSlaDueAt(Instant.now().plus(
+                    CustomerServicePolicy.feedbackSlaHours(item.getFeedbackType()),
+                    java.time.temporal.ChronoUnit.HOURS));
+            item.setHandledAt(null);
+            UserFeedback saved = repository.save(item);
+            // updateById 忽略 null 列，handled_at 清列须 wrapper 显式 set(null)
+            repository.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers
+                    .<UserFeedback>lambdaUpdate()
+                    .eq(UserFeedback::getFeedbackId, feedbackId)
+                    .set(UserFeedback::getHandledAt, null));
+            auditService.appendLog(userId, "USER_FEEDBACK_FOLLOW_UP", "USER_FEEDBACK",
+                    String.valueOf(feedbackId),
+                    "type=" + saved.getFeedbackType() + ",from=" + fromStatus
+                            + ",to=PENDING,contentLength=" + text.length()
+                            + ",messageId=" + message.getMessageId());
             return toDtoWithMessages(saved, true);
         });
     }

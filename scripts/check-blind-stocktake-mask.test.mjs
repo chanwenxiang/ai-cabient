@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FILES, problemsInSources } from './check-blind-stocktake-mask.mjs';
+import { FILES, maskStrings, problemsInSources } from './check-blind-stocktake-mask.mjs';
 
 const TAG = '[check-blind-stocktake-mask.test]';
 let checks = 0;
@@ -103,6 +103,17 @@ const mutations = [
     /doUpdateLine/
   ],
   [
+    'IN_PROGRESS 只藏字符串凑数（子串假绿）',
+    {
+      ...GOOD,
+      service: GOOD.service.replace(
+        'STATUS_IN_PROGRESS.equals(st.getStatus())',
+        '"IN_PROGRESS".equals(st.getMode())'
+      )
+    },
+    /IN_PROGRESS/
+  ],
+  [
     'DTO bookQty 退回 int',
     { ...GOOD, dto: GOOD.dto.replace('Integer bookQty', 'int bookQty') },
     /StocktakeDto\.bookQty/
@@ -111,6 +122,33 @@ const mutations = [
     '行 DTO diffQty 退回 int',
     { ...GOOD, lineDto: GOOD.lineDto.replace('Integer diffQty', 'int diffQty') },
     /StocktakeLineDto\.diffQty/
+  ],
+  [
+    'blindHidden 判定取反（2026-12-30 语义补）',
+    { ...GOOD, service: GOOD.service.replace('return "BLIND".equals', 'return !"BLIND".equals') },
+    /取反|恒假/
+  ],
+  [
+    'blindHidden 恒假（&& false）',
+    {
+      ...GOOD,
+      service: GOOD.service.replace(
+        '|| STATUS_IN_PROGRESS.equals(st.getStatus()));',
+        '|| STATUS_IN_PROGRESS.equals(st.getStatus())) && false;'
+      )
+    },
+    /取反|恒假/
+  ],
+  [
+    'toDto 中途 hidden=false 解除掩码',
+    {
+      ...GOOD,
+      service: GOOD.service.replace(
+        'boolean hidden = blindHidden(st);',
+        'boolean hidden = blindHidden(st); hidden = false;'
+      )
+    },
+    /hidden 重置为 false/
   ]
 ];
 for (const [name, mutated, expect] of mutations) {
@@ -130,5 +168,17 @@ for (const [k, rel] of Object.entries(FILES)) {
   assert(real[k].length > 200, `真实 ${rel} 过小（扫描面塌陷）`);
 }
 assert(problemsInSources(real).length === 0, `真实仓面应绿：${problemsInSources(real).join('；')}`);
+
+// 2026-12-30 收紧回归：maskStrings 只保留 "BLIND" 字面量；字符串里的伪判词不得满足判据
+{
+  assert(maskStrings('"BLIND" + "DRAFT"').includes('"BLIND"'), 'maskStrings 必须保留 BLIND 字面量');
+  assert(!maskStrings('"DRAFT"').includes('DRAFT'), 'maskStrings 必须抹掉其余字符串内容');
+  const strFake = { ...GOOD, dto: GOOD.dto.replace('Integer bookQty', '"Integer bookQty"') };
+  assert(strFake.dto !== GOOD.dto, 'DTO 字符串伪字段注入必须真生效');
+  assert(
+    problemsInSources(strFake).some((p) => p.includes('StocktakeDto.bookQty')),
+    '字符串里的 Integer bookQty 不得满足可空性判据（必须判红）'
+  );
+}
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

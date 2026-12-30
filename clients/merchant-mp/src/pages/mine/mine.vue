@@ -217,9 +217,40 @@
       </view>
     </view>
 
-    <!-- CB-018④：在线客服触点（热线来自 merchant.service_phone，未配置时整组不渲染） -->
-    <view v-if="supportPhone" class="section-label">帮助与客服</view>
-    <view v-if="supportPhone" class="menu-list">
+    <view class="menu-list">
+      <view role="button" class="menu-cell" aria-label="自助服务" @click="goSelfService">
+        <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">自助服务</text>
+          <text class="menu-desc">押金、推广任务、调拨收货、报损、资质与进件</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
+    </view>
+
+    <!-- 账户状态回流：资质/退出/进件此前只有运营后台可见，商户被驳回/冻结时无处看原因 -->
+    <view v-if="accountStatusLines.length" class="section-label">账户状态</view>
+    <view v-if="accountStatusLines.length" class="menu-list">
+      <view v-for="line in accountStatusLines" :key="line.key" class="menu-cell">
+        <view class="menu-text">
+          <text class="menu-title">{{ line.title }}</text>
+          <text class="menu-desc">{{ line.desc }}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- CB-018④：在线客服触点（热线来自 merchant.service_phone，未配置时热线行不渲染；
+         意见反馈入口常驻，不随热线配置消失） -->
+    <view class="section-label">帮助与客服</view>
+    <view class="menu-list">
+      <view role="button" class="menu-cell" aria-label="意见反馈" @click="goFeedback">
+        <image class="menu-icon" :src="menuIcon('notice')" mode="aspectFit" />
+        <view class="menu-text">
+          <text class="menu-title">意见反馈</text>
+          <text class="menu-desc">提交问题或建议，查看运营回复</text>
+        </view>
+        <view class="menu-arrow app-icon app-icon--chevron" aria-hidden="true" />
+      </view>
       <view
         v-if="supportPhone"
         role="button"
@@ -420,6 +451,103 @@ function goGuide() {
   uni.navigateTo({ url: '/pages/guide/guide' });
 }
 
+function goFeedback() {
+  uni.navigateTo({ url: '/pages/feedback/feedback' });
+}
+
+function goSelfService() {
+  uni.navigateTo({ url: '/pages/self-service/self-service' });
+}
+
+// ===== 账户状态回流（资质/退出/进件）=====
+// 只列异常/待处理行：全部正常时整组不渲染，不给正常商户加噪音。
+// 加载失败保持空（不可知不误报正常，也不弹错打扰「我的」页）。
+const accountStatusLines = ref<Array<{ key: string; title: string; desc: string }>>([]);
+
+function channelLabel(channel?: string | null) {
+  const c = String(channel || '').toUpperCase();
+  if (c === 'WECHAT') return '微信';
+  if (c === 'ALIPAY') return '支付宝';
+  if (c === 'PAYSCORE') return '支付分';
+  return c || '支付';
+}
+
+async function loadAccountStatus() {
+  try {
+    const status = await merchantApi.accountStatus();
+    const lines: Array<{ key: string; title: string; desc: string }> = [];
+    for (const m of status?.merchants || []) {
+      const name = m.merchantName || m.merchantId;
+      const qual = String(m.qualificationStatus || '').toUpperCase();
+      if (qual === 'REJECTED') {
+        lines.push({
+          key: `qual-${m.merchantId}`,
+          title: `${name} · 资质审核已驳回`,
+          desc: m.qualificationRejectReason
+            ? `驳回原因：${m.qualificationRejectReason}。补齐资料后请联系运营复审`
+            : '请联系运营确认驳回原因并补齐资料'
+        });
+      } else if (qual && qual !== 'APPROVED') {
+        lines.push({
+          key: `qual-${m.merchantId}`,
+          title: `${name} · 资质审核待通过`,
+          desc: m.qualificationGraceUntil
+            ? `宽限期至 ${String(m.qualificationGraceUntil).slice(0, 10)}，逾期未通过将影响提现`
+            : '审核通过前可能影响提现，请联系运营确认进度'
+        });
+      }
+      const exit = String(m.exitStatus || '').toUpperCase();
+      if (exit && exit !== 'NONE') {
+        const exitLabel =
+          exit === 'EXIT_FROZEN'
+            ? '退出冻结中（已停止新开门）'
+            : exit === 'EXIT_OBSERVING'
+              ? '退出观察期'
+              : exit === 'EXIT_SETTLED'
+                ? '退出已结算'
+                : exit === 'EXIT_COMPLETED'
+                  ? '退出已完成'
+                  : '退出处理中';
+        lines.push({
+          key: `exit-${m.merchantId}`,
+          title: `${name} · ${exitLabel}`,
+          desc: m.exitObservationEndsAt
+            ? `观察期至 ${String(m.exitObservationEndsAt).slice(0, 10)}，结算进度请联系运营确认`
+            : '结算进度请联系运营确认'
+        });
+      } else if (String(m.merchantStatus || '').toUpperCase() === 'INACTIVE') {
+        lines.push({
+          key: `inactive-${m.merchantId}`,
+          title: `${name} · 商户已停用`,
+          desc: '柜机已停止新开门，如有疑问请联系运营'
+        });
+      }
+    }
+    for (const o of status?.onboarding || []) {
+      const s = String(o.status || '').toUpperCase();
+      if (s === 'ACTIVE') continue;
+      const name = o.merchantName || o.merchantId;
+      const label =
+        s === 'REJECTED'
+          ? '进件已驳回'
+          : s === 'SUBMITTED'
+            ? '进件待审核'
+            : s === 'DRAFT'
+              ? '进件资料待提交'
+              : '进件处理中';
+      lines.push({
+        key: `onboard-${o.merchantId}-${o.channel || ''}`,
+        title: `${name} · ${channelLabel(o.channel)}${label}`,
+        desc:
+          s === 'REJECTED' && o.rejectReason ? `驳回原因：${o.rejectReason}` : '进度请联系运营确认'
+      });
+    }
+    accountStatusLines.value = lines;
+  } catch {
+    // 不可知保持上次结果，不清空成「一切正常」
+  }
+}
+
 // ===== CB-050 扩展：切换组织 =====
 const orgSheetVisible = ref(false);
 const orgs = ref<Array<{ merchantId: string; merchantName: string }>>([]);
@@ -513,6 +641,7 @@ async function loadMine() {
   phone.value = profile?.phoneNumber || '';
   loadSupportContacts();
   void refreshMessageUnread();
+  void loadAccountStatus();
   if (meOk) loadOrgContext();
 }
 

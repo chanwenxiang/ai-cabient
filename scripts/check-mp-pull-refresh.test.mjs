@@ -7,15 +7,17 @@
  * 不往真实树写探针；收尾断言门禁脚本逐字节未变并清理沙箱。
  */
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-mp-pull-refresh.test]';
 const GATE = 'scripts/check-mp-pull-refresh.mjs';
-const SANDBOX = join(ROOT, '.tmp', `gate-selftest-mp-pull-${process.pid}`);
+let SANDBOX = '';
+const createdDirs = [];
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -36,7 +38,8 @@ ${extra}
 `;
 
 function writeFixture({ merchantMe = {}, consumerIndex = {} } = {}) {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('gate-selftest-mp-pull', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
   mkdirSync(join(SANDBOX, 'scripts'), { recursive: true });
   cpSync(join(ROOT, GATE), join(SANDBOX, GATE));
 
@@ -153,7 +156,7 @@ onPullDownRefresh(() => {});
     .digest('hex');
   check('门禁源码未被测试改写', gateAfter === gateBefore);
 } finally {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 if (failures > 0) {

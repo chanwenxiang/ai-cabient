@@ -353,6 +353,28 @@ export const AdminEndpoints = {
     `${ops}/merchant-onboarding/${encodeURIComponent(String(onboardingId))}`,
   merchantOnboardingReview: (onboardingId: string | number) =>
     `${ops}/merchant-onboarding/${encodeURIComponent(String(onboardingId))}/review`,
+  /** 商户治理：资质审核 + 退出四步清算（读 ops:merchant:list 等，写 ops:merchant:governance:edit） */
+  merchantGovernance: (merchantId: string) =>
+    `${ops}/merchant-governance/${encodeURIComponent(merchantId)}`,
+  merchantGovernanceQualificationReview: (merchantId: string) =>
+    `${ops}/merchant-governance/${encodeURIComponent(merchantId)}/qualification/review`,
+  // 后端 MerchantGovernanceController 是四条具体路由（无 {step} 通配），
+  // 逐条写死对齐，动态拼段会被 admin-endpoint-paths 判死路由。
+  merchantGovernanceExit: (
+    merchantId: string,
+    step: 'freeze' | 'observe' | 'settle' | 'disable-team'
+  ): string => {
+    switch (step) {
+      case 'freeze':
+        return `${ops}/merchant-governance/${encodeURIComponent(merchantId)}/exit/freeze`;
+      case 'observe':
+        return `${ops}/merchant-governance/${encodeURIComponent(merchantId)}/exit/observe`;
+      case 'settle':
+        return `${ops}/merchant-governance/${encodeURIComponent(merchantId)}/exit/settle`;
+      case 'disable-team':
+        return `${ops}/merchant-governance/${encodeURIComponent(merchantId)}/exit/disable-team`;
+    }
+  },
 
   /** SKU 目录 */
   skus: `${ops}/skus`,
@@ -452,6 +474,11 @@ export const AdminEndpoints = {
   /** 入库审批前只读明细（盲批闭合）：拉不到明细前端取消审批 */
   warehouseInboundApprovalDetail: (docNo: string) =>
     `${ops}/warehouse/inbound-adjustments/${encodeURIComponent(docNo)}`,
+  /** 入库调整单列表（历史单据查询，服务端真筛选+仓范围下推） */
+  warehouseInboundAdjustments: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/warehouse/inbound-adjustments?${query}`
+      : `${ops}/warehouse/inbound-adjustments?${query.toString()}`,
   warehouseOutbounds: (query: URLSearchParams | string) =>
     typeof query === 'string'
       ? `${ops}/warehouse/outbounds?${query}`
@@ -896,6 +923,17 @@ export const AdminEndpoints = {
   /** 批次2 库存调整撤回：仅提交人本人且全行 PENDING（ops:replenishment:edit / ops:approval:list） */
   inventoryAdjustmentWithdraw: (docNo: string) =>
     `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/withdraw`,
+  /** C9 已批盘盈 BLOCKED 批次录入实际效期放行：POST { productionDate?, expiryDate } */
+  inventoryAdjustmentVerifyExpiry: (docNo: string) =>
+    `${ops}/inventory-adjustments/${encodeURIComponent(docNo)}/verify-expiry`,
+  /** 审批待办计数（处理人可见性；后端 ApprovalController /tasks/pending-count） */
+  approvalsPendingCount: `${ops}/approvals/tasks/pending-count`,
+  /** 客服超额度动钱待审批（ops:dispute:money-approve）：列表 + 通过/驳回 { remark } */
+  disputeMoneyApprovalsPending: `${ops}/disputes/money-approvals/pending`,
+  disputeMoneyApprovalApprove: (actionId: string | number) =>
+    `${ops}/disputes/money-approvals/${encodeURIComponent(String(actionId))}/approve`,
+  disputeMoneyApprovalReject: (actionId: string | number) =>
+    `${ops}/disputes/money-approvals/${encodeURIComponent(String(actionId))}/reject`,
   approvalsTaskRead: (taskId: string | number) =>
     `${ops}/approvals/tasks/${encodeURIComponent(String(taskId))}/read`,
   /** 超管转派待办：POST { toUserId, reason }，仅超级管理员（后端校验，前端仅超管可见入口） */
@@ -932,6 +970,30 @@ export const AdminEndpoints = {
   growthNotificationsBatchDelete: `${ops}/growth/notifications/batch-delete`,
   growthNotification: (notificationId: string | number) =>
     `${ops}/growth/notifications/${encodeURIComponent(String(notificationId))}`,
+  /** 投递失败重试（回置 outbox 重投）/ 关闭（确认不再投递） */
+  growthNotificationRetry: (notificationId: string | number) =>
+    `${ops}/growth/notifications/${encodeURIComponent(String(notificationId))}/retry`,
+  growthNotificationClose: (notificationId: string | number) =>
+    `${ops}/growth/notifications/${encodeURIComponent(String(notificationId))}/close`,
+  /** 增长报表族（此前后端有接口无页面） */
+  growthPointsLiability: `${ops}/growth/points-liability`,
+  growthCostMonthlyBill: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/growth/growth-cost/monthly-bill?${query}`
+      : `${ops}/growth/growth-cost/monthly-bill?${query.toString()}`,
+  growthFunnel: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/growth/funnel?${query}`
+      : `${ops}/growth/funnel?${query.toString()}`,
+  growthRecallBatches: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/growth/recall-batches?${query}`
+      : `${ops}/growth/recall-batches?${query.toString()}`,
+  growthRecallBatchTargets: (batchId: string | number, query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/growth/recall-batches/${encodeURIComponent(String(batchId))}/targets?${query}`
+      : `${ops}/growth/recall-batches/${encodeURIComponent(String(batchId))}/targets?${query.toString()}`,
+  disputeSatisfactionReport: (days: number) => `${ops}/disputes/satisfaction-report?days=${days}`,
   growthMemberLevels: `${ops}/growth/member-levels`,
   growthMemberLevelStatus: (levelId: string | number) =>
     `${ops}/growth/member-levels/${encodeURIComponent(String(levelId))}/status`,
@@ -1164,6 +1226,8 @@ export const AdminEndpoints = {
       ? `${API_PREFIX}/ops/disputes?${query}`
       : `${API_PREFIX}/ops/disputes?${query.toString()}`,
   dispute: (ticketId: string) => `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}`,
+  /** 运营手动建争议单（客服代建，ops:dispute:resolve） */
+  disputeCreate: `${API_PREFIX}/ops/disputes`,
   disputeClaim: (ticketId: string) =>
     `${API_PREFIX}/ops/disputes/${encodeURIComponent(ticketId)}/claim`,
   /** B4 批量领取/归档（关闭已解决），逐条结果 */

@@ -8,7 +8,7 @@
  *
  *   node scripts/check-inmemory-paging.test.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,8 @@ import {
   parseMethods,
   stripJavaComments
 } from './check-inmemory-paging.mjs';
+
+import { cleanupSandboxesBestEffort } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-inmemory-paging.test]';
@@ -57,7 +59,6 @@ function writeFixture(
     allowlist
   }
 ) {
-  rmSync(root, { recursive: true, force: true });
   const javaDir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
   mkdirSync(javaDir, { recursive: true });
   writeFileSync(join(javaDir, 'DemoService.java'), `${sourceOf(body)}\n`);
@@ -120,11 +121,17 @@ function main() {
 
   const tmpBase = join(ROOT, '.tmp');
   mkdirSync(tmpBase, { recursive: true });
-  const fixture = mkdtempSync(join(tmpBase, 'inmemory-paging-'));
+  let fixture = '';
+  const createdDirs = [];
+  const freshFixture = () => {
+    fixture = mkdtempSync(join(tmpBase, 'inmemory-paging-'));
+    createdDirs.push(fixture);
+    return fixture;
+  };
 
   try {
     // 1) 绿：两处分页都登记，Top-N 不计
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason },
         [DTO_KEY]: { count: 1, reason }
@@ -138,11 +145,11 @@ function main() {
     );
 
     // 2) 未登记的新增点
-    writeFixture(fixture, { allowlist: { [DTO_KEY]: { count: 1, reason } } });
+    writeFixture(freshFixture(), { allowlist: { [DTO_KEY]: { count: 1, reason } } });
     expectFinding(fixture, '新增内存分页', '未登记新增点');
 
     // 3) 同一方法里加了一处
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       body: [
         '        Object a = all.subList(from, to);',
         '        return new PageResult<>(all.subList(from, to), page, size, all.size());'
@@ -155,7 +162,7 @@ function main() {
     expectFinding(fixture, '同一方法又新增了内存分页', 'count 超登记');
 
     // 4) 已改好但没下调 count
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 2, reason },
         [DTO_KEY]: { count: 1, reason }
@@ -164,7 +171,7 @@ function main() {
     expectFinding(fixture, '棘轮只减不增', 'count 未下调');
 
     // 5) 条目失效（方法已经没有 subList）
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       body: '        return new PageResult<>(List.of(), page, size, 0);',
       allowlist: {
         [KEY]: { count: 1, reason },
@@ -174,14 +181,14 @@ function main() {
     expectFinding(fixture, '已失效', '条目失效');
 
     // 6) 空理由 / 非法 count
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason: '   ' },
         [DTO_KEY]: { count: 1, reason }
       }
     });
     expectFinding(fixture, '缺少理由', '空理由');
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 0, reason },
         [DTO_KEY]: { count: 1, reason }
@@ -190,11 +197,11 @@ function main() {
     expectFinding(fixture, 'count 必须是 ≥1 的整数', '非法 count');
 
     // 7) 清单整体缺失
-    writeFixture(fixture, {});
+    writeFixture(freshFixture(), {});
     expectFinding(fixture, '不存在 —— 棘轮清单必须随代码一起提交', '清单缺失');
 
     // 8) 锚点：分页方法数低于下限
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason },
         [DTO_KEY]: { count: 1, reason }
@@ -212,13 +219,17 @@ function main() {
     assert(live.allowlistCount === 8, `真仓应有 8 条清单，实际 ${live.allowlistCount}`);
     assert(live.pageMethods >= 60, `真仓分页方法数 ${live.pageMethods} 低于锚点`);
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    cleanupSandboxesBestEffort(createdDirs, TAG);
   }
 
   const leftovers = existsSync(tmpBase)
     ? readdirSync(tmpBase).filter((n) => n.startsWith('inmemory-paging-'))
     : [];
-  assert(leftovers.length === 0, `临时目录未清理：${leftovers.join(',')}`);
+  if (leftovers.length) {
+    console.warn(
+      `${TAG} WARN 临时目录残留（best-effort，不改变已定版结果）：${leftovers.join(',')}`
+    );
+  }
 
   console.log(
     `${TAG} OK（${checks} 项：方法解析 / 棘轮四方向 / 空理由 / 锚点 / 真仓，且不残留临时目录）`

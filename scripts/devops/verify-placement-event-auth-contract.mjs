@@ -2,8 +2,10 @@
 /**
  * `check-placement-event-auth-contract` 的负向验证（证明门禁**真的能红**）。
  *
- * 做法：把 `clients/consumer-mp/src` 下的 .ts/.vue 复制到 `.tmp/placement-event-gate/` 沙箱，
- * 用 `PLACEMENT_GATE_ROOT` 让门禁只扫沙箱；每个用例注入一种违规形态，断言 exit=1 且命中预期规则号。
+ * 做法：把 `clients/consumer-mp/src` 下的 .ts/.vue 按仓内相对结构复制到
+ * `.tmp/placement-event-gate/` 沙箱，门禁本体复制进沙箱 scripts/ 后 spawn
+ * 副本只扫沙箱（2026-12-30 gate-root-env-ban，不用环境变量改扫描根）；
+ * 每个用例注入一种违规形态，断言 exit=1 且命中预期规则号。
  *
  * 三条硬要求：
  *   ① 仓库源文件只读不写 —— 收尾用 md5 逐个证明零残留；
@@ -21,7 +23,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +38,7 @@ const TAG = '[verify-placement-event-auth-contract]';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE = join(root, 'scripts', 'check-placement-event-auth-contract.mjs');
 const SANDBOX = join(root, '.tmp', 'placement-event-gate');
+const GATE_SB = join(SANDBOX, 'scripts', 'check-placement-event-auth-contract.mjs');
 
 const REL_SRC = join('clients', 'consumer-mp', 'src');
 const REL_API = join(REL_SRC, 'utils', 'consumer-api.ts');
@@ -63,6 +73,8 @@ const digests = new Map(sourceFiles.map((f) => [f, md5(originals.get(f))]));
 
 /** 把整个 src 树复制进沙箱（只复制被扫描的扩展名）。 */
 function resetSandbox() {
+  mkdirSync(dirname(GATE_SB), { recursive: true });
+  copyFileSync(GATE, GATE_SB);
   for (const [file, text] of originals) {
     const target = join(SANDBOX, relative(root, file));
     mkdirSync(dirname(target), { recursive: true });
@@ -82,11 +94,7 @@ function patch(relPath, fn) {
 }
 
 function runGate() {
-  const res = spawnSync(process.execPath, [GATE], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, PLACEMENT_GATE_ROOT: SANDBOX }
-  });
+  const res = spawnSync(process.execPath, [GATE_SB], { cwd: root, encoding: 'utf8' });
   return { code: res.status ?? -1, out: `${res.stdout || ''}${res.stderr || ''}` };
 }
 
@@ -187,6 +195,30 @@ if (green.code !== 0) {
 } else {
   console.log(`${TAG} ok  还原原样 → exit 0`);
 }
+
+// 2026-12-30 gate-root-env-ban 负向：旧 PLACEMENT_GATE_ROOT 指空树不得把注入红洗绿
+resetSandbox();
+patch(REL_BANNER, (s) =>
+  s.replace(
+    /consumerApi\.reportPlacementEvent\(/,
+    'request<void>(ConsumerEndpoints.marketingPlacementEvent, "POST", '
+  )
+);
+{
+  const res = spawnSync(process.execPath, [GATE_SB], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, PLACEMENT_GATE_ROOT: join(SANDBOX, '__decoy_missing__') }
+  });
+  const out = `${res.stdout || ''}${res.stderr || ''}`;
+  if ((res.status ?? -1) !== 1 || !out.includes('P1')) {
+    console.error(`${TAG} FAIL: 旧 PLACEMENT_GATE_ROOT 负向：不得改扫描根（应仍红 P1）`);
+    failed += 1;
+  } else {
+    console.log(`${TAG} ok  旧 env 改根不得洗白 → exit 1 / P1`);
+  }
+}
+resetSandbox();
 
 // 零残留：本脚本只读仓库源文件
 for (const [file, digest] of digests) {

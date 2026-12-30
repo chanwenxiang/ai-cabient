@@ -28,6 +28,7 @@
         </template>
         <CrudTable
           :table="summaryCrud"
+          pref-key="summary"
           row-key="action"
           empty-text="时间窗内无敏感操作"
           :show-refresh="false"
@@ -112,6 +113,7 @@
       <div class="table-scroll-inner">
         <CrudTable
           :table="crud"
+          pref-key="logs"
           row-key="logId"
           selectable
           empty-text="暂无审计日志"

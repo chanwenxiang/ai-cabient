@@ -536,7 +536,8 @@ class DeviceRentalServiceTest {
     void dailyCheck_overdueBill_locksDevice() {
         DeviceInfo device = rentalDevice("D1", 30_000L);
         when(deviceMapper.selectList(any())).thenReturn(List.of(device));
-        when(deviceMapper.findById("D1")).thenReturn(Optional.of(device));
+        // 欠租柜机改批量点查（禁逐台 findById N+1）
+        when(deviceMapper.selectBatchIds(List.of("D1"))).thenReturn(List.of(device));
         when(billMapper.countNonVoidByDeviceAndMonth("D1", "2026-10")).thenReturn(1L);
         DeviceRentalBill unpaid = new DeviceRentalBill();
         unpaid.setBillId(7L);
@@ -588,7 +589,7 @@ class DeviceRentalServiceTest {
         DeviceInfo device = rentalDevice("D1", 30_000L);
         device.setSalesLocked(true);
         when(deviceMapper.selectList(any())).thenReturn(List.of(device));
-        when(deviceMapper.findById("D1")).thenReturn(Optional.of(device));
+        when(deviceMapper.selectBatchIds(List.of("D1"))).thenReturn(List.of(device));
         when(billMapper.countNonVoidByDeviceAndMonth("D1", "2026-10")).thenReturn(1L);
         DeviceRentalBill unpaid = new DeviceRentalBill();
         unpaid.setBillId(7L);

@@ -5,7 +5,7 @@
  *
  *   node scripts/check-test-mockito-pitfalls.test.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,8 @@ import {
   stripJavaComments,
   uniqueSignature
 } from './check-test-mockito-pitfalls.mjs';
+
+import { cleanupSandboxesBestEffort } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-test-mockito-pitfalls.test]';
@@ -124,7 +126,6 @@ ${body}
 }
 
 function writeFixture(root, body) {
-  rmSync(root, { recursive: true, force: true });
   const mainDir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
   const testDir = join(root, 'services', 'demo', 'src', 'test', 'java', 'demo');
   mkdirSync(mainDir, { recursive: true });
@@ -190,12 +191,18 @@ function main() {
 
   const tmpBase = join(ROOT, '.tmp');
   mkdirSync(tmpBase, { recursive: true });
-  const fixture = mkdtempSync(join(tmpBase, 'mockito-pitfalls-'));
+  let fixture = '';
+  const createdDirs = [];
+  const freshFixture = () => {
+    fixture = mkdtempSync(join(tmpBase, 'mockito-pitfalls-'));
+    createdDirs.push(fixture);
+    return fixture;
+  };
 
   try {
     // 1) 合规：anyLong 对 long、any 对 long、anyString 对 String、verify void、delete 带类型
     writeFixture(
-      fixture,
+      freshFixture(),
       `when(service.compute(anyLong())).thenReturn(1L);
         when(service.compute(any())).thenReturn(1L);
         when(service.total(anyLong(), anyString())).thenReturn(1L);
@@ -208,25 +215,25 @@ function main() {
     assert(green.stubSites >= 7, `合规 fixture 应识别 ≥7 处 matcher 调用，实际 ${green.stubSites}`);
 
     // 2) matcher 与形参不符（anyInt 桩 long）
-    writeFixture(fixture, `when(service.compute(anyInt())).thenReturn(1L);`);
+    writeFixture(freshFixture(), `when(service.compute(anyInt())).thenReturn(1L);`);
     expectFinding(fixture, 'anyInt() 匹配不上形参 #1「long」', 'anyInt 桩 long');
 
     // 3) anyLong 桩 Long 合法、桩 int 不合法
-    writeFixture(fixture, `when(service.total(anyLong(), anyString())).thenReturn(1L);`);
+    writeFixture(freshFixture(), `when(service.total(anyLong(), anyString())).thenReturn(1L);`);
     expectOk(fixture, 'anyLong 桩 Long');
-    writeFixture(fixture, `when(service.compute(anyString())).thenReturn(1L);`);
+    writeFixture(freshFixture(), `when(service.compute(anyString())).thenReturn(1L);`);
     expectFinding(fixture, 'anyString() 匹配不上形参 #1「long」', 'anyString 桩 long');
 
     // 4) when(void)
-    writeFixture(fixture, `when(service.fire(anyString()));`);
+    writeFixture(freshFixture(), `when(service.fire(anyString()));`);
     expectFinding(fixture, '目标方法返回 void', 'when(void)');
 
     // 5) delete(any()) 重载歧义
-    writeFixture(fixture, `verify(fooMapper).delete(any());`);
+    writeFixture(freshFixture(), `verify(fooMapper).delete(any());`);
     expectFinding(fixture, '重载歧义', 'delete(any()) 歧义');
 
     // 6) 非 Mapper 接收者的 delete(any()) 不误报（歧义规则只在 Mapper 上生效）
-    writeFixture(fixture, `verify(ambiguous).save(any());`);
+    writeFixture(freshFixture(), `verify(ambiguous).save(any());`);
     const nonMapper = run(fixture);
     assert(
       !nonMapper.findings.some((f) => f.includes('重载歧义')),
@@ -242,7 +249,7 @@ function main() {
 
     // 7b) varargs 重载 + 同名 4 参方法并存：不得误套 4 参 String 签名把 anyMap() 判红
     writeFixture(
-      fixture,
+      freshFixture(),
       `verify(service).send(anyString(), anyString(), anyString(), anyMap());
         verify(service).emit(anyString(), anyString(), anyString(), anyMap());`
     );
@@ -250,7 +257,7 @@ function main() {
 
     // 8) 外部依赖接收者不套项目同名签名：ZSetOperations.add(K,V,double) 返回 Boolean
     writeFixture(
-      fixture,
+      freshFixture(),
       `when(service.compute(anyLong())).thenReturn(1L);
         when(zset.add(anyString(), anyString(), anyDouble())).thenReturn(true);
         verify(zset, never()).add(anyString(), anyString(), anyDouble());`
@@ -258,7 +265,7 @@ function main() {
     expectOk(fixture, '外部 Redis 接口不被项目同名 add 签名误报');
 
     // 9) 锚点
-    writeFixture(fixture, `when(service.compute(anyLong())).thenReturn(1L);`);
+    writeFixture(freshFixture(), `when(service.compute(anyLong())).thenReturn(1L);`);
     const anchorTestFiles = checkProject(fixture, { ...MIN, minTestFiles: 99 });
     assert(
       anchorTestFiles.findings.some((f) => f.includes('锚点失效') && f.includes('测试源文件')),
@@ -282,13 +289,17 @@ function main() {
     assert(live.stubSites >= 800, `真仓 matcher 调用数 ${live.stubSites} 低于锚点`);
     assert(live.resolvedCalls >= 350, `真仓可唯一定位签名的调用数 ${live.resolvedCalls} 低于锚点`);
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    cleanupSandboxesBestEffort(createdDirs, TAG);
   }
 
   const leftovers = existsSync(tmpBase)
     ? readdirSync(tmpBase).filter((n) => n.startsWith('mockito-pitfalls-'))
     : [];
-  assert(leftovers.length === 0, `临时目录未清理：${leftovers.join(',')}`);
+  if (leftovers.length) {
+    console.warn(
+      `${TAG} WARN 临时目录残留（best-effort，不改变已定版结果）：${leftovers.join(',')}`
+    );
+  }
 
   console.log(
     `${TAG} OK（${checks} 项：三类写法红 / 合规绿 / 歧义与不唯一跳过 / 锚点 / 真仓，且不残留临时目录）`

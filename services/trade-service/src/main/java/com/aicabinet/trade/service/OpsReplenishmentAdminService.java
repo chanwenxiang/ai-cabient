@@ -147,11 +147,22 @@ public class OpsReplenishmentAdminService {
 
     public ReplenishmentRouteDto createRoute(Long operatorId, ReplenishmentRouteDto body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        if (body != null && body.tasks() != null) {
+            requireAllDeviceAccess(operatorId,
+                    body.tasks().stream().map(ReplenishmentTaskDto::deviceId).toList());
+        }
         return replenishmentService.createRoute(operatorId, body);
+    }
+
+    /** 任务级入口数据范围闸：按任务所属柜机校验，不只靠权限码。 */
+    private void requireTaskAccess(Long operatorId, Long taskId) {
+        merchantScopeService.requireDeviceAccess(operatorId,
+                replenishmentService.getTaskDto(taskId).deviceId());
     }
 
     public ReplenishmentTaskDto completeTask(Long operatorId, Long taskId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        requireTaskAccess(operatorId, taskId);
         return replenishmentService.completeTask(operatorId, taskId);
     }
 
@@ -185,16 +196,19 @@ public class OpsReplenishmentAdminService {
     public List<ReplenishmentTaskLineDto> submitTaskLines(Long operatorId, Long taskId,
                                                           SubmitReplenishmentLinesRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        requireTaskAccess(operatorId, taskId);
         return replenishmentService.submitTaskLines(operatorId, taskId, body);
     }
 
     public List<ReplenishmentTaskLineDto> listTaskLines(Long operatorId, Long taskId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
+        requireTaskAccess(operatorId, taskId);
         return replenishmentService.listTaskLines(taskId);
     }
 
     public List<DeviceSkuLotDto> listDeviceLots(Long operatorId, String deviceId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
+        merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         return replenishmentService.listDeviceLots(deviceId);
     }
 
@@ -217,7 +231,10 @@ public class OpsReplenishmentAdminService {
 
     public PullOffTaskDto ensureExpiryAlert(Long operatorId, String lotId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
-        return replenishmentService.ensurePullOffFromLot(lotId);
+        // 中危22：此前只验权限不验数据范围，范围外运营可对任意柜批次建临期任务
+        // 并改 lot 状态；下推范围集合到批次层在状态变更前校验 lot.deviceId。
+        return replenishmentService.ensurePullOffFromLot(lotId,
+                merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
     public ReplenishmentRouteDto createTaskFromExpiry(Long operatorId, Long pullOffTaskId,
@@ -254,7 +271,13 @@ public class OpsReplenishmentAdminService {
             return;
         }
         for (String deviceId : deviceIds) {
-            merchantScopeService.requireDeviceFilter(operatorId, deviceId);
+            // 中危：批量清单里的空 deviceId 不得靠 requireDeviceFilter 空跳过放行——
+            // 下游会建出无柜机任务/路线。空值明确 400（单值入口空参由下游必填校验兜底）。
+            if (deviceId == null || deviceId.isBlank()) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST, "deviceId 必填");
+            }
+            merchantScopeService.requireDeviceAccess(operatorId, deviceId.trim());
         }
     }
 
@@ -265,11 +288,13 @@ public class OpsReplenishmentAdminService {
 
     public List<ReplenishmentSuggestDto> replenishmentSuggest(Long operatorId, String deviceId) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_LIST);
+        merchantScopeService.requireDeviceAccess(operatorId, deviceId);
         return replenishmentService.suggestForDevice(deviceId);
     }
 
     public ReplenishmentTaskDto checkInTask(Long operatorId, Long taskId, ReplenishmentCheckInRequest body) {
         permissionService.requirePermission(operatorId, PERM_OPS_REPLENISHMENT_EDIT);
+        requireTaskAccess(operatorId, taskId);
         return replenishmentService.checkInTask(operatorId, taskId, body);
     }
 

@@ -145,8 +145,10 @@ public class AdminGrowthController {
     @GetMapping("/sku-review")
     public ApiResponse<PageResult<SkuDelistReviewDto>> skuReviews(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(skuReviewService.listPage(page, size));
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String status,
+            @RequestParam(name = "q", required = false) String q) {
+        return ApiResponse.ok(skuReviewService.listPage(page, size, status, q));
     }
 
     // 运行诊断会整批写评审行（且定时任务同入口），属写操作：只读 list 码不得触发
@@ -305,6 +307,26 @@ public class AdminGrowthController {
         return ApiResponse.ok(null);
     }
 
+    /** 投递失败重试：回置 outbox 重投（权限同发送）。 */
+    @RequiresPermissions("ops:notify:send")
+    @PostMapping("/notifications/{id}/retry")
+    public ApiResponse<NotificationDto> retryNotification(
+            HttpServletRequest request,
+            @PathVariable Long id) {
+        return ApiResponse.ok(notificationService.retryFailed(operatorId(request), id));
+    }
+
+    /** 投递失败关闭：确认不再投递（权限同编辑），原因可选进审计。 */
+    @RequiresPermissions("ops:notify:edit")
+    @PostMapping("/notifications/{id}/close")
+    public ApiResponse<NotificationDto> closeNotification(
+            HttpServletRequest request,
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> body) {
+        String reason = body == null ? null : body.get("reason");
+        return ApiResponse.ok(notificationService.closeFailed(operatorId(request), id, reason));
+    }
+
     @RequiresPermissions("ops:notify:delete")
     @PostMapping("/notifications/batch-delete")
     public ApiResponse<Map<String, Integer>> batchDeleteNotifications(
@@ -393,6 +415,30 @@ public class AdminGrowthController {
     @GetMapping("/recall-batches/{batchId}")
     public ApiResponse<Map<String, Object>> recallBatch(@PathVariable Long batchId) {
         return ApiResponse.ok(recallExperimentService.batchSummary(batchId));
+    }
+
+    /** 召回批次列表（报表页入口；此前无从知道有哪些批次）。 */
+    @RequiresPermissions("ops:user-analysis:view")
+    @GetMapping("/recall-batches")
+    public ApiResponse<PageResult<Map<String, Object>>> recallBatches(
+            @RequestParam(name = "q", required = false) String q,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ApiResponse.ok(recallExperimentService.listBatches(q, page, size));
+    }
+
+    /** 召回目标明细（治疗/对照/冷却逐人行）。 */
+    @RequiresPermissions("ops:user-analysis:view")
+    @GetMapping("/recall-batches/{batchId}/targets")
+    public ApiResponse<PageResult<Map<String, Object>>> recallBatchTargets(
+            @PathVariable Long batchId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String groupType,
+            @RequestParam(name = "q", required = false) String q,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ApiResponse.ok(recallExperimentService.listTargets(
+                batchId, status, groupType, q, page, size));
     }
 
     private static Long operatorId(HttpServletRequest request) {

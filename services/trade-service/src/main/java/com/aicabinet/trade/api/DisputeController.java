@@ -64,6 +64,26 @@ public class DisputeController {
         return ApiResponse.ok(display().enrichDispute(disputeService.getTicket(operatorId, ticketId)));
     }
 
+    /** 后台手动建单入参：会话号/订单号二选一（都给须同属一笔）。 */
+    public record CreateDisputeRequest(String sessionId, String orderId, String category,
+                                       String reason, String priority) {}
+
+    /** 运营手动创建争议工单（客服代建）：写权限与裁决同码，只读码不可建。 */
+    @RequiresPermissions("ops:dispute:resolve")
+    @PostMapping
+    public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> create(
+            HttpServletRequest request,
+            @RequestBody(required = false) CreateDisputeRequest body) {
+        Long operatorId = (Long) request.getAttribute(AuthInterceptor.ATTR_USER_ID);
+        return ApiResponse.ok(display().enrichDispute(disputeService.createByOperator(
+                operatorId,
+                body == null ? null : body.sessionId(),
+                body == null ? null : body.orderId(),
+                body == null ? null : body.category(),
+                body == null ? null : body.reason(),
+                body == null ? null : body.priority())));
+    }
+
     @RequiresPermissions("ops:dispute:resolve")
     @PostMapping("/{ticketId}/claim")
     public ApiResponse<DisplayEnrichedDtos.DisputeEnriched> claim(

@@ -466,7 +466,8 @@ public class WarehouseService {
         warehouseRepository.findById(wh).orElseThrow(() -> notFound(WAREHOUSE));
         requireManagedOutboundWarehouse(wh);
         requireBin(wh, binId);
-        addWarehouseStock(wh, skuId, batchNo, null, null, qty);
+        addWarehouseStock(wh, skuId, batchNo, null, null, qty,
+                resolveBatchCostCents(wh, skuId, batchNo, qty));
         addBinStock(binId, skuId, batchNo, null, null, qty);
         recordWarehouseMovement(wh, skuId, batchNo,
                 new MovementSpec("PURCHASE_RETURN_VOID", qty, refType, refId, operatorId, binId));
@@ -1116,8 +1117,30 @@ public class WarehouseService {
 
     @Transactional
     public WarehouseOutboundDto createOutboundForRoute(Long routeId, String warehouseId, Long assigneeUserId) {
+        // 中危：路线级锁防并发双建出库单（旧实现无锁 check-then-create，两笔都查不到
+        // 既有单、双双建单双预留）。锁延后到事务完成再释放，避免提交前被第二笔接管
+        // 且看不到未提交的出库单。与 ReplenishmentService 路线锁同 key。
+        String routeLockKey = "replenishment:route:" + routeId;
+        if (!distributedLockService.tryLock(routeLockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "补货路线处理中，请稍后重试");
+        }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(routeLockKey, 60);
+        try {
+            return doCreateOutboundForRoute(routeId, warehouseId, assigneeUserId);
+        } finally {
+            distributedLockService.unlockAfterTransaction(routeLockKey, heartbeat);
+        }
+    }
+
+    private WarehouseOutboundDto doCreateOutboundForRoute(Long routeId, String warehouseId, Long assigneeUserId) {
         clearEmptyDraftOutboundForRoute(routeId);
-        List<ReplenishmentTask> tasks = taskRepository.findByRouteId(routeId);
+        // 中危：终态任务不参与分配——已完成/已取消任务此前也被分货并回写 outbound_id，
+        // 预留被终态任务占住且 generateLines 跳过终态，货悬空。
+        List<ReplenishmentTask> tasks = taskRepository.findByRouteId(routeId).stream()
+                .filter(t -> !"COMPLETED".equals(t.getStatus())
+                        && !STATUS_CANCELLED.equals(t.getStatus()))
+                .toList();
         if (tasks.isEmpty()) {
             throw badRequest("route has no tasks");
         }
@@ -1330,11 +1353,11 @@ public class WarehouseService {
 
     private WarehouseOutboundDto doMarkPicked(Long outboundId) {
         WarehouseOutbound outbound = requireOutboundForUpdate(outboundId);
-        if (SHIPPED.equals(outbound.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "already shipped");
-        }
-        if (STATUS_CANCELLED.equals(outbound.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "出库单已作废，无法拣货");
+        // 中危：整单状态白名单——只挡 SHIPPED/CANCELLED 时未知/终态状态也能被拣成 PICKED。
+        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(outbound.getStatus())
+                && !PICKED.equals(outbound.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单状态不可拣货：" + outbound.getStatus());
         }
         List<WarehouseOutboundLine> lines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
         if (lines.isEmpty()) {
@@ -1379,8 +1402,11 @@ public class WarehouseService {
         if (SHIPPED.equals(outbound.getStatus())) {
             return self.getOutbound(outboundId);
         }
-        if (STATUS_CANCELLED.equals(outbound.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "出库单已作废，无法领货出库");
+        // 中危：发运只接受 PICKED（拣货链 markPicked 落此态）；DRAFT/未知/终态一律拒绝，
+        // 不靠行 picked 标记兜底——行标记可被历史脏数据/部分取消路径污染。
+        if (!PICKED.equals(outbound.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单状态不可领货出库：" + outbound.getStatus());
         }
         List<WarehouseOutboundLine> lines = outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
         if (lines.isEmpty()) {
@@ -1503,9 +1529,10 @@ public class WarehouseService {
         return bin;
     }
 
-    private void restoreBinStock(WarehouseOutboundLine line) {
+    private void restoreBinStock(WarehouseOutboundLine line, int returnQty) {
         // CONCURRENCY: 调用方持出库单锁，货位库存行 FOR UPDATE 后恢复，Math.addExact 防溢出。
-        if (line.getBinId() == null) {
+        // returnQty 为实际回仓量（PARTIAL 签收仅实收量），与总仓/流水同量，防货位幻影库存。
+        if (line.getBinId() == null || returnQty <= 0) {
             return;
         }
         WarehouseBinStock row = binStockRepository
@@ -1513,7 +1540,7 @@ public class WarehouseService {
                         line.getBinId(), line.getSkuId(), line.getBatchNo())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                         "货位库存行缺失，无法回仓恢复"));
-        row.setQuantity(addExactQuantity(row.getQuantity(), line.getQuantity()));
+        row.setQuantity(addExactQuantity(row.getQuantity(), returnQty));
         row.setUpdatedAt(Instant.now());
         binStockRepository.save(row);
     }
@@ -1541,6 +1568,12 @@ public class WarehouseService {
         WarehouseOutbound outbound = requireOutboundForUpdate(outboundId);
         if (STATUS_CANCELLED.equals(outbound.getStatus())) {
             return self.getOutbound(outboundId);
+        }
+        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(outbound.getStatus())
+                && !PICKED.equals(outbound.getStatus())
+                && !SHIPPED.equals(outbound.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单状态不可取消：" + outbound.getStatus());
         }
         List<WarehouseOutboundLine> allLines =
                 outboundLineRepository.findByOutboundIdOrderByLineIdAsc(outboundId);
@@ -1570,15 +1603,48 @@ public class WarehouseService {
             return;
         }
         runWithOutboundLock(outboundId, () -> {
-            doCancelUnreceivedOutboundForDevice(outboundId, deviceId, operatorId);
+            doCancelUnreceivedOutboundForDevice(outboundId, deviceId, operatorId, false);
+            return null;
+        });
+    }
+
+    /**
+     * 补货任务取消专用回滚（调用方已在任务锁内判定无已应用/上架明细）：
+     * 出库行即使已交接签收（RECEIVED/PARTIAL）但尚未上架，货仍在补货员手上、
+     * 柜机库存未入账，取消须把实收量回仓（PARTIAL 差额未到手不回仓，总仓+货位+OUTBOUND_CANCEL 流水）
+     * 并取消在途。此前该形态被 {@link #cancelUnreceivedOutboundForDevice} 一律拒绝，
+     * 商户端有明细的任务取消不了、货悬空在单据上。已上架判定不在本方法内——
+     * 调用方必须先过 applied 闸，本方法不作为整单作废的通用入口。
+     */
+    @Transactional
+    public void cancelOutboundForDeviceForUnappliedTask(Long outboundId, String deviceId,
+                                                        Long operatorId) {
+        if (outboundId == null || deviceId == null || deviceId.isBlank()) {
+            return;
+        }
+        runWithOutboundLock(outboundId, () -> {
+            doCancelUnreceivedOutboundForDevice(outboundId, deviceId, operatorId, true);
             return null;
         });
     }
 
     private void doCancelUnreceivedOutboundForDevice(Long outboundId, String deviceId, Long operatorId) {
+        doCancelUnreceivedOutboundForDevice(outboundId, deviceId, operatorId, false);
+    }
+
+    private void doCancelUnreceivedOutboundForDevice(Long outboundId, String deviceId, Long operatorId,
+                                                     boolean allowHandedOver) {
         WarehouseOutbound outbound = requireOutboundForUpdate(outboundId);
         if (STATUS_CANCELLED.equals(outbound.getStatus())) {
             return;
+        }
+        // 中危：取消只接受 DRAFT/PICKED/SHIPPED；未知状态此前落 else 分支按未发运
+        // 直接作废行，若实际已扣仓则库存永不回仓。fail-closed 拒绝并暴露脏状态。
+        if (!CabinetConstants.PROMOTION_STATUS_DRAFT.equals(outbound.getStatus())
+                && !PICKED.equals(outbound.getStatus())
+                && !SHIPPED.equals(outbound.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "出库单状态不可取消：" + outbound.getStatus());
         }
         String device = deviceId.trim();
         List<WarehouseOutboundLine> deviceLines =
@@ -1586,7 +1652,9 @@ public class WarehouseService {
         List<WarehouseOutboundLine> activeDeviceLines = deviceLines.stream()
                 .filter(line -> !STATUS_CANCELLED.equals(line.getHandoverStatus()))
                 .toList();
-        assertDeviceLinesNotHandedOver(activeDeviceLines);
+        if (!allowHandedOver) {
+            assertDeviceLinesNotHandedOver(activeDeviceLines);
+        }
         if (activeDeviceLines.isEmpty()) {
             maybeFinalizeOutboundCancellation(outbound, outboundId, deviceLines);
             return;
@@ -1620,25 +1688,43 @@ public class WarehouseService {
                                 java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
                 .toList();
         for (WarehouseOutboundLine line : orderedLines) {
-            if (line.getQuantity() > 0) {
+            // 高危6：已签收行（RECEIVED/PARTIAL）只能按实收量回仓——remainderQty
+            // = 发运量-实收量，差额货从未到补货员手上（少发/在途损耗待追责），
+            // 按发运全量回仓会造幻影库存（发10实收6回仓10）。未签收在途行全量回仓。
+            boolean handedOver = RECEIVED.equals(line.getHandoverStatus())
+                    || PARTIAL.equals(line.getHandoverStatus());
+            int returnQty = handedOver
+                    ? Math.max(0, Math.min(line.getQuantity(),
+                            line.getQuantity() - Math.max(line.getRemainderQty(), 0)))
+                    : line.getQuantity();
+            if (returnQty > 0) {
+                Long returnCostCents = resolveBatchCostCents(outbound.getWarehouseId(),
+                        line.getSkuId(), line.getBatchNo(), returnQty);
                 addWarehouseStock(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(),
-                        null, line.getExpiryDate(), line.getQuantity());
+                        null, line.getExpiryDate(), returnQty, returnCostCents);
                 recordWarehouseMovement(outbound.getWarehouseId(), line.getSkuId(), line.getBatchNo(),
-                        new MovementSpec("OUTBOUND_CANCEL", line.getQuantity(), "WAREHOUSE_OUTBOUND",
+                        new MovementSpec("OUTBOUND_CANCEL", returnQty, "WAREHOUSE_OUTBOUND",
                                 String.valueOf(outboundId), operatorId, line.getBinId(), line.getLineId()));
-                restoreBinStock(line);
+                restoreBinStock(line, returnQty);
             }
+            // PARTIAL 差额未结清（货未到手待追责/补发判定），保留 remainder 台账不清零；
+            // 其余形态回仓后差额已结清，清零防 remainder 台账继续计差。
+            if (!PARTIAL.equals(line.getHandoverStatus())) {
+                line.setRemainderQty(0);
+            }
+            line.setPicked(false);
             line.setHandoverStatus(STATUS_CANCELLED);
             outboundLineRepository.save(line);
         }
-        inTransitService.cancelOpenForDevice(outboundId, device);
+        inTransitService.cancelOpenForDevice(outboundId, device); 
     }
 
     private void markDeviceLinesCancelled(List<WarehouseOutboundLine> deviceLines) {
         for (WarehouseOutboundLine line : deviceLines) {
             line.setHandoverStatus(STATUS_CANCELLED);
+            line.setRemainderQty(0);
             // 作废行同时清除拣货标记，避免 ship 前置校验被已作废行的 picked 状态放行
-            line.setPicked(false);
+            line.setPicked(false); 
             outboundLineRepository.save(line);
         }
     }
@@ -1830,6 +1916,16 @@ public class WarehouseService {
             log.warn("handover receipt ignored for cancelled outbound={} device={}", outboundId, deviceId);
             return;
         }
+        // 高危11：签收必须以已发运为前提。旧实现只挡作废，DRAFT/PICKED 未扣仓、
+        // 未产生在途时也能被签成 RECEIVED，随后 shipOutbound 又因签收行拒绝发运，
+        // 仓库存永不扣减且单据假闭环。自提自送链在签收前已 markPicked+ship，
+        // 故此处 fail-closed 忽略并告警，不误伤正规链路；重复签收时整单仍为
+        // SHIPPED（交接态 RECEIVED），幂等重放不受影响。
+        if (!SHIPPED.equals(outbound.getStatus())) {
+            log.warn("handover receipt ignored for unshipped outbound={} status={} device={}",
+                    outboundId, outbound.getStatus(), deviceId);
+            return;
+        }
         List<WarehouseOutboundLine> deviceLines =
                 outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(outboundId, deviceId);
         if (deviceLines.isEmpty()) {
@@ -1991,7 +2087,10 @@ public class WarehouseService {
     private FefoLotTake tryTakeFromWarehouseLot(Long outboundId, String warehouseId, String deviceId,
                                                 String skuId, String slotId, WarehouseInventory lot,
                                                 int remaining) {
-        if (lot.getQuantity() <= 0 || lot.getExpiryDate().isBefore(LocalDate.now())) {
+        // 高危9：效期可空（历史/无保质期批次），空效期按未过期处理且 FEFO 排序靠后，
+        // 不得 NPE 打挂整单分配（与本类 872 行同口径：仅非空且已过期才跳过）。
+        if (lot.getQuantity() <= 0
+                || (lot.getExpiryDate() != null && lot.getExpiryDate().isBefore(LocalDate.now()))) {
             return null;
         }
         WarehouseInventory lockedLot = inventoryRepository
@@ -2003,17 +2102,33 @@ public class WarehouseService {
             return null;
         }
         int take = Math.min(available, remaining);
-        int remainingToAllocate = take;
-        int lines = 0;
         List<WarehouseBinStock> binRows = binStockRepository
                 .findByWarehouseIdAndSkuIdAndBatchNoForUpdate(warehouseId, skuId, lockedLot.getBatchNo());
+        // 中危：该批次已有货位库存时，分配量封顶到货位可用量。旧实现货位全被预留时
+        // 仍落 binId=null 行并计入已分配，发运时又被「必须分配货位」拦死，单据卡死
+        // 且缺口不显性。封顶后不足部分走下一批次/半满足显性化。无货位行才落无货位行。
+        java.util.Map<Long, Integer> binAvailableById = new LinkedHashMap<>();
+        if (!binRows.isEmpty()) {
+            int binAvailableTotal = 0;
+            for (WarehouseBinStock binRow : binRows) {
+                int reserved = outboundLineRepository.sumAllocatedQtyByBin(
+                        binRow.getBinId(), skuId, lockedLot.getBatchNo());
+                int binAvailable = Math.max(0, binRow.getQuantity() - reserved);
+                binAvailableById.put(binRow.getBinId(), binAvailable);
+                binAvailableTotal += binAvailable;
+            }
+            take = Math.min(take, binAvailableTotal);
+            if (take <= 0) {
+                return null;
+            }
+        }
+        int remainingToAllocate = take;
+        int lines = 0;
         for (WarehouseBinStock binRow : binRows) {
             if (remainingToAllocate <= 0) {
                 break;
             }
-            int reserved = outboundLineRepository.sumAllocatedQtyByBin(
-                    binRow.getBinId(), skuId, lockedLot.getBatchNo());
-            int binAvailable = Math.max(0, binRow.getQuantity() - reserved);
+            int binAvailable = binAvailableById.getOrDefault(binRow.getBinId(), 0);
             if (binAvailable <= 0) {
                 continue;
             }

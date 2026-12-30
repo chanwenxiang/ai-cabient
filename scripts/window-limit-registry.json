@@ -128,6 +128,13 @@
       "count": 1,
       "cls": "BATCH",
       "why": "findExpiringBetween 积分临期提醒批任务候选扫描：markReminded 按 reminded_at IS NULL CAS 打标后退出候选，2000 仅单轮防爆量上限，下一轮继续推进，非用户列表"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/mapper/DeviceFaultReportMapper.java",
+      "limit": "50",
+      "count": 1,
+      "cls": "TOP_N",
+      "why": "V666 消费者本人报修列表 findByUserIdOrderByCreatedAtDesc 只取最近 50 条（与反馈/退余额列表上限同口径）：条数即口径、非全量，接口不带 total，消费面须明示「最近 50 条」不得假全量"
     }
   ],
   "windowEntries": [
@@ -218,9 +225,9 @@
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",
       "unit": "Days(1)",
-      "count": 3,
+      "count": 2,
       "cls": "PARAM_OVERRIDABLE",
-      "why": "fromDate 参数可覆盖（默认 1 天仅兜底，已实证签名）"
+      "why": "两处均非取数窗口截断：一处 bizDate 参数可覆盖的默认昨日（bizDate 为空时取昨日，2026-12-30 销账：旧重复昨日兜底已删，现行拒绝今天及未来 bizDate），一处逐日循环步进 d=d.minusDays(1)"
     },
     {
       "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/FundBillService.java",

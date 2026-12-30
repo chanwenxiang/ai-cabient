@@ -271,6 +271,44 @@ if (!rosterParse) {
   }
 }
 
+// ---------- E10 防误开跨项校验（2026-12-30） ----------
+{
+  const cross = methodBody(
+    configService,
+    /static java\.util\.List<String> escalationMissingRequirements\(/
+  );
+  if (!cross) {
+    problems.push('SystemConfigService 缺 escalationMissingRequirements 跨项判定（防误开）');
+  } else {
+    for (const [frag, label] of [
+      ['OPS_ALERT_ESCALATION_PHONE_WEBHOOK', '电话外呼网关必填'],
+      ['OPS_ALERT_ONCALL_ROSTER', '值班表必填判定'],
+      ['OPS_ALERT_SUPER_ADMIN_PHONE', '超管回落号必填判定'],
+      ['OPS_ALERT_ESCALATION_TYPES', '白名单必填判定']
+    ]) {
+      if (!cross.includes(frag)) problems.push(`跨项判定缺「${label}」（${frag}）`);
+    }
+  }
+  const doUpsert = methodBody(configService, /private SystemConfigDto doUpsert\(/);
+  if (!doUpsert || !/validateEscalationCrossConfig\(key, incoming\)/.test(doUpsert)) {
+    problems.push('doUpsert 未调用 validateEscalationCrossConfig：开关可单独存成开（假就绪）');
+  } else if (
+    doUpsert.indexOf('validateEscalationCrossConfig') > doUpsert.indexOf('createChangeRequest')
+  ) {
+    problems.push('跨项校验在双人复核建单之后：不完整开启会先建复核单');
+  }
+}
+
+// ---------- E11 白名单留空不升级（2026-12-30，防夜间误呼） ----------
+{
+  const isType = methodBody(dispatcher, /private boolean isEscalationType\(/);
+  if (!isType) {
+    problems.push('找不到 isEscalationType —— E11 失去判别力');
+  } else if (!/configured == null \|\| configured\.isBlank\(\)\) \{\s*return false;/.test(isType)) {
+    problems.push('白名单留空未 fail-closed 不升级（旧口径留空=全类型，夜间误呼）');
+  }
+}
+
 if (problems.length) {
   console.error(`${TAG} FAIL: 发现 ${problems.length} 处升级链缺陷：`);
   for (const p of problems) console.error(`  - ${p}`);

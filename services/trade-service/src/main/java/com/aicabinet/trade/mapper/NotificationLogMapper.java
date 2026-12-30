@@ -32,6 +32,12 @@ public interface NotificationLogMapper extends BaseTradeMapper<NotificationLog> 
         return Optional.ofNullable(findByIdForUpdateRaw(id));
     }
 
+    /** 状态 CAS（FAILED 重试成功→SENT / 运营关闭→CLOSED）：0 行=状态已被他人推进。 */
+    @Update("UPDATE notification_log SET status = #{toStatus}"
+            + " WHERE id = #{id} AND status = #{fromStatus}")
+    int updateStatusCas(@Param("id") Long id, @Param("fromStatus") String fromStatus,
+                        @Param("toStatus") String toStatus);
+
     default List<NotificationLog> findConsumerRecent(Long userId, int limit) {
         return selectList(Wrappers.<NotificationLog>lambdaQuery()
                 .eq(NotificationLog::getAudience, "CONSUMER")

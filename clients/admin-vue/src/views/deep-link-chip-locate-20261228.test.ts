@@ -26,7 +26,13 @@ describe('deep-link chip locate: stock health SHORTAGE + skuId', () => {
 
   it('skuId is passed through, front-filtered as fallback, with clearable locate bar', () => {
     expect(stockHealthSource).toContain("q.set('skuId', focusSkuId.value.trim())");
-    expect(stockHealthSource).toContain('allItems.filter((r) => r.skuId === focusSkuId.value)');
+    // 请求时点快照 focusAtFetch（防切筛选后旧响应按新 focus 过滤串行）：
+    // 单页装得下时本页全集过滤、多页时全量扫描逐页过滤，total 只报命中数不冒充全量。
+    expect(stockHealthSource).toContain('const focusAtFetch = focusSkuId.value;');
+    expect(stockHealthSource).toContain('allItems.filter((r) => r.skuId === focusAtFetch)');
+    expect(stockHealthSource).toContain('rows.filter((r) => r.skuId === focusAtFetch)');
+    expect(stockHealthSource).toContain('total = matched.length;');
+    expect(stockHealthSource).toContain('focusScanTruncated.value = total > FOCUS_SCAN_MAX;');
     expect(stockHealthSource).toContain('stock-health-sku-focus');
     expect(stockHealthSource).toContain('route.query.skuId');
   });

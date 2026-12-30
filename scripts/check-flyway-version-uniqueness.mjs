@@ -59,11 +59,22 @@ export function normalizeVersion(raw) {
 export function evaluate(dirs) {
   const problems = [];
   const byVersion = new Map();
+  const byRepeatable = new Map();
   let versionedCount = 0;
   for (const { dir, names } of dirs) {
     for (const name of names) {
       if (!/\.sql$/i.test(name)) continue;
-      if (/^R__/.test(name)) continue;
+      if (/^R__/.test(name)) {
+        // R__ 同描述跨 locations 重复，Flyway 同样拒服（duplicate repeatable）
+        const desc = name
+          .replace(/^R__/, '')
+          .replace(/\.sql$/i, '')
+          .toLowerCase();
+        const list = byRepeatable.get(desc) || [];
+        list.push(`${dir}/${name}`);
+        byRepeatable.set(desc, list);
+        continue;
+      }
       const m = name.match(/^V([\d._]+)__.+\.sql$/i);
       if (!m) {
         problems.push(
@@ -80,6 +91,13 @@ export function evaluate(dirs) {
       const list = byVersion.get(version) || [];
       list.push(`${dir}/${name}`);
       byVersion.set(version, list);
+    }
+  }
+  for (const [desc, list] of byRepeatable) {
+    if (list.length > 1) {
+      problems.push(
+        `Flyway 可重复迁移 R__${desc} 重复（${list.length} 个文件，合并 locations 后启动即拒服）：\n    ${list.join('\n    ')}`
+      );
     }
   }
   for (const [version, list] of byVersion) {

@@ -14,11 +14,16 @@ export type ConfirmCopy = {
 };
 
 export function mineWechatRechargeConfirm(wechatPayLive: boolean): ConfirmCopy {
+  // 条件编译真排除：竞品品牌文案只进非支付宝产物（转义字面量已被泄漏门禁解码判红）；
+  // 支付宝端不走本函数，中性兜底不冒充品牌，微信端文案不变。
+  let brand = '';
+  // #ifndef MP-ALIPAY
+  brand = '微信';
+  // #endif
   return {
-    // Unicode 转义：支付宝端不进「微信」字面量（运行时文案不变，机审/门禁不误判跨端泄漏）
-    title: wechatPayLive ? '\u5fae\u4fe1支付充值' : '\u5fae\u4fe1充值',
+    title: wechatPayLive ? `${brand}支付充值` : `${brand}充值`,
     content: wechatPayLive
-      ? `将调起\u5fae\u4fe1支付充值 ${MINE_DEV_RECHARGE_YUAN_LABEL}。`
+      ? `将调起${brand}支付充值 ${MINE_DEV_RECHARGE_YUAN_LABEL}。`
       : `将充值 ${MINE_DEV_RECHARGE_YUAN_LABEL} 到余额（体验到账，不会真实扣款）。`,
     confirmText: '确认'
   };

@@ -16,13 +16,17 @@ import path from 'node:path';
 import { runAsync } from './lib/async-spawn.mjs';
 
 const ROOT = process.cwd();
-const script = path.join(ROOT, 'scripts/check-admin-label-no-identifier.mjs');
-// 🔴 2026-12-25：探针移出仓库、放进 os.tmpdir() 沙箱（GATE_ROOT 传给门禁），不再写真实
+// 🔴 2026-12-25：探针移出仓库、放进 os.tmpdir() 沙箱，不再写真实
 //    clients/admin-vue/src/views/.gate-probe。旧方案与并行执行的真实门禁
 //    check:admin-label-no-identifier 竞态：真门禁 walk 到探针后、readFileSync 前探针被删
 //    ⇒ 未捕获 ENOENT（CI mini-programs run 51696882744 实测），或误扫到 userId 探针假红。
 //    沙箱内目录结构保持 clients/admin-vue/src/{views,components} 不变 ⇒ 门禁判据完全保真。
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'aicabinet-label-gate-'));
+// 2026-12-30 gate-root-env-ban：门禁扫描根固定脚本相对仓根，把门禁本体
+// 复制进沙箱 scripts/ 后 spawn 副本（副本仓根即沙箱），不传环境变量。
+const script = path.join(sandbox, 'scripts/check-admin-label-no-identifier.mjs');
+fs.mkdirSync(path.dirname(script), { recursive: true });
+fs.copyFileSync(path.join(ROOT, 'scripts/check-admin-label-no-identifier.mjs'), script);
 const probeDir = path.join(sandbox, 'clients/admin-vue/src/views/.gate-probe');
 fs.mkdirSync(probeDir, { recursive: true });
 const probe = path.join(probeDir, '__label_gate_probe__.vue');
@@ -30,11 +34,7 @@ const probe = path.join(probeDir, '__label_gate_probe__.vue');
 let checks = 0;
 async function runCase(fileContent, _expectExit) {
   fs.writeFileSync(probe, fileContent, 'utf8');
-  const r = await runAsync(process.execPath, [script], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: { ...process.env, GATE_ROOT: sandbox }
-  });
+  const r = await runAsync(process.execPath, [script], { cwd: ROOT, encoding: 'utf8' });
   checks++;
   return { exit: r.status ?? 1, out: (r.stdout || '') + (r.stderr || '') };
 }
@@ -54,6 +54,30 @@ try {
   if (r.exit !== 1) throw new Error(`label="userId" 应红，exit=${r.exit}\n${r.out}`);
   if (!/userId/.test(r.out)) throw new Error(`红输出应指名 userId：${r.out}`);
 
+  // C2：2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指向干净诱饵树不得把违规洗绿
+  const decoy = path.join(sandbox, '__decoy_root__');
+  fs.mkdirSync(path.join(decoy, 'clients/admin-vue/src/views'), { recursive: true });
+  fs.writeFileSync(
+    path.join(decoy, 'clients/admin-vue/src/views/Clean.vue'),
+    '<template><el-table-column label="编号" /></template>',
+    'utf8'
+  );
+  fs.writeFileSync(probe, '<template><el-table-column label="userId" /></template>', 'utf8');
+  const envRun = await runAsync(process.execPath, [script], {
+    cwd: ROOT,
+    env: { ...process.env, GATE_ROOT: decoy },
+    encoding: 'utf8'
+  });
+  if (
+    (envRun.status ?? 1) !== 1 ||
+    !/userId/.test(`${envRun.stdout || ''}${envRun.stderr || ''}`)
+  ) {
+    throw new Error(
+      `旧 GATE_ROOT 不得改扫描根（应仍红并点名 userId）：exit=${envRun.status} ${envRun.stderr || ''}`
+    );
+  }
+  checks++;
+
   // D：CrudTable 回退链防回归——页面漏传 sort-field-label 时组件回退不得再用原始 sortProp
   //   （2026-12-02 单点修复：改为列声明反查中文列名 → 「编号」；此处钉住防止回退被改回去。
   //    门禁正文正则扫不到 sort-field-label 漏传（负向后视排除连字符），故只能在此静态钉住）
@@ -71,7 +95,13 @@ try {
   }
   checks++;
 } finally {
-  fs.rmSync(sandbox, { recursive: true, force: true });
+  try {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(
+      `[check-admin-label-no-identifier.test] WARN 沙箱清理失败（best-effort，不改变已定版结果）：${sandbox}（${e?.message ?? e}）`
+    );
+  }
 }
 
 console.log(

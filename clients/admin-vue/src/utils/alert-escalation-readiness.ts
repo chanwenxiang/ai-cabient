@@ -12,6 +12,11 @@ export function collectEscalationReadinessIssues(
   isSet: (key: string) => boolean | undefined
 ): string[] {
   const issues: string[] = [];
+  if (!val('ops.alert.escalation_types')) {
+    issues.push(
+      '触发升级的告警类型白名单为空（ops.alert.escalation_types）：留空=不升级任何类型，开启升级链前须显式列出'
+    );
+  }
   if (!isSet('ops.alert.escalation_phone_webhook')) {
     issues.push('电话升级通道未配置（ops.alert.escalation_phone_webhook）：升级链开启后也无处可打');
   }

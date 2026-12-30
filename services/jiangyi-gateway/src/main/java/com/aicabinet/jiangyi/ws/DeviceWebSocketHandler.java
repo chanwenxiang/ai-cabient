@@ -407,7 +407,11 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler implements Disp
                 if (deviceId != null && !ackNo.isBlank()) {
                     boolean done = commandTracker.complete(CommandTracker.Kind.OPEN, ackNo, deviceId);
                     log.info("jiangyi ws door ack identifier={} no={} completed={}", identifier, ackNo, done);
-                    forwardDoorAck(deviceId, ackNo);
+                    // 中危：tracker 未匹配（跨机伪造/无登记/重复回执）不得转发 trade，
+                    // 否则任意已鉴权设备报他机 sessionId 即可救援/推进他机会话。
+                    if (done) {
+                        forwardDoorAck(deviceId, ackNo);
+                    }
                 }
                 return;
             }

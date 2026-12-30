@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -79,6 +80,7 @@ public class PayoutAccountService {
      *
      * @param accountNo 明文账号，<b>方法内立即加密，调用方不得再持有明文</b>
      */
+    @Transactional
     public PayoutAccount create(String ownerType, String ownerId,
                                 String accountType, String channel, String accountName,
                                 String accountNo, boolean asDefault, Long operatorId) {
@@ -94,7 +96,7 @@ public class PayoutAccountService {
         account.setAccountType(accountType);
         account.setChannel(channel);
         account.setAccountName(accountName.trim());
-        account.setAccountNo(cipher.encrypt(accountNo.trim()));
+        account.setAccountNo(cipher.encrypt(accountNo.trim(), aadOf(ownerType, ownerId, channel, accountType)));
         account.setAccountNoMask(cipher.mask(accountNo.trim()));
         account.setStatus(PayoutAccountStatus.ACTIVE);
         account.setVersion(0);
@@ -104,11 +106,13 @@ public class PayoutAccountService {
         // 首个账户强制为默认：否则主体永远没有默认账户，提现会在申请时找不到收款方
         boolean shouldBeDefault = asDefault
                 || accountMapper.findActiveByOwner(ownerType, ownerId).isEmpty();
-        account.setIsDefault(shouldBeDefault);
+        // 先非默认插入再 switchDefault 原子切换，避免与既有默认撞部分唯一索引。
+        account.setIsDefault(false);
         accountMapper.insert(account);
 
         if (shouldBeDefault) {
             accountMapper.switchDefault(ownerType, ownerId, accountType, account.getAccountId());
+            account.setIsDefault(true);
         }
         // 🔴 日志只记 accountId + mask，绝不记明文账号
         log.info("payout account created: accountId={}, ownerType={}, ownerId={}, type={}, channel={}, mask={}",
@@ -122,6 +126,7 @@ public class PayoutAccountService {
     }
 
     /** 设为该主体该类型的默认账户。 */
+    @Transactional
     public void setDefault(String ownerType, String ownerId, long accountId) {
         PayoutAccount account = requireOwned(ownerType, ownerId, accountId);
         if (!account.isActive()) {
@@ -141,14 +146,25 @@ public class PayoutAccountService {
      * 停用与设默认交错时最坏是默认标记短暂指向停用账户，提现申请会被 {@code resolveForApply}
      * 的 ACTIVE 校验拦下，不动钱。新增「编辑账户」入口时须连同版本条件一起接。
      */
+    @Transactional
     public void disable(String ownerType, String ownerId, long accountId, Long operatorId) {
         PayoutAccount account = requireOwned(ownerType, ownerId, accountId);
+        boolean wasDefault = Boolean.TRUE.equals(account.getIsDefault());
         Instant now = Instant.now();
         account.setStatus(PayoutAccountStatus.DISABLED);
         account.setIsDefault(false);
         account.setUpdatedAt(now);
         account.setReviewedBy(operatorId);
         accountMapper.updateById(account);
+        if (wasDefault) {
+            // 默认账户停用后同事务回落到最早的可用账户，避免主体无默认、
+            // 提现申请被迫走隐式兜底或直接失败（默认回落显式化）。
+            accountMapper.findActiveByOwner(ownerType, ownerId).stream()
+                    .filter(a -> account.getAccountType().equals(a.getAccountType()))
+                    .findFirst()
+                    .ifPresent(next -> accountMapper.switchDefault(
+                            ownerType, ownerId, account.getAccountType(), next.getAccountId()));
+        }
         log.info("payout account disabled: accountId={}, ownerType={}, ownerId={}, operator={}",
                 accountId, ownerType, ownerId, operatorId);
     }
@@ -195,7 +211,8 @@ public class PayoutAccountService {
         payee.accountName = account.getAccountName();
         payee.channel = account.getChannel();
         payee.accountNoMask = account.getAccountNoMask();
-        payee.accountNoPlain = cipher.decrypt(account.getAccountNo());
+        payee.accountNoPlain = cipher.decrypt(account.getAccountNo(),
+                aadOf(account.getOwnerType(), account.getOwnerId(), account.getChannel(), account.getAccountType()));
         return payee;
     }
 
@@ -235,6 +252,58 @@ public class PayoutAccountService {
      * <p>口径与两张表的 {@code sumAmountByPayeeSince} 一致（非终态集合 + {@code createdAt} 当日），
      * 改一处必须同时改另外两处。
      */
+    /** 密文 AAD：绑定主体/渠道/类型，密文被搬到另一账户行解密必失败。 */
+    static String aadOf(String ownerType, String ownerId, String channel, String accountType) {
+        return String.join(":", String.valueOf(ownerType), String.valueOf(ownerId).trim(),
+                String.valueOf(channel), String.valueOf(accountType));
+    }
+
+    /**
+     * 单收款人当日额度聚合（防拆账户绕限额）：同一渠道下掩码相同的候选账户
+     * 逐个解密比对明文账号，相同收款人的全部账户行（跨主体）一并计入；
+     * 解密失败时保守按掩码同组全计（宁可误拦不可漏算）。
+     */
+    public long sumPaidAmountByPayeeIdentitySince(PayoutAccount account, Instant since) {
+        if (account == null || account.getAccountId() == null) {
+            return 0L;
+        }
+        long self = sumPaidAmountByAccountSince(account.getAccountId(), since);
+        if (account.getAccountNoMask() == null || account.getChannel() == null) {
+            return self;
+        }
+        String plain;
+        try {
+            plain = cipher.decrypt(account.getAccountNo(),
+                    aadOf(account.getOwnerType(), account.getOwnerId(), account.getChannel(), account.getAccountType()));
+        } catch (RuntimeException e) {
+            plain = null;
+        }
+        long total = self;
+        for (PayoutAccount candidate : accountMapper.findByChannelAndMask(
+                account.getChannel(), account.getAccountNoMask())) {
+            if (candidate.getAccountId() == null
+                    || candidate.getAccountId().equals(account.getAccountId())) {
+                continue;
+            }
+            boolean samePayee;
+            if (plain == null) {
+                samePayee = true;
+            } else {
+                try {
+                    samePayee = plain.equals(cipher.decrypt(candidate.getAccountNo(),
+                            aadOf(candidate.getOwnerType(), candidate.getOwnerId(),
+                                    candidate.getChannel(), candidate.getAccountType())));
+                } catch (RuntimeException e) {
+                    samePayee = true;
+                }
+            }
+            if (samePayee) {
+                total += sumPaidAmountByAccountSince(candidate.getAccountId(), since);
+            }
+        }
+        return total;
+    }
+
     public long sumPaidAmountByAccountSince(long accountId, Instant since) {
         // 2026-12-09 复审 #2：原实现只查商户表，与上面「跨商户与线长两侧」的契约自相矛盾；
         // 线长侧的同名聚合当时全仓零调用，等于契约写了两侧、实际只算一侧。
@@ -277,9 +346,12 @@ public class PayoutAccountService {
             }
             return;
         }
-        if (!ACCOUNT_NO_RE.matcher(no).matches()) {
+        // 微信收款账号是 openid（字母数字下划线），不是纯数字银行卡号：
+        // 旧格式只认 6-32 位数字会把合法 openid 拦在配置入口。数字形态保留
+        // 兼容存量，openid 形态（须含字母/_/-）一并放行。
+        if (!ACCOUNT_NO_RE.matcher(no).matches() && !ALIPAY_OPEN_ID_RE.matcher(no).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "收款账号格式不正确（应为 6-32 位数字，不含空格与连字符）");
+                    "收款账号格式不正确（微信应为 openid，不含空格与连字符）");
         }
     }
 

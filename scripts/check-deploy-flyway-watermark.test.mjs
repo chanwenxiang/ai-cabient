@@ -36,6 +36,13 @@ const GOOD = [
   '  echo "水位不一致"',
   '  exit 1',
   '}',
+  'FLYWAY_RECENT=$($C exec -T postgres sh -c \'psql -At -c "select version, success, installed_on from flyway_schema_history where version is not null order by installed_rank desc limit 10"\')',
+  '[ -n "$FLYWAY_RECENT" ] || { echo "回查为空"; exit 1; }',
+  '{',
+  '  echo "flyway_recent_version_success_installed_on:"',
+  '  printf \'%s\\n\' "$FLYWAY_RECENT"',
+  '} > "$DIR/.deploy-evidence.txt"',
+  '{ echo "---"; cat "$DIR/.deploy-evidence.txt"; } >> "$DIR/.deploy-evidence-history.txt"',
   'REMOTE3'
 ].join('\n');
 
@@ -59,6 +66,32 @@ const mutations = [
   [
     'watermark-equal',
     GOOD.replace('[ "$FLYWAY_HEAD_VERSION" = "$FLYWAY_EXPECTED" ]', '[ -n "$FLYWAY_HEAD_VERSION" ]')
+  ],
+  [
+    'recent-per-version-query',
+    GOOD.replace('select version, success, installed_on', 'select version, success')
+  ],
+  ['recent-nonempty', GOOD.replace('[ -n "$FLYWAY_RECENT" ]', '[ -n "$FLYWAY_HEAD" ]')],
+  [
+    'evidence-history-append',
+    GOOD.replace('>> "$DIR/.deploy-evidence-history.txt"', '> "$DIR/.deploy-evidence-history.txt"')
+  ],
+  // 2026-12-30 语义补：此前未逐环覆盖的 4 个锚点
+  [
+    'untracked-abort',
+    GOOD.replace(
+      'if [ -n "$UNTRACKED_MIGRATIONS" ]; then\n  echo "存在未跟踪迁移"\n  exit 1\nfi',
+      'if [ -n "$UNTRACKED_MIGRATIONS" ]; then\n  echo "存在未跟踪迁移"\nfi'
+    )
+  ],
+  [
+    'head-query',
+    GOOD.replace('order by installed_rank desc limit 1', 'order by installed_rank asc limit 1')
+  ],
+  ['head-nonempty', GOOD.replace('[ -n "$FLYWAY_HEAD" ] || { echo "无版本记录"; exit 1; }', ':')],
+  [
+    'recent-in-evidence',
+    GOOD.replace('flyway_recent_version_success_installed_on:', 'flyway_recent:')
   ]
 ];
 for (const [id, mutated] of mutations) {
@@ -68,6 +101,29 @@ for (const [id, mutated] of mutations) {
     `删弱 ${id} 必须红并点名，实际：${problems.join('; ') || '(绿)'}`
   );
 }
+
+// 顺序语义（2026-12-30 补）：锚点都在但顺序反了必须红
+{
+  const lines = GOOD.split('\n');
+  const sshAt = lines.findIndex((l) => l.includes('bash -s --'));
+  const expectedAt = lines.findIndex((l) => l.startsWith('FLYWAY_EXPECTED='));
+  const swapped = [...lines];
+  const [sshLine] = swapped.splice(sshAt, 1);
+  swapped.splice(expectedAt, 0, sshLine);
+  assert(
+    evaluate(swapped.join('\n')).some((p) => p.includes('顺序错误')),
+    'ssh 传参在期望水位计算之前必须红'
+  );
+}
+assert(
+  evaluate(
+    GOOD.replace(
+      '[ "$FLYWAY_HEAD_VERSION" = "$FLYWAY_EXPECTED" ]',
+      '[ "$FLYWAY_HEAD_VERSION" = "$FLYWAY_EXPECTED" ] || true; [ "$FLYWAY_HEAD_VERSION" = "$FLYWAY_EXPECTED" ]'
+    )
+  ).length === 0,
+  '水位比对锚点形态不变时不误红（顺序补例的对照组）'
+);
 
 // 注释冒充不得过关：把整条链注释掉 ⇒ 全锚点缺失必红
 const commented = GOOD.split('\n')

@@ -300,7 +300,7 @@
           <!-- ③ 凭证：空格子提示还差几张，点图可放大核对 -->
           <view class="card">
             <view class="list-head">
-              <text class="section">现场照片</text>
+              <text class="section">现场照片（可选）</text>
               <text class="list-stat">{{ photoTotal }}/5</text>
             </view>
             <view class="photo-grid">
@@ -326,7 +326,9 @@
                 <text class="photo-add-txt">{{ uploadingPhoto ? '处理中…' : '＋' }}</text>
               </view>
             </view>
-            <text v-if="!photos.length" class="empty-inline">暂无照片</text>
+            <text v-if="!photos.length" class="empty-inline"
+              >暂无照片（可选，不影响提交；有差异时建议拍照留证）</text
+            >
           </view>
 
           <view class="tail">
@@ -1058,7 +1060,10 @@ function confirmThen(
 function doComplete() {
   if (acting.value) return;
   if (!editRows.value.length) {
-    showError('该仓暂无有货批次，无需提交盘点');
+    showLongError(
+      '该盘点单没有盘点明细（该仓暂无有货批次），不能提交；请取消本单，采购收货入库后再新建盘点单',
+      '无法提交盘点'
+    );
     return;
   }
   // 未录完/非法实盘禁止提交：分别计数，明盘也不得称「全部一致」（后端 complete 同拒 null 行）
@@ -1096,7 +1101,7 @@ function doComplete() {
       }
     },
     '提交待复核',
-    `${diffText}提交后本单不可再修改，须由运营在后台复盘调整。确认提交？`,
+    `${diffText}${photos.value.length ? `已上传现场照片 ${photos.value.length} 张。` : '未上传现场照片（可选，不影响提交）。'}提交后本单不可再修改，须由运营在后台复盘调整。确认提交？`,
     '确认提交'
   );
 }

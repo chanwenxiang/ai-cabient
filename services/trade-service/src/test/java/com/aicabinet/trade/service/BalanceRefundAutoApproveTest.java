@@ -1,6 +1,7 @@
 package com.aicabinet.trade.service;
 
 import com.aicabinet.common.dto.BalanceRefundRequestDto;
+import com.aicabinet.trade.domain.BalanceRefundAllocation;
 import com.aicabinet.trade.domain.BalanceRefundRequest;
 import com.aicabinet.trade.domain.RechargeOrder;
 import com.aicabinet.trade.domain.UserAccount;
@@ -93,6 +94,15 @@ class BalanceRefundAutoApproveTest {
         // 成因注释：本类用例金额均 < 500_000，按生产默认值放行，不掩盖限额逻辑本身（限额专项在 SystemConfigFundKeyGuardTest）。
         lenient().when(systemConfigService.getPositiveLimit(
                 eq(SystemConfigService.BALANCE_REFUND_MAX_CENTS), anyInt())).thenReturn(500_000);
+        // markRefundSuccess 新增金额守卫：结案前读切片合计须覆盖申请额，
+        // 夹具须把 insert 的切片回读出来（此前 mock 回空集 ⇒ 守卫抛错、状态停 PROCESSING）。
+        java.util.List<BalanceRefundAllocation> insertedSlices = new java.util.ArrayList<>();
+        lenient().when(allocationMapper.insert(any(BalanceRefundAllocation.class))).thenAnswer(inv -> {
+            insertedSlices.add(inv.getArgument(0));
+            return 1;
+        });
+        lenient().when(allocationMapper.findByRequestId(anyLong()))
+                .thenAnswer(inv -> new java.util.ArrayList<>(insertedSlices));
     }
 
     private void stubApplicantFunds() {
@@ -145,8 +155,9 @@ class BalanceRefundAutoApproveTest {
 
         assertEquals("PENDING_REVIEW", dto.status());
         assertNull(dto.reviewerId());
-        verify(approvalWorkflowService).start(eq("BALANCE_REFUND"), anyString(), eq(USER_ID), anyString(),
-                eq(600L));
+        // startRequired：审批定义缺失/无节点时整笔回滚，不留无人能审的冻结单
+        verify(approvalWorkflowService).startRequired(eq("BALANCE_REFUND"), anyString(), eq(USER_ID),
+                anyString(), eq(600L));
         verify(paymentService, never())
                 .refundRechargeChannelPartial(anyString(), anyInt(), anyString(), anyString());
     }
@@ -165,7 +176,7 @@ class BalanceRefundAutoApproveTest {
         assertEquals("REFUNDED", dto.status());
         assertEquals(Long.valueOf(BalanceRefundService.AUTO_REVIEWER_ID), dto.reviewerId());
         assertNotNull(dto.reviewedAt());
-        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString(), any());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString(), any());
         verify(auditService).appendLog(eq(BalanceRefundService.AUTO_REVIEWER_ID),
                 eq("BALANCE_REFUND_AUTO_APPROVE"), eq("BALANCE_REFUND"), eq(String.valueOf(REQ_ID)),
                 contains("系统自动审批"));
@@ -195,7 +206,7 @@ class BalanceRefundAutoApproveTest {
         BalanceRefundRequestDto dto = service.apply(USER_ID, 600, "超额");
 
         assertEquals("PENDING_REVIEW", dto.status());
-        verify(approvalWorkflowService).start(anyString(), anyString(), eq(USER_ID), anyString(), eq(600L));
+        verify(approvalWorkflowService).startRequired(anyString(), anyString(), eq(USER_ID), anyString(), eq(600L));
         verify(paymentService, never())
                 .refundRechargeChannelPartial(anyString(), anyInt(), anyString(), anyString());
     }
@@ -236,7 +247,7 @@ class BalanceRefundAutoApproveTest {
         verify(requestMapper, never()).insert(any(BalanceRefundRequest.class));
         verify(accountMapper, never()).save(any());
         verify(balanceLedgerService, never()).recordFreezeOnly(anyLong(), any());
-        verify(approvalWorkflowService, never()).start(anyString(), anyString(), any(), anyString(), any());
+        verify(approvalWorkflowService, never()).startRequired(anyString(), anyString(), any(), anyString(), any());
     }
 
     @Test

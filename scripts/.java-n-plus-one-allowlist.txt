@@ -26,8 +26,13 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceIdService
 # 2026-12-28：本批上游编辑引起行号漂移，按 scanSource 全量原始命中与 HEAD 行文本/上下文重校（仅销旧登新，不新增豁免）。
 # 2026-12-26 第8-17轮批次：12 处行号漂移重校；新增 N+1 1 处已改批量查询不登记
 # （PointsRedeemService.redeemItems 改 selectBatchIds 批量取券定义）。全量 48 条。
+# 2026-12-30：8 处命中已批量化修复（DeviceRental 欠租柜机 selectBatchIds、
+# MerchantInventoryPortal 出库/行批量预取、MerchantReplenishment/MerchantTeamAdmin/
+# Procurement SKU/角色 findBySkuIds/selectBatchIds、Procurement 审批状态走 DTO 不重查、
+# Replenishment 临期/路线批量），scanSource 对六文件复核仅剩下方仍登记的存量命中，
+# 陈旧行（DeviceRental:900、MerchantInventoryPortal:408、MerchantReplenishment:673、
+# MerchantTeamAdmin:524、Procurement:417/1362、Replenishment:2602/2732/3021）销账。
 services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:516
-services/trade-service/src/main/java/com/aicabinet/trade/service/DeviceRentalService.java:900
 services/trade-service/src/main/java/com/aicabinet/trade/service/ExternalChannelImportService.java:547
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryLotService.java:961
 services/trade-service/src/main/java/com/aicabinet/trade/service/InventoryService.java:132
@@ -38,11 +43,8 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDailyIn
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:413
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantDeviceIncidentNotifyService.java:538
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantIdService.java:53
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantInventoryPortalService.java:408
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:172
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantReplenishmentService.java:673
 services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantSelfServiceGate.java:33
-services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantTeamAdminService.java:524
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsCatalogAdminService.java:249
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsExceptionScannerService.java:180
 services/trade-service/src/main/java/com/aicabinet/trade/service/OpsRbacService.java:1154
@@ -56,11 +58,6 @@ services/trade-service/src/main/java/com/aicabinet/trade/service/PayScoreOrderNo
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsClawbackGuardService.java:65
 services/trade-service/src/main/java/com/aicabinet/trade/service/PointsExpiryScheduler.java:200
 services/trade-service/src/main/java/com/aicabinet/trade/service/PriceSnapshotService.java:61
-services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:417
-services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java:1362
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2602
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:2732
-services/trade-service/src/main/java/com/aicabinet/trade/service/ReplenishmentService.java:3021
 services/trade-service/src/main/java/com/aicabinet/trade/service/RoutePlanningService.java:253
 services/trade-service/src/main/java/com/aicabinet/trade/service/SettlementOrderSupport.java:151
 services/trade-service/src/main/java/com/aicabinet/trade/service/SkuSceneLimitService.java:162

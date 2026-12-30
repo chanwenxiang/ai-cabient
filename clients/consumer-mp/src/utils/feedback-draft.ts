@@ -69,3 +69,9 @@ export function resolveFeedbackIdempotencyKey(
   if (draft.attemptedFingerprint && draft.attemptedFingerprint !== fingerprint) return newKey();
   return draft.idempotencyKey;
 }
+
+/** 反馈追问入口：仅已回复/已处理可追问，提交后回待处理重新排队。 */
+export function canFollowUpFeedback(status?: string | null): boolean {
+  const s = String(status || '').toUpperCase();
+  return s === 'HANDLED' || s === 'REPLIED';
+}

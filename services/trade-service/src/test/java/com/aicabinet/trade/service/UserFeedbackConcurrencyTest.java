@@ -317,4 +317,39 @@ class UserFeedbackConcurrencyTest {
         assertEquals("已处理", dto.reply());
         assertEquals("HANDLED", dto.status());
     }
+
+    /**
+     * 回复审计钉测：此前回复成功、用户端可见却无审计。回复（含状态迁移
+     * PENDING→HANDLED）必须落 USER_FEEDBACK_REPLY，且只记长度不落全文。
+     */
+    @Test
+    void reply_pendingFeedback_writesAuditWithoutReplyText() {
+        com.aicabinet.trade.domain.UserFeedback feedback =
+                new com.aicabinet.trade.domain.UserFeedback();
+        feedback.setFeedbackId(23L);
+        feedback.setUserId(7L);
+        feedback.setFeedbackType("COMPLAINT");
+        feedback.setStatus("PENDING");
+        when(distributedLockService.tryLock(
+                UserFeedbackService.feedbackLockKey(23L), 60L, 5L)).thenReturn(true);
+        when(repository.findByIdForUpdate(23L)).thenReturn(java.util.Optional.of(feedback));
+        when(repository.save(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        var dto = service.reply(1L, 23L, new ReplyFeedbackRequest("已为您处理，请查收"));
+
+        assertEquals("HANDLED", dto.status());
+        org.mockito.ArgumentCaptor<String> detail = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(auditService).appendLog(org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("USER_FEEDBACK_REPLY"),
+                org.mockito.ArgumentMatchers.eq("USER_FEEDBACK"),
+                org.mockito.ArgumentMatchers.eq("23"), detail.capture());
+        String written = detail.getValue();
+        org.junit.jupiter.api.Assertions.assertTrue(
+                written.contains("type=COMPLAINT")
+                        && written.contains("from=PENDING")
+                        && written.contains("to=HANDLED")
+                        && written.contains("replyLength=9"), written);
+        org.junit.jupiter.api.Assertions.assertFalse(written.contains("已为您处理"), written);
+    }
 }

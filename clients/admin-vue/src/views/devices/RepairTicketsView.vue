@@ -74,6 +74,16 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="来源" class="filter-item-sm">
+        <el-select v-model="source" clearable placeholder="全部" @change="search">
+          <el-option
+            v-for="item in sourceOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
@@ -177,6 +187,16 @@
                 statusLabel(row.status)
               }}</el-tag>
             </template>
+          </el-table-column>
+          <el-table-column
+            prop="source"
+            label="来源"
+            width="84"
+            align="center"
+            class-name="col-status"
+            label-class-name="col-status"
+          >
+            <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
           </el-table-column>
           <el-table-column label="负责人" width="84" class-name="col-text">
             <template #default="{ row }">
@@ -346,6 +366,9 @@
               {{ detail.ticket.merchantName || detail.ticket.merchantId }}
             </el-descriptions-item>
             <el-descriptions-item label="标题">{{ detail.ticket.title }}</el-descriptions-item>
+            <el-descriptions-item label="来源">{{
+              sourceLabel(detail.ticket.source)
+            }}</el-descriptions-item>
             <el-descriptions-item label="故障类型">{{
               faultLabel(detail.ticket.faultType)
             }}</el-descriptions-item>
@@ -468,6 +491,8 @@ interface Ticket {
   createdAt?: string;
   updatedAt?: string;
   closedAt?: string;
+  /** OPS 平台创建 / MERCHANT 商户申请 */
+  source?: string;
   /** 仅完成流转响应有值：UNLOCKED/ALREADY_UNLOCKED/SKIPPED_OTHER_OPEN_TICKETS/SKIPPED_DEVICE_NOT_FOUND/NOT_REQUESTED */
   unlockResult?: string;
   deviceUnlocked?: boolean;
@@ -486,13 +511,14 @@ interface Detail {
 }
 
 const route = useRoute();
-const { canAccessPath, goPath } = useNavAccess();
+const { canAccessPath, goPath, router } = useNavAccess();
 const saving = ref(false);
 const keyword = ref('');
 const status = ref('');
 const deviceId = ref('');
 const priority = ref('');
 const faultType = ref('');
+const source = ref('');
 const { deviceOptions, loadDeviceOptions } = useDeviceOptions();
 
 // 列表状态机统一交给 CrudTable：分页 / 排序 / 多选 / 竞态 / 空态 全部内建
@@ -510,15 +536,16 @@ const crud = useCrudTable<Ticket>({
     if ((deviceId.value ?? '').trim()) q.set('deviceId', (deviceId.value ?? '').trim());
     if (priority.value) q.set('priority', priority.value);
     if (faultType.value) q.set('faultType', faultType.value);
+    if (source.value) q.set('source', source.value);
     return api.request<{ items: Ticket[]; total: number }>(
       AdminEndpoints.repairTicketsList(q),
       'GET'
     );
-  },
-  // 工单号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按工单号 升/降序」切换）
-  sort: { prop: 'ticketId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
+const sourceOptions = useDictOptions('repair_ticket_source');
 /** 设备详情等入口带 deviceId 时覆盖筛选；keep-alive 复用须再同步。
  * 定位键 keyword/ticketId 落关键词框（跳当前工单），不打开全部数据。 */
 function applyRouteQuery() {
@@ -527,6 +554,26 @@ function applyRouteQuery() {
     const next = typeof route.query.deviceId === 'string' ? route.query.deviceId : '';
     if (next !== deviceId.value) {
       deviceId.value = next;
+      changed = true;
+    }
+  }
+  // 工作台下钻预置 source/status（如 source=MERCHANT&status=OPEN）：
+  // 只认字典值域，非法值清回全部；筛选框可手动清回全部、重置亦清。
+  if ('source' in route.query) {
+    const raw = typeof route.query.source === 'string' ? route.query.source : '';
+    // 来源值域以字典 repair_ticket_source 为准，不再硬编码白名单（新来源会被误清成全部）
+    const known = sourceOptions.value.map((o) => String(o.value));
+    const next = !raw || !known.length || known.includes(raw) ? raw : '';
+    if (next !== source.value) {
+      source.value = next;
+      changed = true;
+    }
+  }
+  if ('status' in route.query) {
+    const raw = typeof route.query.status === 'string' ? route.query.status : '';
+    const next = ['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED'].includes(raw) ? raw : '';
+    if (next !== status.value) {
+      status.value = next;
       changed = true;
     }
   }
@@ -677,6 +724,10 @@ function priorityLabel(p?: string) {
 function faultLabel(f?: string) {
   return displayLabel('repair_fault_type', f, '未知');
 }
+function sourceLabel(s?: string) {
+  // 缺失不得伪装成 OPS 平台创建
+  return s ? displayLabel('repair_ticket_source', s, '未知来源') : '来源未知';
+}
 
 // 行操作迁入 CrudTable 统一操作列（TableActions 呈现）；权限过滤走 CrudRowAction.perm
 function rowActions(row: Ticket): CrudRowAction[] {
@@ -734,7 +785,16 @@ function onAction({ key, row }: { key: string; row: Ticket }) {
   else if (key === 'cancel') void transition(row, 'CANCELLED');
 }
 
+function syncRouteQuery() {
+  const query: Record<string, string> = {};
+  if (keyword.value.trim()) query.keyword = keyword.value.trim();
+  if (status.value) query.status = status.value;
+  if (source.value) query.source = source.value;
+  if (deviceId.value) query.deviceId = deviceId.value;
+  void router.replace({ query });
+}
 function search() {
+  syncRouteQuery();
   void crud.search();
 }
 
@@ -744,6 +804,8 @@ function reset() {
   deviceId.value = '';
   priority.value = '';
   faultType.value = '';
+  source.value = '';
+  syncRouteQuery();
   void crud.search();
 }
 
@@ -877,7 +939,11 @@ async function collectOtherTransitionRemark(next: string): Promise<string | unde
   return value.trim() || undefined;
 }
 
+const transitioningId = ref<number | null>(null);
 async function transition(row: Ticket, next: string) {
+  if (transitioningId.value != null) return;
+  // busy 在确认框前置位，防双击重复 transition POST
+  transitioningId.value = row.ticketId;
   try {
     let remark: string | undefined;
     let unlockDevice = false;
@@ -922,6 +988,8 @@ async function transition(row: Ticket, next: string) {
     if (e !== 'cancel' && e !== 'close') {
       ElMessage.error(e instanceof Error ? e.message : '流转失败');
     }
+  } finally {
+    transitioningId.value = null;
   }
 }
 
@@ -938,7 +1006,14 @@ onActivated(() => {
 });
 
 watch(
-  () => [route.query.deviceId, route.query.keyword, route.query.ticketId] as const,
+  () =>
+    [
+      route.query.deviceId,
+      route.query.keyword,
+      route.query.ticketId,
+      route.query.source,
+      route.query.status
+    ] as const,
   () => {
     if (applyRouteQuery()) {
       void crud.search();

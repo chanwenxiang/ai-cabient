@@ -114,6 +114,17 @@ export const ConsumerEndpoints = {
     `${API_PREFIX}/devices/${encodeURIComponent(deviceId)}/ad-play`,
   deviceFaultReport: (deviceId: string) =>
     `${API_PREFIX}/devices/${encodeURIComponent(deviceId)}/fault-report`,
+  /** V666 本人报修进度列表 */
+  deviceFaultReportsMine: `${API_PREFIX}/devices/fault-reports/mine`,
+  /** V666 撤回报修：仅待处理 */
+  deviceFaultReportWithdraw: (reportId: number | string) =>
+    `${API_PREFIX}/devices/fault-reports/${encodeURIComponent(String(reportId))}/withdraw`,
+  /** 争议补充证据/说明：仅本人 OPEN 工单 */
+  disputeSupplementEvidence: (ticketId: string) =>
+    `${API_PREFIX}/disputes/${encodeURIComponent(ticketId)}/supplement-evidence`,
+  /** 争议撤回：仅本人 OPEN；已付不动钱，未付按确认账单扣款 */
+  disputeWithdraw: (ticketId: string) =>
+    `${API_PREFIX}/disputes/${encodeURIComponent(ticketId)}/withdraw`,
   /** 账户发票（AccountController /invoices） */
   accountInvoices: `${API_PREFIX}/account/invoices`,
   /** 批次2 开票撤回：仅 PENDING */
@@ -134,6 +145,9 @@ export const ConsumerEndpoints = {
   /** 批次2 反馈撤回：仅 PENDING */
   feedbackWithdraw: (feedbackId: number | string) =>
     `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/withdraw`,
+  /** 反馈追问：仅已回复，追问后回待处理 */
+  feedbackFollowUp: (feedbackId: number | string) =>
+    `${API_PREFIX}/feedback/${encodeURIComponent(String(feedbackId))}/follow-up`,
   /** 反馈满意度评价主路径：2026-12-28 新增 ConsumerFeedbackController
    * /api/v2/feedback/{id}/rating（HANDLED/REPLIED 可评，只评一次）。 */
   feedbackRating: (feedbackId: string) =>

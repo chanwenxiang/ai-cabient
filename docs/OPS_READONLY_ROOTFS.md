@@ -98,7 +98,7 @@
 - **消费者微信小程序**：`pnpm build:consumer-mp` rc=0；`check-mp-scoped-hash` OK（wxml/wxss scoped 哈希成对）、`mark-mp-build-kind release`、`check-mp-release-bundle` OK（appid=`wx6dacefb3671de630`、urlCheck=true、无回环基址）。产物 `clients/consumer-mp/dist/build/mp-weixin`。
 - **商户微信小程序**：`pnpm build:merchant-mp` rc=0；同上三项判据均 OK（appid=`wxf7de3625991a6431`）。产物 `clients/merchant-mp/dist/build/mp-weixin`。
 - **支付宝小程序**：`pnpm --filter @aicabinet/consumer-mp build:mp-alipay` rc=0，`inject-alipay-mp-env` 把 `mini.project.json` 的 appid 从占位 `touristappid` 注入为真实 **2021007118617**；产物 `clients/consumer-mp/dist/build/mp-alipay`（导入支付宝开发者工具即用）。
-- **alipay-mp-shell 壳**：无编译步骤（纯项目目录，直接导入上传）；跑 `check:alipay-shell-gate` → OK「12 个文件零命中——支付宝口径、占位如实说明、无网络调用、凭证不落仓」。
+- **alipay-mp-shell 壳**：无编译步骤（纯项目目录，直接导入上传）；当时跑 check:alipay-shell-gate → OK「12 个文件零命中——支付宝口径、占位如实说明、无网络调用、凭证不落仓」（壳与该门禁现已整批删除，2026-12-30 核实，本条为历史记录）。
 - **本地容器**：`docker compose --env-file .env -f docker-compose.yml -f docker-compose.apps.yml -f docker-compose.xxljob.yml -f docker-compose.win-ports.yml --profile apps build`（rc=0，BuildKit 788s，镜像构建含 maven 全量下载）；随后 `… up -d` rc=0。
   - 镜像：`trade-service:local`=`a17dde1db7a7`（新建）、`jiangyi-gateway:local`=`aa1c7918f639`（新建）、`device-service:local`=`56932de9e7a6`（**cache hit，镜像 ID 与 4 小时前一致**——device-service 源码自上次构建后无提交，非未重建）。
   - 容器：`trade-service` / `device-service` / `jiangyi-gateway` 均已用上述镜像重建，均 **healthy**；三容器 `docker inspect .Image` 与对应 tag 镜像 ID **逐一一致**。

@@ -97,6 +97,22 @@ assert(
   `正例应解析 2 对象 5 键，实际 ${scan.objects}/${scan.keys}`
 );
 
+// 6b) 语义补（2026-12-30）：方法简写/数字键与字符串键/getter 重复同样红
+assert(
+  problemsOf('export const E = { a() { return 1; }, a() { return 2; } };').some((p) =>
+    /重复登记/.test(p)
+  ),
+  '方法简写重复键必须红'
+);
+assert(
+  problemsOf("export const E = { 1: '/a', '1': '/b' };").some((p) => /重复登记/.test(p)),
+  '数字键与字符串键同名必须红'
+);
+assert(
+  problemsOf('export const E = { get a() { return 1; }, get a() { return 2; } };').length > 0,
+  'getter 重复必须红（解析不可信也红，不静默放行）'
+);
+
 // 7) 真实仓面：三端 api/*endpoints*.ts 当前零重复且锚点达标
 const files = {};
 for (const dir of [

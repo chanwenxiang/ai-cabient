@@ -31,9 +31,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 中危 66 同族清理（2026-12-30）：扫描根固定为仓根，不接受 GATE_ROOT
+// 环境变量改根（CI 可被改指假树假绿）；夹具走 evaluate(root) 注入沙箱。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-refund-responsibility-reasoncode-propagation]';
 const BATCH_FILE =
   'services/trade-service/src/main/java/com/aicabinet/trade/service/BatchRefundService.java';
@@ -116,6 +116,12 @@ export function judgeBatch(rel, rawSrc) {
   if (!/\.setReasonCode\s*\(/.test(code)) {
     problems.push(`B1 ${rel}: 批量落库缺 setReasonCode——原因代码不落库，回库口径丢失`);
   }
+  // setter 锚点在场但传 null/空串 = 没落库（2026-12-30 语义夹具补）
+  for (const setter of ['setResponsibilityParty', 'setReasonCode']) {
+    if (new RegExp(`\\.${setter}\\s*\\(\\s*(?:null|"")\\s*\\)`).test(code)) {
+      problems.push(`B1 ${rel}: ${setter}(null/空串)——锚点在场但字段未落库，成本归属丢失`);
+    }
+  }
   if (
     !/Objects\.equals\s*\([^;]*responsibilityParty\s*\(\s*\)[^;]*getResponsibilityParty\s*\(\s*\)/.test(
       code
@@ -125,6 +131,21 @@ export function judgeBatch(rel, rawSrc) {
   }
   if (!/Objects\.equals\s*\([^;]*reasonCode\s*\(\s*\)[^;]*getReasonCode\s*\(\s*\)/.test(code)) {
     problems.push(`B2 ${rel}: 幂等重放未比对 reasonCode——同键可改写回库/成本口径`);
+  }
+  // 比对必须取反拦截（!equals 才 throw）；正形态 equals 进 throw 分支 = 同参被拦、异参放行
+  for (const field of ['responsibilityParty', 'reasonCode']) {
+    const getter = field === 'responsibilityParty' ? 'getResponsibilityParty' : 'getReasonCode';
+    const hasEquals = new RegExp(
+      `Objects\\.equals\\s*\\([^;]*${field}\\s*\\(\\s*\\)[^;]*${getter}\\s*\\(\\s*\\)`
+    ).test(code);
+    const hasNegated = new RegExp(
+      `!\\s*(?:[\\w.]+\\.)?Objects\\.equals\\s*\\([^;]*${field}\\s*\\(\\s*\\)[^;]*${getter}\\s*\\(\\s*\\)`
+    ).test(code);
+    if (hasEquals && !hasNegated) {
+      problems.push(
+        `B2 ${rel}: ${field} 重放比对未取反拦截（须 !Objects.equals 异参才 throw）——同参被拦、异参改写放行`
+      );
+    }
   }
   const statements = code.split(';');
   if (
@@ -179,6 +200,18 @@ export function judgeSettle(rel, rawSrc) {
   }
   if ((respCheck || reasonCheck) && !/\bthrow\b/.test(code)) {
     problems.push(`S2 ${rel}: 异参比对后无 throw——比对不拦截等于没比`);
+  }
+  // 比对须取反（!equalsIgnoreCase 异参才 throw）；正形态 = 同参被拦、异参放行
+  for (const field of ['responsibilityParty', 'reasonCode']) {
+    const hasCheck = field === 'responsibilityParty' ? respCheck : reasonCheck;
+    const hasNegated = new RegExp(
+      `!\\s*${field}[^;{}]*equalsIgnoreCase\\s*\\(\\s*ctx\\.${field}\\s*\\(\\s*\\)`
+    ).test(code);
+    if (hasCheck && !hasNegated) {
+      problems.push(
+        `S2 ${rel}: ${field} 重放比对未取反拦截（须 !equalsIgnoreCase 异参才 throw）——同参被拦、异参改写放行`
+      );
+    }
   }
   const adjust = /adjustSplitAfterPartialRefund\s*\(([^;]*?)\)\s*;/.exec(code);
   if (!adjust) {

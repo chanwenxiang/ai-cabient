@@ -682,8 +682,8 @@ const crud = useCrudTable<PromotionRow>({
       AdminEndpoints.promotionsList(q),
       'GET'
     );
-  },
-  sort: { prop: 'activityId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const activityTypeOptions = computed(() => {

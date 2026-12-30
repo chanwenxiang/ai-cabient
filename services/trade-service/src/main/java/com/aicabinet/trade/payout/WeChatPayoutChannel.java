@@ -241,6 +241,15 @@ public class WeChatPayoutChannel implements PayoutChannel {
         }
         if (outcome.found() && outcome.bill() != null) {
             WeChatTransferClient.TransferResponse bill = outcome.bill();
+            // 查单裁决同回调双核：金额缺失/不一致或收款人不一致不落终态，保持 PAYING 人工核对。
+            if ((bill.isSuccess() || bill.isTerminalFail())
+                    && (bill.transferAmountCents() == null
+                    || bill.transferAmountCents() != command.netCents()
+                    || (bill.openid() != null && !bill.openid().isBlank()
+                    && !bill.openid().trim().equals(command.accountNo())))) {
+                throw new PayoutPendingException(
+                        "查单金额/收款人核验不通过，保持 PAYING 转人工核对", command.idemKey());
+            }
             if (bill.isSuccess()) {
                 return PayoutResult.paid(bill.transferBillNo(), "微信转账成功（查单裁决：单据已存在且已到账）");
             }
@@ -269,7 +278,7 @@ public class WeChatPayoutChannel implements PayoutChannel {
         boolean failed = bill.isTerminalFail();
         String detail = bill.describeFail().orElse(state);
         return java.util.Optional.of(new BillState(state, success, failed,
-                bill.transferBillNo(), detail));
+                bill.transferBillNo(), detail, bill.transferAmountCents(), bill.openid()));
     }
 
     /**

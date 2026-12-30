@@ -34,12 +34,10 @@ import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-admin-write-perm-codes]';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = process.env.ADMIN_WRITE_PERM_ROOT
-  ? process.env.ADMIN_WRITE_PERM_ROOT
-  : join(ROOT, 'clients', 'admin-vue', 'src');
-const SERVICES = process.env.ADMIN_WRITE_PERM_BACKEND
-  ? process.env.ADMIN_WRITE_PERM_BACKEND
-  : join(ROOT, 'services');
+// 扫描面固定仓内路径（2026-12-30 gate-root-env-ban）：不接受环境变量
+// 改扫描根/后端根（CI 可被改指假树假绿）。
+const SRC = join(ROOT, 'clients', 'admin-vue', 'src');
+const SERVICES = join(ROOT, 'services');
 
 const ARRAY_PATTERNS = [
   /\bperm\s*:\s*\[([^\]]*)\]/g,
@@ -283,7 +281,7 @@ for (const { full, rel } of files) {
 
 // 解析退化保护：扫描面必须非空，否则判据改坏时会静默假绿
 // （负向验证的沙箱树很小，用 env 下调下限；真实树恒为默认 20）
-const MIN_FILES = Number(process.env.ADMIN_WRITE_PERM_MIN_FILES || 20);
+const MIN_FILES = 20; // 扫描面锚点固定，不接受环境变量调低（假绿口子）
 if (files.length < MIN_FILES) {
   console.error(`${TAG} FAIL: 只扫到 ${files.length} 个文件，扫描根疑似错误（${SRC}）`);
   process.exit(1);

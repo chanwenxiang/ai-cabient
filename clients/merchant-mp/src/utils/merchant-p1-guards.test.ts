@@ -178,8 +178,10 @@ describe('P1 页面接线（源码契约）', () => {
     expect(orders).toContain('exportOrgId.value || undefined');
     expect(orders).toContain('{{ exportScopeText }}');
     expect(endpoints).toContain('merchantId=${encodeURIComponent(merchantId)}');
-    expect(merchantApi).toContain(
-      'ordersExport(deviceId, merchantId ?? (getOrgFilter() || undefined))'
-    );
+    // 导出与列表同范围：订单列表按组织收窄 ⇒ 'org'（缺省跟随组织、显式值尊重，
+    // 语义等价旧 merchantId ?? (getOrgFilter() || undefined)，显式空串=全部）；
+    // 结算/分账列表恒全量 ⇒ 'all'，不得偷偷按组织收窄。
+    expect(merchantApi).toContain("resolveExportMerchantId('org', merchantId, getOrgFilter())");
+    expect(merchantApi).toContain("resolveExportMerchantId('all', merchantId, getOrgFilter())");
   });
 });

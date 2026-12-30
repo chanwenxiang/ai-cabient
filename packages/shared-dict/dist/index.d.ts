@@ -25,6 +25,15 @@
  */
 export declare const OPS_MANAGED_DICT_TYPES: ReadonlySet<string>;
 export declare function isOpsManagedDict(type: string): boolean;
+/**
+ * 标签钉死 baseline、运行时覆盖不生效的字典类型（2026-12-30 中危）。
+ * pay_channel / verify_channel 是资金/验证渠道事实标签：运营在字典管理把
+ * WECHAT 改成「支付宝」之类覆盖会让账单/退款/验证流水的渠道被误读，
+ * 且支付宝端中性化收口（pay-channel-label）也建立在 baseline 语义上。
+ * 渠道增删走代码 + 后端 PayChannels 同步，不走字典覆盖。
+ */
+export declare const PINNED_LABEL_DICT_TYPES: ReadonlySet<string>;
+export declare function isPinnedLabelDict(type: string): boolean;
 export declare function isRuntimeDictLoaded(): boolean;
 export type SetDictOverridesOptions = {
     /** 是否标记本次为成功拉取的 runtime；默认 true（传入 map 时）。clear 请用 clearDictOverrides。 */
@@ -125,6 +134,7 @@ export declare const DICT: {
         readonly BALANCE_REFUND: "余额退款";
         readonly WITHDRAW_SUCCESS: "提现成功";
         readonly WITHDRAW_FAILED: "提现失败";
+        readonly MERCHANT_QUALIFICATION: "商户资质审核";
     };
     /** 设备租赁账单状态（V436，MA-131）：词表与 site_rent_bill_status 同族对齐 */
     readonly device_rental_bill_status: {
@@ -185,6 +195,13 @@ export declare const DICT: {
         readonly CLOSED: "已关闭";
         readonly WITHDRAWN: "已撤回";
     };
+    /** V666 消费者故障报修状态（运营异常卡领取/结案回流） */
+    readonly device_fault_report_status: {
+        readonly PENDING: "待处理";
+        readonly PROCESSING: "处理中";
+        readonly HANDLED: "已处理";
+        readonly WITHDRAWN: "已撤回";
+    };
     readonly split_status: {
         readonly PENDING: "待处理";
         readonly LEDGER_ONLY: "仅记账";
@@ -204,6 +221,11 @@ export declare const DICT: {
         readonly ONLINE: "在线";
         readonly OFFLINE: "离线";
         readonly UNKNOWN: "未知";
+    };
+    /** V675：device_info.power_supply_status 三方对齐，与 SysDictBootstrap 同步（NULL=无电源信号不入族）。 */
+    readonly device_power_supply_status: {
+        readonly MAINS: "市电供电";
+        readonly BATTERY: "备用电池";
     };
     readonly device_lifecycle: {
         readonly IDLE: "未投放";
@@ -233,6 +255,10 @@ export declare const DICT: {
         readonly IN_PROGRESS: "处理中";
         readonly DONE: "已完成";
         readonly CANCELLED: "已取消";
+    };
+    readonly repair_ticket_source: {
+        readonly OPS: "平台创建";
+        readonly MERCHANT: "商户申请";
     };
     readonly line_manager_status: {
         readonly ACTIVE: "启用";
@@ -314,11 +340,12 @@ export declare const DICT: {
         readonly INACTIVE: "停用";
         readonly DELETED: "已注销";
     };
-    /** R20 P3-1 第 13 批：审批链两列域不同（instance 无 SKIPPED）必须分族；CANCELLED 全仓无写点不入域。 */
+    /** R20 P3-1 第 13 批：审批链两列域不同（instance 无 SKIPPED）必须分族；V663 cancelPending 写 CANCELLED，族与 CHECK 同步扩域。 */
     readonly approval_instance_status: {
         readonly PENDING: "待审批";
         readonly APPROVED: "已通过";
         readonly REJECTED: "已驳回";
+        readonly CANCELLED: "已取消";
     };
     readonly approval_task_status: {
         readonly PENDING: "待审批";
@@ -351,6 +378,7 @@ export declare const DICT: {
     readonly notification_log_status: {
         readonly SENT: "已发送";
         readonly FAILED: "投递失败";
+        readonly CLOSED: "已关闭";
     };
     /** R20 P3-1 第 15 批：线路链（V133/V358 重建后模型）。line_device {ACTIVE,INACTIVE} 复用
      *  active_inactive_status 通用族；读侧遗留 BOUND 为旧表死值容忍（无写点）。 */
@@ -400,6 +428,7 @@ export declare const DICT: {
         readonly FAILED: "失败退避";
         readonly SENT: "已投递";
         readonly DEAD: "重试超限";
+        readonly CLOSED: "已关闭停投";
     };
     readonly settlement_payee_status: {
         readonly ACTIVE: "启用";
@@ -800,6 +829,8 @@ export declare const DICT: {
         readonly WITHDRAW_PAYING_MANUAL: "商户提现打款中待核对";
         readonly LINE_WITHDRAW_PAYING_MANUAL: "线长提现打款中待核对";
         readonly PLATFORM_FUND_PAYOUT_MISSING: "提现已打款但资金池无出款流水";
+        readonly DISPUTE_WITHDRAW_FINALIZE_FAILED: "消费者撤回争议已扣款但工单收尾失败";
+        readonly LINE_WITHDRAW_TICKET_MISSING: "线长提现待确认但票据存储未装配";
     };
     readonly ops_exception_action: {
         readonly OPS_EXCEPTION_CLAIM: "领取异常";
@@ -1153,6 +1184,8 @@ export declare const DICT: {
         readonly BALANCE_INSUFFICIENT: "余额不足";
         readonly JIANGYI_AUTO_RESTOCK_SYNC_FAIL: "商品上架同步失败";
         readonly JIANGYI_MULTI_SHELF_FAIL: "多柜商品上架失败";
+        readonly DISPUTE_WITHDRAW_FINALIZE_FAILED: "消费者撤回争议已扣款但工单收尾失败";
+        readonly LINE_WITHDRAW_TICKET_MISSING: "线长提现待确认但票据存储未装配";
     };
     /** 商品类目：运营在字典管理维护；runtime 为准 */
     readonly category_code: Record<string, string>;
@@ -1176,7 +1209,13 @@ export declare function formatConsistencyTableName(tableName: string | null | un
  */
 export declare function formatConsistencyMessage(message: string | null | undefined): string;
 export declare function displayLabel(type: DictType | string, code: string | null | undefined, empty?: string): string;
-/** 操作人展示：系统任务 / 无姓名时可读 */
+/** 手机号脱敏：138****1234；非 11 位也只露头尾，绝不回吐全号。 */
+export declare function maskActorPhone(phone: string): string;
+/**
+ * 操作人展示：系统任务 / 无姓名时可读。
+ * 中危（2026-12-30）：无姓名时原回退**全手机号**，审计/理货/盘点列表把
+ * 操作人手机号整号暴露给所有可见角色；现一律脱敏，姓名本身是手机号时同理。
+ */
 export declare function actorDisplayName(input: {
     name?: string | null;
     phone?: string | null;

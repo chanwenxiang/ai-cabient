@@ -288,10 +288,14 @@ async function searchRecords(q: string, seq: number) {
         // 失败不再静默装无结果（审查 §三.6）：面板明示结果可能不全
         if (seq === searchSeq) recordSearchFailed.value = true;
       });
-    // 单路超时不拖垮整次搜索；慢接口被丢弃。
+    // 单路超时不拖垮整次搜索；慢接口被丢弃，但必须明示结果可能不全——
+    // 此前超时静默丢路，与「无结果」长得一样（中危）。
     // 🔴 定时器此前从不清理：每次搜索 5 路各留一个 8s 定时器。
     const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, SEARCH_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        if (seq === searchSeq) recordSearchFailed.value = true;
+        resolve();
+      }, SEARCH_TIMEOUT_MS);
     });
     return Promise.race([req, timeout]).finally(() => {
       if (timer !== undefined) clearTimeout(timer);

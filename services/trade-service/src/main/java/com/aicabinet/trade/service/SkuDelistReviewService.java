@@ -254,9 +254,19 @@ public class SkuDelistReviewService {
 
     @Transactional(readOnly = true)
     public PageResult<SkuDelistReviewDto> listPage(int page, int size) {
+        return listPage(page, size, null, null);
+    }
+
+    /** status 非法值 400 fail-closed；keyword 服务端真筛选（此前前端拉全量过滤）。 */
+    @Transactional(readOnly = true)
+    public PageResult<SkuDelistReviewDto> listPage(int page, int size, String status, String keyword) {
+        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
+        if (st != null && !List.of("PENDING", "RECOMMEND_DELIST", "DELISTED", "KEPT").contains(st)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
         int p = Math.max(page, 0);
         int s = Math.min(Math.max(size, 1), 100);
-        Page<SkuDelistReview> result = reviewRepository.searchPage(p, s);
+        Page<SkuDelistReview> result = reviewRepository.searchPage(p, s, st, keyword); 
         Map<String, SkuCatalog> skus = skuCatalogRepository.findAllByOrderBySkuIdAsc().stream()
                 .collect(LinkedHashMap::new, (m, e) -> m.put(e.getSkuId(), e), LinkedHashMap::putAll);
         List<SkuDelistReviewDto> items = result.getRecords().stream()

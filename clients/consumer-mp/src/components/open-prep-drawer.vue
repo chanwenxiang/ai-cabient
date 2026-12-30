@@ -498,7 +498,12 @@ async function onSignPayScore() {
     account.value = await consumerApi.account();
     // lane B：签约接口返回不等于已生效——刷新后账户未开通时不得报「已开通」。
     if (account.value?.payscoreEnabled) {
-      showSuccess('\u652f\u4ed8\u5206\u5df2\u5f00\u901a');
+      // 条件编译真排除：竞品品牌文案只进非支付宝产物（转义字面量已被泄漏门禁解码判红）
+      let signSuccessText = '免密支付已开通';
+      // #ifndef MP-ALIPAY
+      signSuccessText = '支付分已开通';
+      // #endif
+      showSuccess(signSuccessText);
       if (payReady.value) emit('done', entryChannel.value || 'WECHAT');
     } else {
       err.value = '开通申请已提交，生效后即可开门；若长时间未生效请稍后重试';

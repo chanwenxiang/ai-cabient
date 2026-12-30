@@ -103,6 +103,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="walletsCrud"
+              pref-key="wallets"
               row-key="merchantId"
               selectable
               :actions="walletRowActions"
@@ -272,6 +273,7 @@
         <div class="table-scroll">
           <CrudTable
             :table="wdCrud"
+            pref-key="withdrawals"
             row-key="requestId"
             selectable
             :actions="wdRowActionsFn"
@@ -717,6 +719,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { csvFileName } from '@/utils/csv';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/auth';
@@ -729,6 +732,7 @@ import { displayLabel } from '@aicabinet/shared-dict';
 import { useDictOptions } from '@/composables/useDictOptions';
 import { yuanText as yuan, yuanToCents, bpsText } from '@/utils/display';
 import { maskPhoneDisplay } from '@/utils/phone-mask';
+import { sumKnown } from '@/utils/report-metrics';
 import {
   payoutModeConfirmText,
   payoutModeKind,
@@ -902,7 +906,11 @@ const feeRuleHelp = computed(() => {
   return `手续费在提现申请时快照：到账 = 申请额 − 固定费 − 申请额 × 万分比，再受封顶约束。${globalRule}此处只配单个商户的降档或免收；单笔与单日限额也以系统参数为准，调价不追溯已成立提现单。`;
 });
 const keyword = ref('');
-const wdStatus = ref('');
+// 工作台「待审提现」下钻 ?tab=withdraws&status=PENDING_REVIEW：此前不读 status，
+// 落到全部提现列表，计数与列表对不上。
+const wdStatus = ref(
+  typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : ''
+);
 // 深链 requestId/keyword 落入提现关键词框，后端按单号等字段真筛选
 const wdKeyword = ref(
   focusWithdrawId.value ||
@@ -1133,6 +1141,7 @@ function onTab() {
   const query: Record<string, string> = {};
   if (tab.value !== 'wallets') query.tab = tab.value;
   if (focusWithdrawId.value) query.requestId = focusWithdrawId.value;
+  if (wdStatus.value) query.status = wdStatus.value;
   void router.replace({ query });
   reload();
 }
@@ -1140,14 +1149,18 @@ function onTab() {
 function applyRouteTab() {
   const next = tabFromRoute();
   const nextFocus = typeof route.query.requestId === 'string' ? route.query.requestId.trim() : '';
-  const changed = next !== tab.value || nextFocus !== focusWithdrawId.value;
+  const nextStatus =
+    typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : '';
+  const changed =
+    next !== tab.value || nextFocus !== focusWithdrawId.value || nextStatus !== wdStatus.value;
   tab.value = next;
   focusWithdrawId.value = nextFocus;
+  wdStatus.value = nextStatus;
   if (nextFocus) wdKeyword.value = nextFocus;
   return changed;
 }
 watch(
-  () => [route.query.tab, route.query.requestId] as const,
+  () => [route.query.tab, route.query.requestId, route.query.status] as const,
   () => {
     if (applyRouteTab()) reload();
   }
@@ -1288,9 +1301,12 @@ async function exportArrearsCsv() {
         '当前没有可导出的欠款商户（名单只有表头）；若你是线长，也可能是欠款商户不在你的范围内'
       );
     }
-    await downloadAuthFile(
-      AdminEndpoints.merchantWalletsArrearsCsv,
-      csvFileName('merchant-wallet-arrears')
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.merchantWalletsArrearsCsv,
+        csvFileName('merchant-wallet-arrears')
+      ),
+      '已导出欠款商户'
     );
   } catch (e) {
     ElMessage.error(errorMessage(e, '导出失败'));
@@ -1535,8 +1551,9 @@ async function batchReviewWithdraws(approve: boolean) {
     return;
   }
   const label = approve ? '通过并打款' : '驳回';
-  // 合计金额必须进确认框：批量点下去是真金白银的打款，只报条数等于让运营盲签
-  const totalCents = targets.reduce((sum, r) => sum + (r.amountCents ?? 0), 0);
+  // 合计金额必须进确认框：批量点下去是真金白银的打款，只报条数等于让运营盲签。
+  // 任一金额缺失合计未知（sumKnown→null→未统计），不按 0 低估打款总额。
+  const totalCents = sumKnown(targets.map((r) => r.amountCents));
   try {
     await ElMessageBox.confirm(
       approve

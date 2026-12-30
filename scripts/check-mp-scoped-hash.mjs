@@ -143,16 +143,14 @@ export function countTemplates(root) {
 
 function main() {
   const args = process.argv.slice(2);
-  // 显式入参按调用方 cwd 解析（package.json 在各子包目录里执行），默认根按仓库根解析
-  // MP_SCOPED_HASH_ROOTS 用于本地复刻「CI 干净检出无产物」的场景（夹具用）：
-  // 逗号分隔、按 cwd 解析；不设则回落仓库内 4 个默认产物目录。
-  const envRoots = process.env.MP_SCOPED_HASH_ROOTS;
+  // 显式入参按调用方 cwd 解析（package.json 在各子包目录里执行），默认根按仓库根解析。
+  // 不接受环境变量改产物根（2026-12-30 gate-root-env-ban：CI 设个变量即可
+  // 把扫描面改指空目录走「无产物验接线」分支假绿）；夹具复刻「CI 干净检出
+  // 无产物」改走把门禁复制进沙箱 scripts/ 并摆两端 package.json 后无参 spawn。
   const roots =
     args.length > 0
       ? args.map((p) => resolve(process.cwd(), p))
-      : envRoots
-        ? envRoots.split(',').map((p) => resolve(process.cwd(), p.trim()))
-        : DEFAULT_ROOTS.map((p) => resolve(ROOT, p));
+      : DEFAULT_ROOTS.map((p) => resolve(ROOT, p));
   const existing = roots.filter((r) => existsSync(r));
   if (existing.length === 0) {
     if (args.length > 0) {

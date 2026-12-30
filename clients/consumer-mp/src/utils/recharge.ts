@@ -94,11 +94,30 @@ function bindRechargeAttemptOrder(key: string, orderId: string): void {
   }
 }
 
-/** 终态错误：本意图已确定不会到账，清 attempt 让下一次点击换新 key 建新单。 */
-function isTerminalRechargeError(e: unknown): boolean {
-  return (
-    e instanceof Error &&
-    /已取消支付|取消|关闭|CANCELLED|REFUNDED|不存在|404|NOT_FOUND/i.test(e.message)
+/**
+ * 终态错误：本意图已确定不会到账，清 attempt 让下一次点击换新 key 建新单。
+ *
+ * 中危（2026-12-30）：原宽泛子串 /取消|关闭|404|不存在/ 会误清 attempt——
+ * 「取消失败请重试」「活动已关闭」「金额 4040 分」这类非终态文案一旦命中，
+ * 下一次点击换新 key，旧单若其实已建/已付就可能重复充值。现收紧为：
+ * - 结构化优先：status=404 或 code=NOT_FOUND/CANCELLED/REFUNDED；
+ * - 文案只认锚定的终态短语（已取消支付/订单已取消/订单已关闭/已退款/订单不存在），
+ *   且带否定/失败后缀（取消失败/未取消/关闭失败）不算终态。
+ * 拿不准一律保留 attempt（结果未知同口径，宁可回放旧单不可新键重付）。
+ */
+export function isTerminalRechargeError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const err = e as Error & { status?: number; code?: string };
+  const code = String(err.code || '')
+    .trim()
+    .toUpperCase();
+  if (err.status === 404 || code === 'NOT_FOUND' || code === 'CANCELLED' || code === 'REFUNDED') {
+    return true;
+  }
+  const msg = err.message || '';
+  if (/取消失败|未取消|关闭失败|未关闭|退款失败|取消中|关闭中/.test(msg)) return false;
+  return /已取消支付|订单已取消|充值已取消|订单已关闭|充值已关闭|已退款|订单不存在|充值单不存在|\bCANCELLED\b|\bREFUNDED\b|\bNOT_FOUND\b/i.test(
+    msg
   );
 }
 
@@ -150,7 +169,8 @@ function isRechargeOrderNotFound(e: unknown): boolean {
   return (
     err.status === 404 ||
     String(err.code || '').toUpperCase() === 'NOT_FOUND' ||
-    /不存在|404|NOT_FOUND/i.test(err.message)
+    // 文案只认锚定短语：裸「404/不存在」子串会把金额/其它对象不存在误判订单终态
+    /订单不存在|充值单不存在|\bNOT_FOUND\b/i.test(err.message)
   );
 }
 
@@ -276,13 +296,10 @@ async function doResumePendingRecharge(): Promise<boolean> {
     if (/超时|timeout|无法连接|网络|request:fail/i.test(msg)) {
       return false;
     }
-    // 已取消/关闭：清掉 pending，避免每次进「我的」都弹错误
-    if (/取消|关闭|CANCELLED|REFUNDED/i.test(msg)) {
-      forgetPendingRecharge(orderId);
-      return false;
-    }
-    // 订单不存在等：清掉脏 pending（M-05 后 poll 原样抛 404，本分支才真正可达）
-    if (/不存在|404|NOT_FOUND/i.test(msg)) {
+    // 已取消/关闭/不存在：清掉 pending，避免每次进「我的」都弹错误。
+    // 必须走锚定终态判据：宽泛子串会把「取消失败/活动已关闭/金额4040」误判终态，
+    // forgetPendingRecharge 连绑定 attempt 一起清，下一次点击换新 key 可能重复充值。
+    if (isTerminalRechargeError(e) || isRechargeOrderNotFound(e)) {
       forgetPendingRecharge(orderId);
       return false;
     }
@@ -329,9 +346,16 @@ function wxPayMode(prepay: { debugInfo?: Record<string, string>; wxPay?: WxPayLi
  * 结果未知处理，绝不凭文案猜测未扣款。
  */
 export function isWxPayDefinitelyNotInitiated(message: string): boolean {
-  return /仅支持\u5fae\u4fe1小程序|当前环境不支持|not supported|unsupported|参数(错误|缺失|无效)|parameter|missing parameter|invalid (total_fee|parameter|sign|appid|mch|nonce|package|timestamp)|签名(错误|无效)|sign error|access denied|permission denied|未开通/i.test(
-    message
-  );
+  // 条件编译真排除：竞品品牌短语只进非支付宝产物（转义字面量已被泄漏门禁解码判红）；
+  // 支付宝端不调微信收银台、该短语不会出现，中性兜底不改变其余判据。
+  let brandPattern = '仅支持本应用小程序';
+  // #ifndef MP-ALIPAY
+  brandPattern = '仅支持微信小程序';
+  // #endif
+  return new RegExp(
+    `${brandPattern}|当前环境不支持|not supported|unsupported|参数(错误|缺失|无效)|parameter|missing parameter|invalid (total_fee|parameter|sign|appid|mch|nonce|package|timestamp)|签名(错误|无效)|sign error|access denied|permission denied|未开通`,
+    'i'
+  ).test(message);
 }
 
 /** 调起微信收银台（仅小程序 live 可用） */
@@ -621,7 +645,7 @@ async function runAlipayMiniRecharge(
         throw new Error('充值订单已取消或关闭');
       }
     } catch (e) {
-      if (e instanceof Error && /取消|关闭/.test(e.message)) throw e;
+      if (e instanceof Error && e.message === '充值订单已取消或关闭') throw e;
       // M-05 同类：订单不存在清脏 pending 原样抛；其它非瞬态（401/403）原样抛保留 pending
       if (isRechargeOrderNotFound(e)) {
         forgetPendingRecharge(prepay.orderId);

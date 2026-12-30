@@ -93,7 +93,13 @@ public interface PayoutChannel {
      * @param channelOrderNo 渠道单号
      * @param detail   失败原因/备注
      */
-    record BillState(String rawState, boolean success, boolean failed, String channelOrderNo, String detail) {
+    record BillState(String rawState, boolean success, boolean failed, String channelOrderNo, String detail,
+                     Long amountCents, String payeeAccountNo) {
+        /** 兼容构造：渠道查单不返回金额/收款人时为 null，上层按渠道口径决定是否可收口。 */
+        public BillState(String rawState, boolean success, boolean failed,
+                         String channelOrderNo, String detail) {
+            this(rawState, success, failed, channelOrderNo, detail, null, null);
+        }
     }
 
     /**

@@ -15,7 +15,6 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.ArgumentCaptor;
 
@@ -57,6 +56,10 @@ class MerchantReplenishmentTaskVideosTest {
         ReplenishmentTask task = new ReplenishmentTask();
         task.setTaskId(id);
         task.setDeviceId(deviceId);
+        // 显式钉开放未指派态：实体默认 status=PENDING、assignee=null。
+        // PENDING 本身不构成放行——指派旁路还要求 assignee==当前账号，
+        // 故本夹具仍必须走 FIELD 功能包闸（见 MerchantFeaturePackService）。
+        task.setStatus("PENDING");
         return task;
     }
 
@@ -79,7 +82,11 @@ class MerchantReplenishmentTaskVideosTest {
         Mockito.verify(permissionService).requirePermission(eq(1001L), perm.capture());
         assertEquals("merchant:replenishment:view", perm.getValue());
         Mockito.verify(merchantPortalGuard).requireAccess(1001L);
-        Mockito.verify(featurePackService).requireDevicePack(eq(1001L), eq("CAB-1"), anyString());
+        // 任务作用域闸：FIELD 包范围，或本人指派的开放任务（商户范围内）放行；
+        // 本用例开放但未指派（assignee=null、status=PENDING），不走指派旁路，走前者。
+        Mockito.verify(featurePackService).requireDevicePackOrAssignedOpenTask(
+                eq(1001L), eq("CAB-1"),
+                org.mockito.ArgumentMatchers.isNull(), eq("PENDING"));
     }
 
     @Test
@@ -96,11 +103,20 @@ class MerchantReplenishmentTaskVideosTest {
     @Test
     void taskOutsideDevicePack_isRejectedBeforeQueryingVideos() {
         Mockito.when(taskRepository.findById(19L)).thenReturn(Optional.of(task(19L, "CAB-OTHER")));
+        // 开放未指派（assignee=null、status=PENDING）不得借指派旁路越过功能包闸：
+        // 存根必须按生产实参 PENDING 匹配，否则闸根本没被触发、越权断言形同虚设。
         Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "该设备未开通功能包"))
-                .when(featurePackService).requireDevicePack(eq(1001L), eq("CAB-OTHER"), anyString());
+                .when(featurePackService).requireDevicePackOrAssignedOpenTask(
+                        eq(1001L), eq("CAB-OTHER"),
+                        org.mockito.ArgumentMatchers.isNull(), eq("PENDING"));
 
-        assertThrows(ResponseStatusException.class, () -> service.listTaskVideos(1001L, 19L));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.listTaskVideos(1001L, 19L));
 
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        Mockito.verify(featurePackService).requireDevicePackOrAssignedOpenTask(
+                eq(1001L), eq("CAB-OTHER"),
+                org.mockito.ArgumentMatchers.isNull(), eq("PENDING"));
         Mockito.verify(jiangyiOrderVideoService, Mockito.never()).playByTask(Mockito.any());
     }
 

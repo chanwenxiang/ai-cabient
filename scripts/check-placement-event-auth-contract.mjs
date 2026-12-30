@@ -46,9 +46,9 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-placement-event-auth-contract]';
-const ROOT = process.env.PLACEMENT_GATE_ROOT
-  ? process.env.PLACEMENT_GATE_ROOT
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；负向验证把门禁复制进沙箱 scripts/ 后 spawn。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const SRC = join(ROOT, 'clients', 'consumer-mp', 'src');
 const API_FILE = join(SRC, 'utils', 'consumer-api.ts');

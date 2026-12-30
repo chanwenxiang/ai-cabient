@@ -30,7 +30,7 @@ export function trendDates(range: TrendRange, today: string): string[] {
   return out;
 }
 
-export type TrendField = 'offlineEvents' | 'autoLockCount';
+export type TrendField = 'offlineDevices' | 'offlineEvents' | 'autoLockCount';
 
 /**
  * 把「日期 → KPI 行」投影成图表 series 数值。

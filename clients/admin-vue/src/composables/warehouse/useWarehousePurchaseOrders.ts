@@ -129,6 +129,18 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
     lines: []
   });
   const returnSources = ref<WarehousePurchaseRow[]>([]);
+  // V668 采购退货幂等：同一提交意图（弹窗打开后未改内容）复用同一键，
+  // 超时重试回放原退货单，不再二次扣仓/二次冲减应付；内容变更后换新键，
+  // 避免同键异载荷被后端 409 误伤正常改单重提。
+  let returnIdempotencyKey = '';
+  let returnAttemptFingerprint = '';
+  function newReturnIdempotencyKey() {
+    const rand =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    return `PR-${rand}`.slice(0, 64);
+  }
 
   /** CB-061：采购按「件」下单，收货按 packQty 换算成库存单位；取不到目录时按 1 兜底 */
   function packQtyOf(skuId: unknown): number {
@@ -563,6 +575,8 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
   }
 
   async function openReturn() {
+    returnIdempotencyKey = newReturnIdempotencyKey();
+    returnAttemptFingerprint = '';
     Object.assign(returnForm, {
       purchaseOrderId: null,
       notes: '',
@@ -660,9 +674,29 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         type: 'warning',
         appendTo: document.body
       });
+      // 内容与上次尝试不一致（改量/换单/改归因）即新提交意图，换键；
+      // 原样重试（超时/网络失败后重.点）复用同键，后端回放原单不双扣。
+      const attemptFingerprint = JSON.stringify({
+        purchaseOrderId: returnForm.purchaseOrderId,
+        notes: returnForm.notes || '',
+        reasonCategory: returnForm.reasonCategory || null,
+        responsibleParty: returnForm.responsibleParty || null,
+        defective: returnForm.defective ?? null,
+        lines: lines.map((l: WarehousePurchaseRow) => [
+          l.purchaseLineId,
+          l.sourceAllocationId,
+          l.sourceBinId,
+          l.quantity
+        ])
+      });
+      if (!returnIdempotencyKey || attemptFingerprint !== returnAttemptFingerprint) {
+        if (returnAttemptFingerprint) returnIdempotencyKey = newReturnIdempotencyKey();
+        returnAttemptFingerprint = attemptFingerprint;
+      }
       await api.request(AdminEndpoints.purchaseReturns, 'POST', {
         purchaseOrderId: returnForm.purchaseOrderId,
         notes: returnForm.notes,
+        idempotencyKey: returnIdempotencyKey,
         // V318 归因字段：null 直传（后端 trimToNull 处理），
         // **不用 `|| undefined`**—— 那会把「明确留空」与「没这个字段」混成一样。
         reasonCategory: returnForm.reasonCategory || undefined,
@@ -676,8 +710,12 @@ export function useWarehousePurchaseOrders(deps: UseWarehousePurchaseOrdersDeps)
         }))
       });
       returnDialog.value = false;
+      // 本意图已落单：清键防下一单误复用（openReturn 也会重生成，双保险）
+      returnIdempotencyKey = '';
+      returnAttemptFingerprint = '';
       ElMessage.success('退货完成');
       deps.loadedTabs.value.delete('returns');
+      deps.loadedTabs.value.delete('payables');
       deps.loadedTabs.value.delete('purchase');
       deps.loadedTabs.value.delete('inventory');
       deps.loadedTabs.value.delete('movements');

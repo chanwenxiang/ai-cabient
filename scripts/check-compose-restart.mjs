@@ -50,9 +50,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具把门禁复制进沙箱 scripts/ 后 spawn。
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-compose-restart]';
 const LIST = process.argv.includes('--list');
 

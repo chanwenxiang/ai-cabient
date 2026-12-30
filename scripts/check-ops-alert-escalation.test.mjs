@@ -127,8 +127,30 @@ try {
     fail(`还原后门禁仍判红（判据不可逆或沙箱被污染）：\n${after.out}`);
   }
   console.log(`${TAG} 还原态：门禁恢复绿 ✔`);
+
+  // ── 5b. 注入违规二：白名单留空退回全类型升级（E11，夜间误呼） ──
+  const brokenWhitelist = original.replace(
+    /(configured == null \|\| configured\.isBlank\(\)\) \{\s*)return false;/,
+    '$1return true;'
+  );
+  if (brokenWhitelist === original) fail('注入失败：未找到空白名单 fail-closed 分支');
+  writeFileSync(target, brokenWhitelist, 'utf8');
+  const duringWhitelist = await runGate(sandbox);
+  if (duringWhitelist.code === 0 || !/白名单留空/.test(duringWhitelist.out)) {
+    fail(`🔴 门禁对空白名单全类型升级没有判红（E11 恒绿）：\n${duringWhitelist.out}`);
+  }
+  console.log(`${TAG} 注入态二：门禁按预期判红并指出白名单留空 ✔`);
+  writeFileSync(target, original, 'utf8');
+  const afterWhitelist = await runGate(sandbox);
+  if (afterWhitelist.code !== 0) fail(`还原二后门禁仍判红：\n${afterWhitelist.out}`);
 } finally {
-  rmSync(sandbox, { recursive: true, force: true });
+  try {
+    rmSync(sandbox, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(
+      `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${sandbox}（${e?.message ?? e}）`
+    );
+  }
 }
 
 // ── 6. 真实树零残留断言（逐文件 md5 比对） ──

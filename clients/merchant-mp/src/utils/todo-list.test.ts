@@ -365,6 +365,14 @@ describe('matchTodoKpiCategory', () => {
     expect(matchTodoKpiCategory('JIANGYI_CLASS_MAPPING_MISS', 'offline')).toBe(true);
     expect(matchTodoKpiCategory('JIANGYI_PARAMS_NOT_READY', 'offline')).toBe(true);
   });
+  it('2026-12-30 新码归审核卡：撤回争议收尾失败（带 deviceId 进商户待办）/ 线长提现票据缺失', () => {
+    // 与 DISPUTE_FINALIZE_FAILED / LINE_WITHDRAW_PAYING_MANUAL 同为资金人工处置类，
+    // 不是设备故障/库存/临期——明确钉住归类，不靠未知兜底碰巧落对。
+    expect(matchTodoKpiCategory('DISPUTE_WITHDRAW_FINALIZE_FAILED', 'dispute')).toBe(true);
+    expect(matchTodoKpiCategory('DISPUTE_WITHDRAW_FINALIZE_FAILED', 'offline')).toBe(false);
+    expect(matchTodoKpiCategory('LINE_WITHDRAW_TICKET_MISSING', 'dispute')).toBe(true);
+    expect(matchTodoKpiCategory('LINE_WITHDRAW_TICKET_MISSING', 'offline')).toBe(false);
+  });
 });
 
 /**
@@ -468,7 +476,9 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'SUPPLIER_CREDENTIAL',
     'TRANSFER_IN_TRANSIT_OVERDUE',
     'WH_TRANSFER_OVERDUE',
-    'WRITE_OFF_UNDETERMINED'
+    'WRITE_OFF_UNDETERMINED',
+    'DISPUTE_WITHDRAW_FINALIZE_FAILED',
+    'LINE_WITHDRAW_TICKET_MISSING'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>

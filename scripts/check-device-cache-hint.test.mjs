@@ -94,7 +94,13 @@ try {
     );
   }
 } finally {
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(
+      `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${dir}（${e?.message ?? e}）`
+    );
+  }
 }
 
 console.log(`${TAG} OK：${checks} 条断言通过`);

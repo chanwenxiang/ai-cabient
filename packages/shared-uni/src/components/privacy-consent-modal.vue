@@ -21,6 +21,7 @@
           type="button"
           class="privacy-btn secondary"
           data-testid="privacy-decline"
+          :disabled="accepting"
           @click="onDecline"
         >
           暂不使用
@@ -32,8 +33,11 @@
           其余端（H5）保持普通按钮仅写本地存储（request 层 H5 门禁消费）。
           官方指南：framework/user-privacy/PrivacyAuthorize.html §2
         -->
-        <!-- 2026-12-28 mp-alipay 差异面审查：微信专属 open-type 必须条件编译裁剪，
-             运行时 v-if 裁不掉属性、会进支付宝 axml（同 login 页 getPhoneNumber 的教训）；
+        <!-- 2026-12-30 支付宝隐私弹窗实测修复：支付宝与微信一样，同意必须点官方
+             <button open-type="agreePrivacyAuthorization"> 才会向平台同步同意；此前支付宝端
+             是普通 @click 按钮 + requirePrivacyAuthorize，resolve 的 buttonId 对应不上官方
+             同意按钮，平台不回调 success，弹窗点多次无反馈、订单/我的进不去。
+             支付宝开发者工具模拟器不支持隐私协议预览（官方文档），真机为准。
              同意按钮带 id="privacy-accept"，与 privacy-consent.ts resolve 的 buttonId 对应。 -->
         <!-- #ifdef MP-WEIXIN -->
         <button
@@ -41,21 +45,37 @@
           class="privacy-btn primary"
           data-testid="privacy-accept"
           open-type="agreePrivacyAuthorization"
+          :disabled="accepting"
           @agreeprivacyauthorization="onAccept"
         >
-          同意并继续
+          {{ accepting ? '处理中…' : '同意并继续' }}
+        </button>
+        <!-- #endif -->
+        <!-- #ifdef MP-ALIPAY -->
+        <button
+          id="privacy-accept"
+          class="privacy-btn primary"
+          data-testid="privacy-accept"
+          open-type="agreePrivacyAuthorization"
+          @click="onAlipayAcceptTap"
+          @agreeprivacyauthorization="onAccept"
+        >
+          {{ accepting ? '处理中…' : '同意并继续' }}
         </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
+        <!-- #ifndef MP-ALIPAY -->
         <button
           id="privacy-accept"
           type="button"
           class="privacy-btn primary"
           data-testid="privacy-accept"
+          :disabled="accepting"
           @click="onAccept"
         >
-          同意并继续
+          {{ accepting ? '处理中…' : '同意并继续' }}
         </button>
+        <!-- #endif -->
         <!-- #endif -->
       </view>
     </view>
@@ -63,13 +83,22 @@
 </template>
 
 <script setup lang="ts">
+import { ref, watch } from 'vue';
 import {
   acceptPrivacyConsent,
-  declinePrivacyConsent
-} from '@aicabinet/shared-uni/privacy-consent';
-import { showError } from '@aicabinet/shared-uni/notify';
+  confirmPrivacyConsentFromAgreeButton,
+  declinePrivacyConsent,
+  isAlipayMpRuntime,
+  isPrivacyConsentPersisted
+} from '@aicabinet/shared-uni/privacy-consent'; 
+import { showError, showLongError } from '@aicabinet/shared-uni/notify';
 
-/** 微信端渲染官方隐私同意按钮（open-type=agreePrivacyAuthorization，条件编译裁剪）；其余端普通按钮。 */
+/** 微信/支付宝端渲染官方隐私同意按钮（open-type=agreePrivacyAuthorization，条件编译裁剪）；其余端普通按钮。 */
+
+const accepting = ref(false);
+let agreeEventFired = false;
+let alipayTapPending = false;
+let alipayTapFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 const props = defineProps<{
   visible: boolean;
@@ -82,23 +111,103 @@ const emit = defineEmits<{
   declined: [];
 }>();
 
+/** 中危 54：弹窗复用时每次开/关都复位 agree 状态，旧状态不得挡住下一次同意。 */
+function resetAgreeState() {
+  agreeEventFired = false;
+  alipayTapPending = false;
+  accepting.value = false;
+  if (alipayTapFallbackTimer) {
+    clearTimeout(alipayTapFallbackTimer);
+    alipayTapFallbackTimer = null;
+  }
+}
+watch(
+  () => props.visible,
+  () => resetAgreeState()
+); 
+
 function openPolicy() {
   if (!props.policyUrl) return;
   uni.navigateTo({ url: props.policyUrl });
 }
 
 async function onAccept() {
-  const ok = await acceptPrivacyConsent();
-  if (!ok) {
-    showError('隐私授权未完成，请重试');
-    return;
+  // 官方同意事件已到：平台已同步同意，不要再调 requirePrivacyAuthorize 二次模拟
+  // （那正是旧普通按钮路径挂死的原因）。先 resolve 挂起事件（按钮还在渲染树里，
+  // buttonId 校验才成立），再通知父级关弹窗。
+  agreeEventFired = true;
+  alipayTapPending = false;
+  if (alipayTapFallbackTimer) {
+    clearTimeout(alipayTapFallbackTimer);
+    alipayTapFallbackTimer = null;
   }
-  emit('accepted');
+  if (accepting.value && !isAlipayMpRuntime()) return;
+  accepting.value = true;
+  try {
+    if (isAlipayMpRuntime()) {
+      const persisted = confirmPrivacyConsentFromAgreeButton();
+      if (!persisted) {
+        // 平台侧已同意（下次进入按 getPrivacySetting 不再弹），本地标记失败只提示不困住用户
+        showError('已同意隐私政策，但本地记录保存失败，下次进入可能再次提示');
+      }
+      emit('accepted');
+      return;
+    }
+    const ok = await acceptPrivacyConsent();
+    if (!ok) {
+      showError('隐私授权未完成，请重试');
+      return;
+    }
+    if (!isPrivacyConsentPersisted()) {
+      showError('已同意隐私政策，但本地记录保存失败，下次进入可能再次提示');
+    }
+    emit('accepted');
+  } catch {
+    showError('隐私授权未完成，请重试');
+  } finally {
+    accepting.value = false;
+  }
+} 
+
+/**
+ * 支付宝端点击兜底：正常真机先到 agree 事件（onAccept 立即关窗）；
+ * 若 1.2s 内 agree 事件没到（模拟器不支持隐私预览/基础库异常），
+ * 走 requirePrivacyAuthorize 路径并在超时后明确报错，不再点多次无反馈。
+ */
+function onAlipayAcceptTap() {
+  if (accepting.value || agreeEventFired || alipayTapPending) return;
+  // 不立即置 accepting/disabled：点击后立刻改按钮状态可能取消平台官方同意动作，
+  // 等 agree 事件窗口过了再进入处理中态。
+  alipayTapPending = true;
+  alipayTapFallbackTimer = setTimeout(() => {
+    alipayTapFallbackTimer = null;
+    alipayTapPending = false;
+    if (agreeEventFired) return;
+    accepting.value = true;
+    void (async () => {
+      try {
+        const ok = await acceptPrivacyConsent();
+        if (agreeEventFired) return;
+        if (!ok) {
+          showError('隐私授权未完成：请在支付宝真机重试（模拟器不支持隐私协议预览）');
+          return;
+        }
+        emit('accepted');
+      } catch {
+        if (!agreeEventFired) showError('隐私授权未完成，请重试');
+      } finally {
+        if (!agreeEventFired) accepting.value = false;
+      }
+    })();
+  }, 1200);
 }
 
 function onDecline() {
-  // 拒绝也要 resolve 挂起的支付宝隐私事件（disagree），否则被拦截的接口挂死
+  if (accepting.value || alipayTapPending) return;
+  // 拒绝也要 resolve 挂起的支付宝隐私事件（disagree），否则被拦截的接口挂死。
+  // 去向：留在当前页、弹窗关闭；订单/我的等需同意后才能用，下次进入入口页会再提示。
   declinePrivacyConsent();
+  showLongError('未同意隐私政策，订单与账户功能暂不可用；再次进入时会重新提示', '未同意隐私政策');
   emit('declined');
 }
 </script>

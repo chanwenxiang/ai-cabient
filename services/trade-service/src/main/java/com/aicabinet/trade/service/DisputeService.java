@@ -23,12 +23,15 @@ import com.aicabinet.trade.config.DisputeSlaProperties;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.CabinetOrderLine;
 import com.aicabinet.trade.domain.DisputeMessage;
+import com.aicabinet.trade.domain.DisputeSupplementIdempotency;
 import com.aicabinet.trade.domain.DisputeTicket;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.mapper.CabinetOrderLineMapper;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
 import com.aicabinet.trade.storage.MinioVideoService;
 import com.aicabinet.trade.mapper.DisputeMessageMapper;
+import com.aicabinet.trade.mapper.DisputeSupplementIdempotencyMapper;
+import com.aicabinet.trade.support.IdempotencyKeys;
 import com.aicabinet.trade.mapper.DisputeTicketMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
@@ -103,8 +106,17 @@ public class DisputeService {
     /** V625 客服动钱额度守卫（可选注入，不改构造器签名；为 null 时不守卫，生产由 Spring 注入）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CsMoneyGuardService csMoneyGuardService;
+    /** 消费者撤回未付争议：已有待支付订单走既有补缴链（可选注入，不改构造器签名）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UnpaidOrderService unpaidOrderService;
+    /** 消费者撤回争议通知运营（未认领单走运营告警渠道；可选注入同上）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OpsAlertDispatcher opsAlertDispatcher;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CabinetOrderLineMapper orderLineRepository;
+    /** V672 争议补充幂等凭证（可选注入，不改构造器签名；生产由 Spring 注入，带键补充时为 null 则 fail-closed）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DisputeSupplementIdempotencyMapper supplementIdempotencyRepository;
     private final DisputeSlaProperties disputeSlaProperties;
     private final SystemConfigService systemConfigService;
     private final UserInfoMapper userInfoRepository;
@@ -357,6 +369,97 @@ public class DisputeService {
                 normalizeCategory(request.category()), normalizePriority(request.priority()), null, null));
         fileAttachmentService.bindEvidenceToDispute(userId, dto.ticketId(), request.evidenceFileIds());
         notifyConsumerDispute(session, String.valueOf(dto.ticketId()), null, request.reason().trim());
+        return toDto(disputeRepository.findById(dto.ticketId()).orElseThrow());
+    }
+
+    /**
+     * 运营后台手动建争议单（客服代建）：此前后台只有查/领/裁决/关闭/重开，
+     * 无待审工单时无法造单验收、超申诉窗口的消费者也只能走反馈链。
+     * 口径与消费者申诉 {@link #fileByConsumer} 对齐：会话行锁内查重、非消费者
+     * 会话拒绝、会话/订单同步置 DISPUTED、走同一 {@code saveOpenTicket} 状态机
+     * （OPEN + 优先级/SLA 计算），裁决与退款责任方链不变；差异仅三处——
+     * ①认运营写权限 {@code ops:dispute:resolve} + 设备数据范围；
+     * ②不设申诉窗口（超期转客服正是代建场景）；
+     * ③已有工单直接 409 回工单号/状态防重复建单（重开走既有 reopen 入口，
+     * 不在此静默重开已结案单）。建单落 DISPUTE_CREATE_MANUAL 审计（只记
+     * 类别/原因长度，不落原因全文）并通知消费者，与申诉建单同触达。
+     *
+     * @param sessionId 会话号（与 orderId 二选一；都给时须属同一会话）
+     * @param orderId   订单号（据此反查会话）
+     */
+    @Transactional
+    public DisputeTicketDto createByOperator(Long operatorId, String sessionId, String orderId,
+                                             String category, String reason, String priority) {
+        permissionService.requirePermission(operatorId, PERM_OPS_DISPUTE_RESOLVE);
+        String sid = sessionId == null ? null : sessionId.trim();
+        String oid = orderId == null ? null : orderId.trim();
+        if ((sid == null || sid.isEmpty()) && (oid == null || oid.isEmpty())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "请填写会话号或订单号（二选一）");
+        }
+        String safeReason = reason == null ? "" : reason.trim();
+        if (safeReason.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "争议原因不能为空");
+        }
+        if (safeReason.length() > 256) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "争议原因不能超过 256 字");
+        }
+        String safeCategory = category == null || category.isBlank()
+                ? USER_APPEAL : category.trim().toUpperCase();
+        if (!Set.of(USER_APPEAL, RECOGNITION, "VIDEO_MISSING", "PAYMENT", "INVENTORY", "OTHER")
+                .contains(safeCategory)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "争议类型无效（可选 USER_APPEAL/RECOGNITION/VIDEO_MISSING/PAYMENT/INVENTORY/OTHER）");
+        }
+        if (oid != null && !oid.isEmpty()) {
+            CabinetOrder order = orderRepository.selectOne(Wrappers.<CabinetOrder>lambdaQuery()
+                    .eq(CabinetOrder::getOrderId, oid));
+            if (order == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND);
+            }
+            if (sid != null && !sid.isEmpty() && !sid.equals(order.getSessionId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "订单号与会话号不属于同一笔购物，请核对后重试");
+            }
+            sid = order.getSessionId();
+        }
+        // CONCURRENCY: 与 fileByConsumer 同口径，会话行锁覆盖「查重→置 DISPUTED→建工单」。
+        ShoppingSession session = sessionRepository.findByIdForUpdate(sid)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SESSION_NOT_FOUND));
+        merchantScopeService.requireDeviceAccess(operatorId, session.getDeviceId());
+        if (session.getState() != SessionState.COMPLETED && session.getState() != SessionState.DISPUTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该会话当前状态（" + session.getState() + "）不可建争议单，仅已完成/争议中会话可建");
+        }
+        if (DeviceValidationService.isNonConsumerSession(session)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    ApiMessages.NON_CONSUMER_SESSION_NOT_SETTLEABLE);
+        }
+        var existing = disputeRepository.findBySessionId(session.getSessionId());
+        if (existing.isPresent()) {
+            DisputeTicket ticket = existing.get();
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该会话已有争议工单 " + ticket.getTicketId() + "（当前 " + ticket.getStatus()
+                            + "），请勿重复建单" + (DisputeTicketTransitions.canReopen(ticket.getStatus())
+                            ? "；已结案可走重开入口" : ""));
+        }
+        if (session.getState() != SessionState.DISPUTED) {
+            sessionService.transition(session, SessionState.DISPUTED);
+        }
+        orderRepository.findBySessionId(session.getSessionId()).ifPresent(order -> {
+            if ("PAID".equals(order.getStatus()) || STATUS_COMPLETED.equals(order.getStatus())) {
+                order.setStatus(CabinetConstants.ORDER_STATUS_DISPUTED);
+                orderRepository.save(order);
+            }
+        });
+        DisputeTicketDto dto = saveOpenTicket(new OpenTicketDraft(
+                session.getUserId(), session.getSessionId(), safeReason, "[]",
+                safeCategory, normalizePriority(priority), null, null));
+        auditService.appendLog(operatorId, "DISPUTE_CREATE_MANUAL", DISPUTE, dto.ticketId(),
+                SESSION + session.getSessionId()
+                        + ",category=" + safeCategory
+                        + ",reasonLength=" + safeReason.length());
+        notifyConsumerDispute(session, String.valueOf(dto.ticketId()), null, safeReason);
         return toDto(disputeRepository.findById(dto.ticketId()).orElseThrow());
     }
 
@@ -806,6 +909,444 @@ public class DisputeService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND);
         }
         return toDto(ticket);
+    }
+
+    /**
+     * 消费者补充证据（2026-12-30 残留闭环）：申诉提交后此前不能再补图/补说明，
+     * 运营只能按首批材料裁决。仅本人、仅 OPEN 工单：附图走既有
+     * bindEvidenceToDispute（归属/未绑定校验同申诉入口），总量仍守单争议
+     * 5 张上限（已有 + 新增去重后判定，超限整体拒绝不部分绑定）；
+     * 补充说明落 USER 争议消息进沟通记录，运营/商户详情同串可见。
+     * 附图与说明至少给一项；已结案补充走既有结案后重开申诉路径，不在此放行。
+     */
+    @Transactional
+    public DisputeTicketDto supplementEvidenceByConsumer(Long userId, String ticketId,
+                                                         List<Long> evidenceFileIds,
+                                                         String note) {
+        return supplementEvidenceByConsumer(userId, ticketId, evidenceFileIds, note, null);
+    }
+
+    /**
+     * V672 带幂等键补充：同用户同键同载荷回放原结果不重复追加（含争议此后
+     * 已结案），同键异载荷 409，超长键 400；无键保持旧追加行为。
+     */
+    @Transactional
+    public DisputeTicketDto supplementEvidenceByConsumer(Long userId, String ticketId,
+                                                         List<Long> evidenceFileIds,
+                                                         String note, String idempotencyKey) {
+        String key = IdempotencyKeys.normalize(idempotencyKey);
+        if (key != null && supplementIdempotencyRepository == null) {
+            // 凭证仓储未注入时带键补充 fail-closed，禁止无凭证追加后假装幂等
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "补充服务暂不可用，请稍后重试");
+        } 
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (ticketId == null || ticketId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ticketId required");
+        }
+        String text = trimToNull(note);
+        if (text != null && text.length() > 1024) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "补充说明不能超过 1024 字");
+        }
+        List<Long> fileIds = evidenceFileIds == null ? List.of()
+                : evidenceFileIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (fileIds.isEmpty() && text == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请至少补充一张附图或一段说明");
+        }
+        String id = ticketId.trim();
+        // 指纹含争议单 id 与排序后附图 id：同键换单/换图/改说明均为异载荷 409。
+        String payloadFingerprint = key == null ? null : IdempotencyKeys.fingerprint(
+                id,
+                fileIds.stream().sorted().map(String::valueOf)
+                        .collect(Collectors.joining(",")),
+                text);
+        return runWithDisputeTicketLock(id, () -> {
+            DisputeTicket ticket = disputeRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND));
+            ShoppingSession session = sessionRepository.findById(ticket.getSessionId())
+                    .orElse(null);
+            // 非本人统一 404，避免枚举泄露（同 getMyTicket 口径）
+            if (session == null || !userId.equals(session.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND);
+            }
+            DisputeSupplementIdempotency credential = null;
+            if (key != null) {
+                // V672 回放在结案拒绝之前：补充成功后争议结案，原样重试回放
+                // 原结果而不是 409 假失败；异载荷同键 409 且不追加。
+                var replay = supplementIdempotencyRepository
+                        .findByUserIdAndIdempotencyKey(userId, key);
+                if (replay.isPresent()) {
+                    if (!payloadFingerprint.equals(replay.get().getPayloadFingerprint())) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "idempotencyKey 已用于不同补充内容，请更换后重新提交");
+                    }
+                    return toDto(ticket);
+                }
+            }
+            if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该争议已结案，不能补充证据；如对结果有异议可在申诉窗口内重新申诉");
+            }
+            if (key != null) {
+                // 凭证先行与追加同事务：跨争议单同键并发由唯一索引兜底，
+                // ON CONFLICT DO NOTHING 返回 0 后回查核对（禁 DuplicateKey 同事务回查）；
+                // 后续绑定/消息失败整事务回滚，不留假凭证。
+                credential = new DisputeSupplementIdempotency();
+                credential.setUserId(userId);
+                credential.setIdempotencyKey(key);
+                credential.setTicketId(id);
+                credential.setPayloadFingerprint(payloadFingerprint);
+                credential.setCreatedAt(Instant.now());
+                if (supplementIdempotencyRepository.insertIfAbsent(credential) == 0) {
+                    var concurrent = supplementIdempotencyRepository
+                            .findByUserIdAndIdempotencyKey(userId, key)
+                            .orElseThrow(() -> new ResponseStatusException(
+                                    HttpStatus.CONFLICT, "补充幂等键并发冲突，请重试"));
+                    if (!payloadFingerprint.equals(concurrent.getPayloadFingerprint())) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "idempotencyKey 已用于不同补充内容，请更换后重新提交");
+                    }
+                    return toDto(ticket);
+                }
+            } 
+            if (!fileIds.isEmpty()) {
+                int existing = fileAttachmentService.listDisputeEvidence(id).size();
+                if (existing + fileIds.size() > 5) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "申诉附图最多 5 张，当前已有 " + existing + " 张");
+                }
+                fileAttachmentService.bindEvidenceToDispute(userId, id, fileIds);
+            }
+            Long messageId = null;
+            if (text != null) {
+                DisputeMessage message = new DisputeMessage();
+                message.setTicketId(id);
+                message.setAuthorType("USER");
+                message.setAuthorId(userId);
+                message.setBody(text);
+                disputeMessageRepository.save(message);
+                messageId = message.getMessageId();
+            }
+            if (credential != null && messageId != null) {
+                credential.setMessageId(messageId);
+                supplementIdempotencyRepository.updateById(credential);
+            } 
+            auditService.appendLog(userId, "DISPUTE_SUPPLEMENT_EVIDENCE", DISPUTE, id,
+                    SESSION + ticket.getSessionId() + "; evidenceCount=" + fileIds.size()
+                            + ",noteLength=" + (text == null ? 0 : text.length())
+                            + ",messageId=" + messageId);
+            return toDto(disputeRepository.findById(id).orElseThrow());
+        });
+    }
+
+    /** 撤回口径判定结果：billPaid=null 表示当前不可自助撤回（fail-closed）。 */
+    record WithdrawQuote(Boolean billPaid, Integer chargeAmountCents, String blockedReason) {
+        static WithdrawQuote blocked(String reason) {
+            return new WithdrawQuote(null, null, reason);
+        }
+    }
+
+    private static final String WITHDRAWN_MARKER = "CONSUMER_WITHDRAWN:";
+
+    private static boolean isWithdrawnByConsumer(DisputeTicket ticket) {
+        // 严格整段匹配：operatorNote 是运营可写文本，contains 判据可被备注里
+        // 随手/故意写入的标记字符串伪造，令撤回幂等短路跳过扣款。
+        return ticket.getOperatorNote() != null
+                && java.util.regex.Pattern.compile(
+                        "(^|\\| )" + WITHDRAWN_MARKER + "(PAID|CHARGED:[0-9]+)($| \\|)")
+                        .matcher(ticket.getOperatorNote()).find();
+    }
+
+    /** 运营备注清洗：剔除撤回标记段，防经 close/reopen note 伪造幂等标记。 */
+    private static String stripWithdrawnMarker(String note) {
+        if (note == null) {
+            return null;
+        }
+        String cleaned = note.replaceAll(
+                "(^| \\| )" + WITHDRAWN_MARKER + "(PAID|CHARGED:[0-9]+)", "").trim();
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    /**
+     * 撤回已付/未付判定（与 DTO billPaid/withdrawChargeAmountCents 同源，前端二次确认
+     * 文案与后端扣款分支不得各算一套）：
+     * 已付 = 订单应付为 0，或累计实扣/冻结实收已覆盖应付，或订单已进入
+     * PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED（历史单流水缺失时状态即已付证据；
+     * 部分退款后净额低于应付也不得把已退部分重新扣回）；
+     * 未付 = 无订单且有识别清单（撤回按清单确认落单扣款），或订单 PENDING
+     * （撤回走既有补缴链扣剩余应付）；其余（无清单、订单 CANCELLED、
+     * DISPUTED 但无实扣证据等）不可自助撤回，留运营处置，避免零扣款逃单。
+     */
+    WithdrawQuote withdrawQuote(DisputeTicket ticket, CabinetOrder order,
+                                Integer claimedAmountCents) {
+        if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+            return WithdrawQuote.blocked(null);
+        }
+        if (order == null) {
+            if (claimedAmountCents != null && claimedAmountCents > 0) {
+                return new WithdrawQuote(false, claimedAmountCents, null);
+            }
+            return WithdrawQuote.blocked(
+                    "本单暂无可确认的账单清单，不能自助撤回，请等待客服核实处理");
+        }
+        int totalCents = Math.max(0, order.getTotalAmountCents());
+        if (totalCents <= 0) {
+            return new WithdrawQuote(true, 0, null);
+        }
+        var totals = orderPaymentService.completedLedgerByOrderIds(List.of(order.getOrderId()))
+                .getOrDefault(order.getOrderId(),
+                        new OrderPaymentService.LedgerTotals(0, 0));
+        int chargedCents = Math.max(0, totals.chargedCents());
+        int netCents = chargedCents - Math.max(0, totals.refundedCents());
+        String status = order.getStatus() == null ? "" : order.getStatus().toUpperCase();
+        boolean paidEvidence = chargedCents >= totalCents
+                || order.getPaidAmountCents() >= totalCents
+                || Set.of("PAID", STATUS_COMPLETED, PARTIAL_REFUNDED,
+                        CabinetConstants.ORDER_STATUS_REFUNDED).contains(status);
+        if (paidEvidence) {
+            return new WithdrawQuote(true, 0, null);
+        }
+        if ("PENDING".equals(status)) {
+            return new WithdrawQuote(false,
+                    Math.min(totalCents, Math.max(0, totalCents - netCents)), null);
+        }
+        return WithdrawQuote.blocked(
+                "关联订单当前状态（" + status + "）不支持自助撤回，请联系客服处理");
+    }
+
+    /**
+     * 消费者撤回争议（2026-12-30 拍板口径）：仅本人、仅 OPEN。
+     * 已付款撤回不动钱（维持原账单结案）；未付款撤回按确认账单扣款——
+     * 无订单走既有 confirmDisputedItems 按识别清单落单扣款，已有待支付订单
+     * 走既有 collectByUser 补缴链（券/分账/收口同补缴口径，不另造扣款）。
+     * 刻意不开外层事务（同 resolveTicket：扣款含渠道 HTTP）；工单分布式锁与
+     * 运营/商户结案、补充证据同锁串行化。扣款未完成（余额不足/支付分异步）
+     * 争议保持 OPEN 可重试；扣款成功但收尾失败时重试走已付分支，不重复扣款。
+     * 重复撤回（已落撤回标记）幂等返回，不重复审计/通知/扣款。
+     */
+    public DisputeTicketDto withdrawByConsumer(Long userId, String ticketId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        if (ticketId == null || ticketId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ticketId required");
+        }
+        String id = ticketId.trim();
+        return runWithDisputeTicketLock(id, () -> doWithdrawByConsumer(userId, id));
+    }
+
+    private DisputeTicketDto doWithdrawByConsumer(Long userId, String ticketId) {
+        DisputeTicket ticket = disputeRepository.findById(ticketId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND));
+        ShoppingSession session = sessionRepository.findById(ticket.getSessionId())
+                .orElse(null);
+        // 非本人统一 404，避免枚举泄露（同 getMyTicket/supplementEvidence 口径）
+        if (session == null || !userId.equals(session.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND);
+        }
+        if (isWithdrawnByConsumer(ticket)
+                && DisputeTicketTransitions.canReopen(ticket.getStatus())) {
+            return toDto(ticket);
+        }
+        if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该争议已结案，不能撤回");
+        }
+        CabinetOrder order = orderRepository.findBySessionId(ticket.getSessionId())
+                .orElse(null);
+        WithdrawQuote quote = withdrawQuote(ticket, order,
+                resolveClaimedAmountCents(ticket));
+        if (quote.billPaid() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    quote.blockedReason() != null ? quote.blockedReason()
+                            : "当前不能自助撤回，请联系客服处理");
+        }
+        boolean paid = quote.billPaid();
+        int chargeCents = paid ? 0 : Math.max(0, quote.chargeAmountCents());
+        String orderId = order == null ? null : order.getOrderId();
+        if (!paid && order == null) {
+            List<RecognizedItem> items = parseItems(ticket.getItems()).stream()
+                    .filter(line -> line.skuId() != null && !line.skuId().isBlank()
+                            && line.quantity() > 0)
+                    .map(line -> new RecognizedItem(line.skuId(), line.quantity(), 1.0f))
+                    .toList();
+            if (items.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "本单暂无可确认的账单清单，不能自助撤回，请等待客服核实处理");
+            }
+            SettlementService.ConfirmDisputeResult settled =
+                    settlementService.confirmDisputedItems(session, items);
+            orderId = settled.order() == null ? null : settled.order().orderId();
+            chargeCents = Math.max(0, settled.finalAmountCents());
+            CabinetOrder chargedOrder = orderRepository.findBySessionId(ticket.getSessionId())
+                    .orElse(null);
+            if (!Boolean.TRUE.equals(withdrawQuote(ticket, chargedOrder,
+                    resolveClaimedAmountCents(ticket)).billPaid())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "确认账单扣款未完成（应付 ¥" + String.format("%.2f", chargeCents / 100.0)
+                                + "），争议保持处理中；请充值后重试撤回，或到订单中补缴");
+            }
+        } else if (!paid) {
+            if (unpaidOrderService == null) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "补缴服务未装配，暂不能撤回未付争议");
+            }
+            int netBeforeCents = Math.max(0, order.getTotalAmountCents()) - chargeCents;
+            unpaidOrderService.collectByUser(userId, orderId, null);
+            CabinetOrder chargedOrder = orderRepository.findBySessionId(ticket.getSessionId())
+                    .orElse(null);
+            if (!Boolean.TRUE.equals(withdrawQuote(ticket, chargedOrder,
+                    resolveClaimedAmountCents(ticket)).billPaid())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "确认账单扣款未完成（应付 ¥" + String.format("%.2f", chargeCents / 100.0)
+                                + "），争议保持处理中；请充值后重试撤回，或到订单中补缴");
+            }
+            int netAfterCents = orderPaymentService.netCompletedCents(orderId);
+            chargeCents = Math.max(0, netAfterCents - netBeforeCents);
+        }
+        try {
+            // 经 self 代理进短事务（无代理的单测直调本类）；不用 target 变量中转，
+            // 否则写端点归因静态链断在变量上（审计 DISPUTE_WITHDRAW_BY_CONSUMER 真实存在）。
+            if (self != null) {
+                return self.finalizeWithdrawByConsumer(userId, ticketId, paid,
+                        chargeCents, orderId);
+            }
+            return finalizeWithdrawByConsumer(userId, ticketId, paid, chargeCents, orderId);
+        } catch (RuntimeException e) {
+            if (!paid) {
+                // 钱已扣、工单未收尾：落 HIGH 异常留痕；重试撤回走已付分支收尾，不重复扣款
+                try {
+                    opsExceptionService.report("DISPUTE_WITHDRAW_FINALIZE_FAILED", "HIGH",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    session.getDeviceId(), session.getSessionId(), orderId, userId),
+                            "消费者撤回争议已扣款但工单收尾失败",
+                            "ticketId=" + ticketId + " chargeCents=" + chargeCents
+                                    + " error=" + e.getClass().getSimpleName()
+                                    + ":" + e.getMessage());
+                } catch (Exception reportFailure) {
+                    log.error("failed to report dispute withdraw finalize failure ticket={}",
+                            ticketId, reportFailure);
+                }
+            }
+            throw e;
+        }
+    }
+
+    /** 撤回收尾短事务：工单 RESOLVED（撤回标记）+ 会话/订单对齐 + 消息/审计/通知运营。 */
+    @Transactional
+    public DisputeTicketDto finalizeWithdrawByConsumer(Long userId, String ticketId,
+                                                       boolean paid, int chargeCents,
+                                                       String orderId) {
+        DisputeTicket ticket = disputeRepository.findByIdForUpdate(ticketId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND));
+        ShoppingSession session = sessionRepository.findById(ticket.getSessionId())
+                .orElse(null);
+        if (session == null || !userId.equals(session.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.TICKET_NOT_FOUND);
+        }
+        if (isWithdrawnByConsumer(ticket)
+                && DisputeTicketTransitions.canReopen(ticket.getStatus())) {
+            return toDto(ticket);
+        }
+        if (!DisputeTicketTransitions.canActWhileOpen(ticket.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该争议已结案，不能撤回");
+        }
+        ticket.setStatus(STATUS_RESOLVED);
+        ticket.setResolvedAt(Instant.now());
+        ticket.setResolutionItems(withdrawResolutionItems(ticket));
+        String marker = WITHDRAWN_MARKER + (paid ? "PAID" : "CHARGED:" + chargeCents);
+        String priorNote = stripWithdrawnMarker(ticket.getOperatorNote());
+        ticket.setOperatorNote(priorNote == null || priorNote.isBlank()
+                ? marker : priorNote + " | " + marker);
+        disputeRepository.save(ticket);
+        DisputeMessage message = new DisputeMessage();
+        message.setTicketId(ticketId);
+        message.setAuthorType("USER");
+        message.setAuthorId(userId);
+        message.setBody(paid ? "我已撤回争议，确认维持原账单"
+                : "我已撤回争议，确认按账单扣款 ¥"
+                        + String.format("%.2f", chargeCents / 100.0));
+        disputeMessageRepository.save(message);
+        opsExceptionService.resolveOpenForSession(userId, session.getSessionId(),
+                "消费者撤回争议同步关闭异常");
+        sessionService.transition(session, SessionState.COMPLETED);
+        orderRepository.findBySessionId(session.getSessionId()).ifPresent(order ->
+                alignOrderStatusAfterDisputeResolve(order, paid ? "KEEP" : CONFIRM));
+        auditService.appendLog(userId, "DISPUTE_WITHDRAW_BY_CONSUMER", DISPUTE, ticketId,
+                SESSION + ticket.getSessionId() + ";paid=" + paid
+                        + ",chargeCents=" + chargeCents + ",orderId=" + orderId);
+        notifyOpsWithdrawnAfterCommit(ticket, session, paid, chargeCents);
+        notifyConsumerResolved(session, ticketId, paid ? "KEEP" : CONFIRM);
+        return toDto(ticket);
+    }
+
+    /** 撤回结案清单：识别清单优先；申诉单清单为空时回填订单行，避免结案明细空白。 */
+    private String withdrawResolutionItems(DisputeTicket ticket) {
+        if (ticket.getItems() != null && !ticket.getItems().isBlank()
+                && !"[]".equals(ticket.getItems().trim())) {
+            return ticket.getItems();
+        }
+        if (orderLineRepository != null) {
+            var order = orderRepository.findBySessionId(ticket.getSessionId());
+            if (order.isPresent()) {
+                List<RecognizedItem> lines = orderLineRepository
+                        .findByOrderId(order.get().getOrderId()).stream()
+                        .filter(line -> line.getSkuId() != null && line.getQuantity() > 0)
+                        .map(line -> new RecognizedItem(line.getSkuId(), line.getQuantity(), 1.0f))
+                        .toList();
+                if (!lines.isEmpty()) {
+                    return toJson(lines);
+                }
+            }
+        }
+        return ticket.getResolutionItems() != null ? ticket.getResolutionItems() : "[]";
+    }
+
+    /**
+     * 通知运营：已认领单站内信直达处理人；未认领单走运营告警渠道广播。
+     * 挂事务提交后执行，通知失败不毒化/回滚撤回事务（同 notifyDisputeRejectedIfKeep）。
+     */
+    private void notifyOpsWithdrawnAfterCommit(DisputeTicket ticket, ShoppingSession session,
+                                               boolean paid, int chargeCents) {
+        Long handlerId = ticket.getHandlerId();
+        String title = "消费者已撤回争议";
+        String body = "争议单 " + ticket.getTicketId() + "（会话 " + session.getSessionId()
+                + "）已由消费者撤回结案，" + (paid ? "原账单已付，未再扣款"
+                        : "已按确认账单扣款 ¥" + String.format("%.2f", chargeCents / 100.0))
+                + "，无需再处理";
+        Runnable notify = () -> {
+            try {
+                if (notificationService != null && handlerId != null
+                        && handlerId >= CabinetConstants.OPERATOR_USER_ID_START) {
+                    notificationService.notifyOpsInApp(handlerId, title, body,
+                            DISPUTE, ticket.getTicketId());
+                } else if (opsAlertDispatcher != null) {
+                    opsAlertDispatcher.send("DISPUTE_WITHDRAWN", title, body);
+                }
+            } catch (RuntimeException e) {
+                log.warn("dispute withdraw ops notify failed ticket={} err={}",
+                        ticket.getTicketId(), e.getMessage());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(new org.springframework.transaction.support
+                            .TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            notify.run();
+                        }
+                    });
+        } else {
+            notify.run();
+        }
     }
 
     @Transactional(readOnly = true)
@@ -1285,7 +1826,7 @@ public class DisputeService {
         ticket.setStatus(STATUS_CLOSED);
         ticket.setClosedAt(Instant.now());
         // 未带 note（单条空体/批量归档）不得抹掉既有 operatorNote（如 AUTO_WAIVE 标记）
-        String closeNote = trimToNull(request == null ? null : request.note());
+        String closeNote = stripWithdrawnMarker(trimToNull(request == null ? null : request.note()));
         if (closeNote != null) {
             ticket.setOperatorNote(closeNote);
         }
@@ -1323,10 +1864,11 @@ public class DisputeService {
         });
         ticket.setStatus(DisputeTicketTransitions.OPEN);
         ticket.setPriority(normalizePriority(request != null ? request.priority() : ticket.getPriority()));
-        String reopenNote = trimToNull(request == null ? null : request.note());
-        if (reopenNote != null) {
-            ticket.setOperatorNote(reopenNote);
-        }
+        // 重开即清除撤回幂等标记（无论是否带新备注）：重开后的工单再撤回必须重新走扣款判定，
+        // 不能被旧标记短路成已撤回。运营备注同样清洗标记段防伪造。
+        String reopenNote = stripWithdrawnMarker(trimToNull(request == null ? null : request.note()));
+        ticket.setOperatorNote(reopenNote != null ? reopenNote
+                : stripWithdrawnMarker(ticket.getOperatorNote()));
         ticket.setClosedAt(null);
         // 重开后仍带旧 resolvedAt 会让列表/详情/SLA 报表把 OPEN 单当已结案（wrapper 注释称置 NULL 却传旧值）
         ticket.setResolvedAt(null);
@@ -1655,6 +2197,8 @@ public class DisputeService {
                 ticket.getStatus(), billedAmountCents, refundedAmountCents);
         String amountDiff = com.aicabinet.common.util.DisputeConsumerCopy.amountDiffNote(
                 claimedAmountCents, billedAmountCents, memberDiscount, couponDiscount);
+        WithdrawQuote withdrawQuote = withdrawQuote(ticket, orderOpt.orElse(null),
+                claimedAmountCents);
         return new DisputeTicketDto(
                 ticket.getTicketId(), ticket.getSessionId(), deviceId, displayReason,
                 ticket.getStatus(), suggested, resolved, ticket.getCreatedAt(), ticket.getResolvedAt(),
@@ -1675,7 +2219,9 @@ public class DisputeService {
                 consumerCopy.detail(),
                 amountDiff,
                 previewUrls,
-                videoReviewRequired);
+                videoReviewRequired,
+                withdrawQuote.billPaid(),
+                withdrawQuote.chargeAmountCents());
     }
 
     @Transactional(readOnly = true)
@@ -1827,6 +2373,8 @@ public class DisputeService {
                 ticket.getStatus(), billedAmountCents, refundedAmountCents);
         String amountDiff = com.aicabinet.common.util.DisputeConsumerCopy.amountDiffNote(
                 claimedAmountCents, billedAmountCents, memberDiscount, couponDiscount);
+        WithdrawQuote withdrawQuote = withdrawQuote(ticket, orderOpt.orElse(null),
+                claimedAmountCents);
         return new DisputeTicketDto(
                 ticket.getTicketId(), ticket.getSessionId(), deviceId, displayReason,
                 ticket.getStatus(), suggested, resolved, ticket.getCreatedAt(), ticket.getResolvedAt(),
@@ -1849,7 +2397,9 @@ public class DisputeService {
                 consumerCopy.detail(),
                 amountDiff,
                 previewUrls,
-                videoReviewRequired);
+                videoReviewRequired,
+                withdrawQuote.billPaid(),
+                withdrawQuote.chargeAmountCents());
     }
 
     Integer resolveBilledAmountCents(CabinetOrder order) {

@@ -54,6 +54,7 @@
       </el-form>
       <CrudTable
         :table="crud"
+        pref-key="approval-inbox"
         row-key="taskId"
         selectable
         :empty-text="
@@ -134,7 +135,92 @@
           </template>
         </el-table-column>
       </CrudTable>
+
+      <!-- C9 闭环：已批盘盈但实际效期未录入的批次入 BLOCKED 待核、不进可售库存，
+           审批通过后待办即消失，此前无任何入口录效期放行，批次永久卡死。 -->
+      <div v-if="canVerifyGainExpiry" class="gain-expiry-block">
+        <div class="gain-expiry-head">
+          <strong
+            >已批盘盈待核效期（{{
+              gainExpiryError ? '未统计' : `${gainExpiryDocs.length} 单`
+            }}）</strong
+          >
+          <span class="muted">录入实物实际生产/到期日期后放行入可售库存；未核批次不可售</span>
+          <el-button size="small" :loading="gainExpiryLoading" @click="loadGainExpiryDocs">
+            刷新
+          </el-button>
+        </div>
+        <div v-if="gainExpiryError" class="overdue">
+          加载失败（待核单数未统计，不代表 0 单）：{{ gainExpiryError }}
+        </div>
+        <div v-else-if="gainExpiryTruncated" class="overdue">
+          已批盘盈行数达到单次扫描上限 {{ GAIN_EXPIRY_SCAN_LIMIT }}
+          行，可能还有更靠后的待核单未显示；处理完当前批次后点刷新继续核。
+        </div>
+        <CrudTable
+          v-else
+          :table="gainCrud"
+          pref-key="approval-gain-expiry"
+          row-key="docNo"
+          empty-text="暂无待核效期的已批盘盈单"
+        >
+          <el-table-column label="调整单号" min-width="180" class-name="col-text">
+            <template #default="{ row }">{{ row.docNo }}</template>
+          </el-table-column>
+          <el-table-column label="位置 / SKU" min-width="260" class-name="col-text">
+            <template #default="{ row }">{{ row.summary }}</template>
+          </el-table-column>
+          <el-table-column label="盘盈件数" width="110" align="right" class-name="col-status">
+            <template #default="{ row }">{{ row.totalDelta }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="140" align="center" class-name="col-action">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" @click="openVerifyGainExpiry(row)">
+                录入效期放行
+              </el-button>
+            </template>
+          </el-table-column>
+        </CrudTable>
+      </div>
     </el-card>
+
+    <el-dialog v-model="gainExpiryVisible" title="录入盘盈实际效期" width="460px">
+      <p class="muted">
+        调整单 {{ gainExpiryDoc?.docNo }}：{{ gainExpiryDoc?.summary }}。请按实物包装录入，
+        到期日期必填且须晚于今天，放行后批次入可售库存。
+      </p>
+      <el-form label-width="110px">
+        <el-form-item label="生产日期">
+          <el-date-picker
+            v-model="gainExpiryForm.productionDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="可选"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="到期日期" required>
+          <el-date-picker
+            v-model="gainExpiryForm.expiryDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="实物实际到期日期"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="gainExpiryVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="gainExpirySubmitting"
+          :disabled="!gainExpiryDateValid"
+          @click="submitVerifyGainExpiry"
+        >
+          确认放行
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="detailVisible" title="审批详情" size="560px">
       <div v-loading="detailLoading">
@@ -812,9 +898,128 @@ async function onReassigned() {
   crud.clearSelection();
   await crud.load();
 }
+
+// ── C9 已批盘盈待核效期（后端 verify-expiry 此前无前端入口） ──
+type GainExpiryDoc = { docNo: string; summary: string; totalDelta: number };
+// 录效期放行是库存写动作，只认补货编辑权；approval:list 仅看待办不得提交放行
+const canVerifyGainExpiry = computed(() => auth.hasPerm('ops:replenishment:edit'));
+const gainExpiryDocs = ref<GainExpiryDoc[]>([]);
+const gainExpiryLoading = ref(false);
+const gainExpiryError = ref('');
+const GAIN_EXPIRY_SCAN_LIMIT = 100;
+const gainExpiryTruncated = ref(false);
+// 盘盈待核表走 CrudTable（裸 el-table 门禁）；接口一次返回全量行，本地聚合后交控制器分页
+const gainCrud = useCrudTable<GainExpiryDoc>({
+  rowKey: (r) => r.docNo,
+  autoLoad: false,
+  fetchPage: async () => {
+    if (!canVerifyGainExpiry.value) return [];
+    gainExpiryLoading.value = true;
+    try {
+      const rows = await api.request<AdminDynamicRow[]>(
+        AdminEndpoints.inventoryAdjustments(`status=APPROVED&limit=${GAIN_EXPIRY_SCAN_LIMIT}`),
+        'GET'
+      );
+      const byDoc = new Map<string, GainExpiryDoc>();
+      for (const r of rows || []) {
+        if (Number(r.delta) <= 0 || r.expiryVerifiedAt || !r.docNo) continue;
+        const doc = byDoc.get(String(r.docNo)) || {
+          docNo: String(r.docNo),
+          summary: '',
+          totalDelta: 0
+        };
+        const place = r.warehouseId ? `仓库 ${r.warehouseId}` : `设备 ${r.deviceId || '-'}`;
+        doc.summary = doc.summary
+          ? `${doc.summary}；${place} · ${r.skuId}`
+          : `${place} · ${r.skuId}`;
+        doc.totalDelta += Number(r.delta) || 0;
+        byDoc.set(doc.docNo, doc);
+      }
+      gainExpiryDocs.value = [...byDoc.values()];
+      // 恰好打满上限 ⇒ 可能截断漏检，必须披露，不假装已全量核完
+      gainExpiryTruncated.value = (rows || []).length >= GAIN_EXPIRY_SCAN_LIMIT;
+      gainExpiryError.value = '';
+      return gainExpiryDocs.value;
+    } catch (e) {
+      gainExpiryError.value = errorMessage(e, '加载待核效期盘盈单失败');
+      gainExpiryTruncated.value = false;
+      gainExpiryDocs.value = [];
+      return [];
+    } finally {
+      gainExpiryLoading.value = false;
+    }
+  }
+});
+const gainExpiryVisible = ref(false);
+const gainExpiryDoc = ref<GainExpiryDoc | null>(null);
+const gainExpirySubmitting = ref(false);
+const gainExpiryForm = ref<{ productionDate: string; expiryDate: string }>({
+  productionDate: '',
+  expiryDate: ''
+});
+
+async function loadGainExpiryDocs() {
+  if (!canVerifyGainExpiry.value) return;
+  await gainCrud.search();
+}
+
+function openVerifyGainExpiry(row: GainExpiryDoc) {
+  gainExpiryDoc.value = row;
+  gainExpiryForm.value = { productionDate: '', expiryDate: '' };
+  gainExpiryVisible.value = true;
+}
+
+const gainExpiryDateValid = computed(() => {
+  const { productionDate, expiryDate } = gainExpiryForm.value;
+  if (!expiryDate) return false;
+  const today = new Date();
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+    today.getDate()
+  ).padStart(2, '0')}`;
+  if (expiryDate <= todayText) return false;
+  if (productionDate && (productionDate > todayText || productionDate >= expiryDate)) return false;
+  return true;
+});
+
+async function submitVerifyGainExpiry() {
+  const doc = gainExpiryDoc.value;
+  if (!doc || gainExpirySubmitting.value) return;
+  if (!gainExpiryDateValid.value) {
+    ElMessage.warning('效期不合法：到期日期须晚于今天，生产日期不得晚于今天且须早于到期日期');
+    return;
+  }
+  gainExpirySubmitting.value = true;
+  try {
+    await api.request(AdminEndpoints.inventoryAdjustmentVerifyExpiry(doc.docNo), 'POST', {
+      productionDate: gainExpiryForm.value.productionDate || null,
+      expiryDate: gainExpiryForm.value.expiryDate
+    });
+    ElMessage.success('效期已核实，盘盈批次已放行入可售库存');
+    gainExpiryVisible.value = false;
+    await loadGainExpiryDocs();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '效期放行失败'));
+  } finally {
+    gainExpirySubmitting.value = false;
+  }
+}
+
+void loadGainExpiryDocs();
 </script>
 
 <style scoped>
+.gain-expiry-block {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--el-border-color-lighter);
+  padding-top: var(--space-3);
+}
+.gain-expiry-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
 .muted {
   color: var(--layout-muted, #64748b);
   font-size: 12px;

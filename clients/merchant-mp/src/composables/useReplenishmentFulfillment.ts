@@ -571,7 +571,7 @@ export function useReplenishmentFulfillment(opts: {
     const ok = await opts.askConfirm({
       title: pullOffCopy('取消补货任务', '取消下架任务'),
       content: pullOffCopy(
-        '仅「还没有上架记录」的任务能取消：本次领出但没上柜的货会退回仓库，任务随即从备货清单消失。已上架的请继续点完成。',
+        '还没有上架记录的任务能取消（含已签收但没上柜）：本次领出的货会退回仓库，任务随即从备货清单消失。已上架的不能取消，请继续点完成；已上架商品如需处理请走报损或柜机盘点。',
         '仅「还没有下架记录」的任务能取消：取消后商品继续留在柜内，临期/过期商品仍需后续处理。已下架的请继续点完成。'
       ),
       confirmText: '确认取消',

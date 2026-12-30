@@ -82,7 +82,11 @@
       show-icon
       style="margin-bottom: 12px"
       data-testid="stock-health-sku-focus"
-      :title="`定位 SKU ${focusSkuId}：已按该 SKU 筛选并高亮，点右侧关闭恢复全部行`"
+      :title="
+        focusScanTruncated
+          ? `定位 SKU ${focusSkuId}：结果超过扫描上限，仅扫描前 ${FOCUS_SCAN_MAX} 行、命中 ${focusMatchedCount} 行（分页只含已扫描命中），更靠后的命中可能漏掉，请加柜机/关键词缩小范围`
+          : `定位 SKU ${focusSkuId}：已按该 SKU 筛选并高亮，点右侧关闭恢复全部行`
+      "
     >
       <el-button link type="primary" @click="clearFocusSku">恢复全部</el-button>
     </InlineNotice>
@@ -273,6 +277,7 @@ import { Box, Delete, Remove, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
@@ -332,6 +337,11 @@ const routeCode = ref('');
 const lifecycleStatus = ref('DEPLOYED');
 /** 工作台低库存告警深链定位的 SKU（dimension=SHORTAGE&deviceId&skuId）；提示条可清除 */
 const focusSkuId = ref('');
+/** 后端未按 skuId 过滤时的前端全量扫描上限（行）：超限必须明示可能漏检，不冒充全量定位 */
+const FOCUS_SCAN_MAX = 2000;
+const focusScanTruncated = ref(false);
+const focusMatchedCount = ref(0);
+const appliedExportQuery = ref('');
 const stockoutCount = ref<number | null>(null);
 const lowCount = ref<number | null>(null);
 const nearExpiryCount = ref<number | null>(null);
@@ -360,18 +370,52 @@ const crud = useCrudTable<StockHealthRow>({
         keyword.value
       ].join('|');
     const requested = filterSnapshot();
+    appliedExportQuery.value = queryString();
+    const focusAtFetch = focusSkuId.value;
     const data = await api.request<StockHealthPage>(
       AdminEndpoints.reportsStockHealthList(queryString(true, params.page, params.size)),
       'GET'
     );
-    // skuId 已透传接口（queryString）；后端未按 skuId 过滤时前端再按当前页结果过滤兜底，
-    // 不把未过滤全量假装定位成功。后端已过滤时此过滤为幂等。
+    // 高危15：skuId 已透传接口；若响应里混有非目标 SKU，说明后端未按 skuId 过滤。
+    // 此前只过滤当前页冒充全量定位——目标在第 2 页以后就永远找不到，total 还报本页命中数。
+    // 现在改全量扫描（50/页，上限 FOCUS_SCAN_MAX 行，超限明示），命中集再分页。
     const allItems = data.items || [];
-    const items = focusSkuId.value
-      ? allItems.filter((r) => r.skuId === focusSkuId.value)
-      : allItems;
-    // 前端过滤掉了行 ⇒ total 只能报过滤后条数，否则分页器撒谎
-    const total = items.length < allItems.length ? items.length : Number(data.total) || 0;
+    let items = allItems;
+    let total = Number(data.total) || 0;
+    focusScanTruncated.value = false;
+    // 本页全是目标 SKU 也不能证明后端已过滤（可能只是巧合排在前面、后面还有命中/非命中），
+    // 只要还有下一页就全量扫描核实；单页装得下时本页即全集。
+    if (focusAtFetch && total > allItems.length) {
+      const matched: StockHealthRow[] = [];
+      const scanSize = 50;
+      let scanned = 0;
+      for (let p = 0; scanned < Math.min(total, FOCUS_SCAN_MAX); p += 1) {
+        const pageData =
+          p === params.page && params.size === scanSize
+            ? data
+            : await api.request<StockHealthPage>(
+                AdminEndpoints.reportsStockHealthList(queryString(true, p, scanSize)),
+                'GET'
+              );
+        const rows = pageData.items || [];
+        if (!rows.length) break;
+        scanned += rows.length;
+        matched.push(...rows.filter((r) => r.skuId === focusAtFetch));
+        if (rows.length < scanSize) break;
+      }
+      focusScanTruncated.value = total > FOCUS_SCAN_MAX;
+      focusMatchedCount.value = matched.length;
+      const start = params.page * params.size;
+      items = matched.slice(start, start + params.size);
+      // 分页 total 只报已扫描命中；截断时横幅明示不完整，不冒充全量命中数
+      total = matched.length;
+    } else if (focusAtFetch) {
+      items = allItems.filter((r) => r.skuId === focusAtFetch);
+      focusMatchedCount.value = items.length;
+      total = items.length;
+    } else {
+      focusMatchedCount.value = 0;
+    }
     if (requested !== filterSnapshot()) {
       // 列表仍交给 useCrudTable 的 isCurrent 丢过期；旁路 ref 不写旧值
       return { items, total };
@@ -388,6 +432,7 @@ const crud = useCrudTable<StockHealthRow>({
 
 const { onExport: exportSelectedCsv } = useListCsv({
   filePrefix: '库存健康',
+  scope: () => ({ total: crud.total, selected: crud.hasSelection }),
   // 列序兼容：既有按下标解析的下游依赖原列序与「商户」=merchantId 语义，
   // 新增的商户名称只能追加到末列，不得插入中间或占用「商户」列。
   headers: [
@@ -669,9 +714,11 @@ async function onExport() {
     return;
   }
   try {
-    await downloadAuthFile(
-      AdminEndpoints.reportsStockHealthExport(queryString()),
-      csvFileName('库存健康')
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.reportsStockHealthExport(appliedExportQuery.value || queryString()),
+        csvFileName('库存健康')
+      )
     );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');

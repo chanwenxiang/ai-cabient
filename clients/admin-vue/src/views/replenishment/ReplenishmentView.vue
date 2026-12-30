@@ -102,6 +102,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="crudRoutes"
+              pref-key="routes"
               row-key="routeId"
               selectable
               :empty-text="routesEmptyText"
@@ -667,6 +668,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="crudExpiry"
+              pref-key="expiry"
               row-key="taskId"
               selectable
               :empty-text="expiryEmptyText"
@@ -864,6 +866,7 @@ import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import { errorMessage } from '@/utils/error-message';
 import RestockVideoDialog from '@/components/replenishment/RestockVideoDialog.vue';
@@ -1031,6 +1034,7 @@ const {
   keyword: fulfillmentKeyword,
   onSelectionChange: onFulfillmentSelectionChange,
   pickSelected: pickFulfillment,
+  hasSelection: fulfillmentHasSelection,
   exportButtonLabel: fulfillmentExportLabel,
   clearSelection: clearFulfillmentSelection
 } = useAdminListTable<Row>((r) => r.taskId);
@@ -1103,6 +1107,7 @@ function replenishmentPageQuery(
   return q;
 }
 
+const appliedRouteFilter = ref({ keyword: '', deviceId: '' });
 const crudRoutes = useCrudTable<Row>({
   rowKey: (r) => r.routeId,
   errorMessage: '补货数据加载失败',
@@ -1111,8 +1116,12 @@ const crudRoutes = useCrudTable<Row>({
   fetchPage: async (params) => {
     await loadSummary();
     const extra: Record<string, string> = {};
-    if (focusDeviceId.value.trim()) extra.deviceId = focusDeviceId.value.trim();
-    if (routeKeyword.value.trim()) extra.keyword = routeKeyword.value.trim();
+    appliedRouteFilter.value = {
+      keyword: routeKeyword.value.trim(),
+      deviceId: focusDeviceId.value.trim()
+    };
+    if (appliedRouteFilter.value.deviceId) extra.deviceId = appliedRouteFilter.value.deviceId;
+    if (appliedRouteFilter.value.keyword) extra.keyword = appliedRouteFilter.value.keyword;
     const data = await api.request<{ items: Row[]; total: number }>(
       AdminEndpoints.replenishmentRoutes(replenishmentPageQuery(params, extra)),
       'GET'
@@ -1231,6 +1240,7 @@ const exportButtonLabel = computed(() => {
 
 const { onExport: exportRoutes } = useListCsv({
   filePrefix: '补货路线',
+  scope: () => ({ total: crudRoutes.total, selected: crudRoutes.hasSelection }),
   headers: ['路线编号', '路线名称', '设备数', '计划日期', '状态'],
   toRows: () =>
     crudRoutes
@@ -1246,6 +1256,10 @@ const { onExport: exportRoutes } = useListCsv({
 
 const { onExport: exportFulfillment } = useListCsv({
   filePrefix: '履约记录',
+  scope: () => ({
+    total: tabTotals.value.fulfillment || fulfillmentTasksList.value.length,
+    selected: fulfillmentHasSelection.value
+  }),
   headers: [
     '任务',
     '设备编号',
@@ -1277,6 +1291,7 @@ const { onExport: exportFulfillment } = useListCsv({
 
 const { onExport: exportExpiry } = useListCsv({
   filePrefix: '临期下架',
+  scope: () => ({ total: crudExpiry.total, selected: crudExpiry.hasSelection }),
   headers: ['任务', '设备', 'SKU', '批次', '批次ID', '数量', '原因', '状态', '创建时间'],
   // 导出与表格同一函数同一兜底：原先状态列落裸码、原因列空值谎报「临期」，两处口径对不上。
   toRows: () =>
@@ -1297,16 +1312,20 @@ const { onExport: exportExpiry } = useListCsv({
 
 async function exportRoutesFull() {
   try {
-    await downloadAuthFile(AdminEndpoints.replenishmentRoutesExport, csvFileName('补货路线'));
-    ElMessage.success('已导出');
+    const q = new URLSearchParams();
+    if (appliedRouteFilter.value.keyword) q.set('keyword', appliedRouteFilter.value.keyword);
+    if (appliedRouteFilter.value.deviceId) q.set('deviceId', appliedRouteFilter.value.deviceId);
+    const url = AdminEndpoints.replenishmentRoutesExport + (q.toString() ? `?${q.toString()}` : '');
+    notifyExportResult(await downloadAuthFile(url, csvFileName('补货路线')));
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
   }
 }
 
 async function exportRoutesTab() {
-  const selected = crudRoutes.pickSelected(crudRoutes.items);
-  if (selected.length && selected.length < crudRoutes.items.length) {
+  // pickSelected 空选返回整页，不能拿它判「有勾选」：无勾选必须走服务端全量，
+  // 全选本页也只导勾选（与按钮「导出选中 (N)」一致）
+  if (crudRoutes.hasSelection) {
     exportRoutes();
     return;
   }

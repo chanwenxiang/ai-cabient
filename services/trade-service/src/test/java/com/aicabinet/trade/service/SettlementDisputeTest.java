@@ -512,7 +512,8 @@ class SettlementDisputeTest {
         session.setPreauthCents(500);
 
         when(orderRepository.findBySessionId("S-M3")).thenReturn(java.util.Optional.empty());
-        when(sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        // 不再存根 sessionRepository.save：识别决策只列级 update recognition_task_id，
+        // 整行 save 会用读时旧状态覆盖并发推进（见 SettlementRecognitionService）。
 
         var items = List.of(new RecognizedItem("SKU-DEMO-001", 1, 0.5f));
         var recognition = new RecognitionOutcome(
@@ -524,6 +525,10 @@ class SettlementDisputeTest {
         verify(consumerPreauthService).releaseIfFrozen(session);
         verify(disputeService).createTicket(eq(session), any(RecognitionOutcome.class),
                 eq("识别结果需人工审核"));
+        // 钉住列级写：只 update recognition_task_id，禁止整行 save 覆盖并发状态。
+        verify(sessionRepository).update(
+                org.mockito.ArgumentMatchers.isNull(), any());
+        verify(sessionRepository, never()).save(any());
         verifyNoInteractions(orderPaymentService, inventoryService, revenueSplitService);
         verify(couponService, never()).markUsed(any(), any(), any(), any(), anyInt());
     }

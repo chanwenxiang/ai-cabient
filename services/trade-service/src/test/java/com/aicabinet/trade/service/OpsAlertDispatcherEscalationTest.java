@@ -208,12 +208,14 @@ class OpsAlertDispatcherEscalationTest {
     }
 
     @Test
-    void emptyWhitelist_escalatesEveryType() {
-        // 留空 = 全类型（fail-loud：把名单清空会让升级更激进，而不是静默失效）。
+    void emptyWhitelist_escalatesNothing() {
+        // 2026-12-30 收紧：留空 = 不升级任何类型（旧口径全类型会夜间误呼）；
+        // 写侧同时拒绝在开启状态下清空白名单，运行时对存量空值 fail-closed。
         enableEscalation("", ONCALL_JSON, PHONE_URL);
 
-        assertEquals(OpsAlertDispatcher.EscalationOutcome.PHONE_SENT, dispatcher.escalateIfNeeded(
-                "SOMETHING_UNLISTED", "标题", "正文", false));
+        assertEquals(OpsAlertDispatcher.EscalationOutcome.NOT_P0, dispatcher.escalateIfNeeded(
+                "DISPUTE_SLA_OVERDUE", "标题", "正文", false));
+        verify(dispatcher, never()).postJson(anyString(), any());
     }
 
     // ---------- 与真实分发路径的接线 ----------

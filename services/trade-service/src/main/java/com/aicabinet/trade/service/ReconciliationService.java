@@ -144,9 +144,21 @@ public class ReconciliationService {
         if (date == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "对账日期不能为空");
         }
-        // 与 list/searchPage 同口径归一：空白回落默认渠道、首尾空格不得拼出另一把锁/另一行台账。
-        String ch = channel != null && !channel.isBlank()
-                ? channel.trim().toUpperCase() : CabinetConstants.PAY_CHANNEL_WECHAT;
+        // 空渠道不得默认微信：调用方漏传渠道会把支付宝/聚合账单记到微信台账假平账。
+        if (channel == null || channel.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "对账渠道不能为空");
+        }
+        String ch = channel.trim().toUpperCase();
+        // 渠道白名单：未知渠道此前直达账单注册表/台账过滤，可能落一行假对账批次。
+        if (!Set.of("WECHAT", "ALIPAY", "MOCK").contains(ch)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "对账渠道不在支持范围（WECHAT/ALIPAY/MOCK）：" + ch);
+        }
+        // 未来日期无账单可对：拒绝静默落 EMPTY/MISMATCH 假批次（当天由渠道 T+1 规则拦）。
+        if (date.isAfter(LocalDate.now(ZONE))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "对账日期不能晚于今天：" + date);
+        }
         return runWithDailyLock(date, ch, () -> {
             FetchedBill bill = fetchBillOutsideTx(date, ch);
             return self.persistDailyRecon(operatorId, date, ch, bill.lines(), bill.missingPreview());
@@ -205,6 +217,9 @@ public class ReconciliationService {
         if (!support.distributedLockService().tryLock(dailyReconciliationLockKey(date, channel), 120, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "对账任务处理中，请稍后重试");
         }
+        // 锁内含渠道账单下载 HTTP，120s 租约无看门狗时慢下载会被第二执行体接管重跑。
+        java.util.concurrent.ScheduledFuture<?> heartbeat = support.distributedLockService()
+                .startHeartbeat(dailyReconciliationLockKey(date, channel), 120);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -216,6 +231,7 @@ public class ReconciliationService {
             registerFailedRunAfterTx(date, channel, e.getMessage());
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            support.distributedLockService().stopHeartbeat(heartbeat);
             support.distributedLockService().unlock(dailyReconciliationLockKey(date, channel));
         }
     }
@@ -228,6 +244,26 @@ public class ReconciliationService {
      * 外层未提交的索引项上，而外层正挂起等它返回 ⇒ 死锁，PG 杀掉一方后留痕静默失败。
      * afterCompletion 时外层已回滚、唯一键已释放，写入才安全。
      */
+    /** 提交后执行（无事务同步时立即执行，单测直调口径不变）；异常只记日志不回滚已提交对账。 */
+    private void runAfterCommit(Runnable action) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            action.run();
+                        } catch (Exception e) {
+                            log.warn("recon after-commit action failed", e);
+                        }
+                    }
+                });
+    }
+
     private void registerFailedRunAfterTx(LocalDate date, String channel, String message) {
         if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
             self.recordFailedRun(date, channel, message);
@@ -253,9 +289,16 @@ public class ReconciliationService {
      */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void recordFailedRun(LocalDate date, String channel, String message) {
+        // CONCURRENCY: 调用方 runWithDailyLock 持 (date,channel) 日分布式锁串行化对账执行体；
+        // 本方法 REQUIRES_NEW 独立事务只做失败留痕——已有行不动 status/金额、仅合并 detail.error
+        // （并发合并后写覆盖先写，每次失败另有 appendLog 审计保全）；无行插入靠唯一索引
+        // idx_recon_date_channel 兜底，撞键异常被下方 catch 记录、不掩盖原始失败。
         try {
             var existing = reconRepository.findByReconDateAndChannel(date, channel);
             if (existing.isPresent()) {
+                // 状态/金额不动（保留处置痕迹），但把本次失败原因合并进 detail.error：
+                // 此前只记审计，批次详情页看不到为什么重跑失败（2026-12-30 验收）。
+                mergeErrorIntoDetail(existing.get(), message);
                 auditService.appendLog(null, "RECONCILIATION_RUN_FAILED", "PAYMENT_RECONCILIATION",
                         String.valueOf(existing.get().getReconId()),
                         "date=" + date + ",channel=" + channel + ",existingStatus="
@@ -288,6 +331,26 @@ public class ReconciliationService {
         } catch (Exception e) {
             // 留痕本身失败不得掩盖原始异常，只告警
             log.error("record failed reconciliation row error date={} channel={}", date, channel, e);
+        }
+    }
+
+    /** 把失败原因合并进既有批次 detail（保留原有勾稽字段，只覆写 error/failedAt）。 */
+    private void mergeErrorIntoDetail(PaymentReconciliation row, String message) {
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode detail;
+            if (row.getDetail() != null && !row.getDetail().isBlank()
+                    && support.objectMapper().readTree(row.getDetail()).isObject()) {
+                detail = (com.fasterxml.jackson.databind.node.ObjectNode)
+                        support.objectMapper().readTree(row.getDetail());
+            } else {
+                detail = support.objectMapper().createObjectNode();
+            }
+            detail.put("error", brief(message));
+            detail.put("failedAt", Instant.now().toString());
+            row.setDetail(support.objectMapper().writeValueAsString(detail));
+            reconRepository.save(row);
+        } catch (Exception e) {
+            log.warn("merge recon error into detail failed reconId={}", row.getReconId(), e);
         }
     }
 
@@ -360,6 +423,30 @@ public class ReconciliationService {
                 : new ChannelFeeLedgerService.FeePosting(0L, "NONE");
 
         Set<String> ledgerOrderIds = collectLedgerOrderIds(start, end, channel);
+        // 高危5逐单勾稽：只看单号存在+总额差为零时，逐单金额差可互相抵消假 MATCHED。
+        // 平台侧按商户单号聚合净额，与台账逐单净额（购物/退款/充值毛额/充值退款）比对。
+        Map<String, Long> ledgerAmountByOrder = collectLedgerAmountByOrder(start, end, channel);
+        Map<String, Long> platformAmountByOrder = new HashMap<>();
+        Set<String> seenPlatformLineKeys = new HashSet<>();
+        int duplicatePlatformLines = 0;
+        for (PlatformBillLine line : platformLines) {
+            String lineKey = String.valueOf(line.platformTradeNo()) + "|"
+                    + String.valueOf(line.platformRefundNo()) + "|"
+                    + String.valueOf(line.merchantOrderNo()) + "|" + line.amountCents();
+            if (!seenPlatformLineKeys.add(lineKey)) {
+                duplicatePlatformLines++;
+            }
+            if (line.merchantOrderNo() != null && !line.merchantOrderNo().isBlank()) {
+                platformAmountByOrder.merge(line.merchantOrderNo().trim(), line.amountCents(), Long::sum);
+            }
+        }
+        Set<String> amountMismatchOrderIds = new HashSet<>();
+        for (Map.Entry<String, Long> e : platformAmountByOrder.entrySet()) {
+            Long ledgerAmount = ledgerAmountByOrder.get(e.getKey());
+            if (ledgerAmount != null && !ledgerAmount.equals(e.getValue())) {
+                amountMismatchOrderIds.add(e.getKey());
+            }
+        }
         Set<String> platformOrderIds = new HashSet<>();
         int matched = 0;
         int unmatched = 0;
@@ -380,9 +467,10 @@ public class ReconciliationService {
 
         for (PlatformBillLine line : platformLines) {
             boolean isMatched = line.merchantOrderNo() != null
-                    && ledgerOrderIds.contains(line.merchantOrderNo());
+                    && ledgerOrderIds.contains(line.merchantOrderNo().trim())
+                    && !amountMismatchOrderIds.contains(line.merchantOrderNo().trim());
             if (line.merchantOrderNo() != null && !line.merchantOrderNo().isBlank()) {
-                platformOrderIds.add(line.merchantOrderNo());
+                platformOrderIds.add(line.merchantOrderNo().trim());
             }
             if (isMatched) {
                 matched++;
@@ -407,6 +495,12 @@ public class ReconciliationService {
         Set<String> ledgerOnlyOrderIds = new HashSet<>(ledgerOrderIds);
         ledgerOnlyOrderIds.removeAll(platformOrderIds);
         Map<String, Object> categories = classifyMismatch(recon.getDiffCents(), unmatched, ledgerOnlyOrderIds.size());
+        if (!amountMismatchOrderIds.isEmpty()) {
+            categories.put("AMOUNT_MISMATCH", amountMismatchOrderIds.size());
+        }
+        if (duplicatePlatformLines > 0) {
+            categories.put("DUPLICATE_PLATFORM_LINES", duplicatePlatformLines);
+        }
         recon.setMatchedCount(matched);
         recon.setUnmatchedCount(unmatched);
         // R22 §8.4（2026-11-16 按推荐修）：两侧都无数据不再冒充 MATCHED（核对过且相等），
@@ -417,8 +511,15 @@ public class ReconciliationService {
                 && recon.getDiffCents() == 0;
         recon.setStatus(empty ? "EMPTY"
                 : (recon.getDiffCents() == 0 && unmatched == 0 && ledgerOnlyOrderIds.isEmpty()
+                && amountMismatchOrderIds.isEmpty() && duplicatePlatformLines == 0
                 ? "MATCHED" : "MISMATCH"));
         if ("MISMATCH".equals(recon.getStatus())) {
+            // 告警+异常卡延到事务提交后：事务内 catch 下游 REQUIRED 事务异常会把本事务
+            // 标 rollback-only 整笔回滚；提交前发告警则回滚后成假告警。
+            long diffSnapshot = recon.getDiffCents();
+            int unmatchedSnapshot = unmatched;
+            int ledgerOnlySnapshot = ledgerOnlyOrderIds.size();
+            runAfterCommit(() -> {
             support.cabinetMetrics().recordReconciliationMismatch();
             // V1：仅打指标运营无感知——补发运营告警（dispatcher 投递失败内部自吞，不影响主流程）
             if (alertDispatcher != null) {
@@ -427,8 +528,8 @@ public class ReconciliationService {
                             "date=" + date + " channel=" + channel
                                     + " platformTotal=" + platformTotal
                                     + " ledgerTotal=" + ledgerTotal
-                                    + " diffCents=" + recon.getDiffCents()
-                                    + " unmatched=" + unmatched
+                                    + " diffCents=" + diffSnapshot
+                                    + " unmatched=" + unmatchedSnapshot
                                     + "，请到运营后台对账页查看明细");
                 } catch (Exception alertEx) {
                     log.warn("recon mismatch alert failed", alertEx);
@@ -443,22 +544,25 @@ public class ReconciliationService {
                             new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
                             "recon:" + date + ":" + channel,
                             "对账差异待处置（" + date + " " + channel + "）",
-                            "diffCents=" + recon.getDiffCents()
+                            "diffCents=" + diffSnapshot
                                     + "; platformTotal=" + platformTotal
                                     + "; ledgerTotal=" + ledgerTotal
-                                    + "; unmatched=" + unmatched
-                                    + "; ledgerOnly=" + ledgerOnlyOrderIds.size());
+                                    + "; unmatched=" + unmatchedSnapshot
+                                    + "; ledgerOnly=" + ledgerOnlySnapshot);
                 } catch (Exception exCard) {
                     log.warn("recon mismatch exception card failed", exCard);
                 }
             }
+            });
         }
         // CB-020③：费率异常检测（金额对平≠费率正常）。只告警不改 status——MISMATCH 语义留给金额/单据不平，
         // 费率异常复用 RECON_MISMATCH 告警通道投递（台账结论：差异告警复用 RECON_MISMATCH）。
         if (feeProvided) {
             // 费率分母用正向毛额：手续费按支付毛额计收，退款负行混入净额会把
             // 实结费率系统性抬高（退款越多越误报），与 recordDailyFee 的 positiveGross 同口径。
-            checkChannelFeeAnomaly(recon, date, channel, positiveGross, feeTotalCents);
+            PaymentReconciliation reconSnapshot = recon;
+            runAfterCommit(() -> checkChannelFeeAnomaly(
+                    reconSnapshot, date, channel, positiveGross, feeTotalCents));
         }
         recon.setCompletedAt(Instant.now());
         try {
@@ -468,6 +572,9 @@ public class ReconciliationService {
             detail.put("platformUnmatchedCount", unmatched);
             detail.put("ledgerOnlyCount", ledgerOnlyOrderIds.size());
             detail.put("ledgerOnlyOrderIds", ledgerOnlyOrderIds.stream().sorted().limit(50).toList());
+            detail.put("amountMismatchCount", amountMismatchOrderIds.size());
+            detail.put("amountMismatchOrderIds", amountMismatchOrderIds.stream().sorted().limit(50).toList());
+            detail.put("duplicatePlatformLineCount", duplicatePlatformLines);
             detail.put("mismatchCategories", categories);
             detail.put("channelFeeCents", feeProvided ? feeTotalCents : null);
             detail.put("channelFeeProvided", feeProvided);
@@ -592,6 +699,33 @@ public class ReconciliationService {
         return CabinetConstants.PAY_CHANNEL_WECHAT.equals(channel) || "ALIPAY".equals(channel);
     }
 
+    /**
+     * 台账逐单净额：payment_operation 逐单净额 + 充值毛额（充值单维度）。
+     * scope 与 sumLedger/collectLedgerOrderIds 同口径（单渠道/本渠道，Mock 聚合）。
+     */
+    private Map<String, Long> collectLedgerAmountByOrder(Instant start, Instant end, String channel) {
+        String scope = isAggregateBillChannel(channel) ? null : channel;
+        Map<String, Long> byOrder = new HashMap<>();
+        support.paymentOperationRepository().sumReconNetByOrderBetween(start, end, scope)
+                .forEach((id, cents) -> {
+                    if (id != null && !id.isBlank()) {
+                        byOrder.merge(id.trim(), cents, Long::sum);
+                    }
+                });
+        if (isGatewayReconChannel(channel)) {
+            for (var recharge : support.rechargeRepository().findPaidBetween(start, end)) {
+                if (scope != null && (recharge.getChannel() == null
+                        || !scope.equalsIgnoreCase(recharge.getChannel()))) {
+                    continue;
+                }
+                if (recharge.getOrderId() != null && !recharge.getOrderId().isBlank()) {
+                    byOrder.merge(recharge.getOrderId().trim(), (long) recharge.getAmountCents(), Long::sum);
+                }
+            }
+        }
+        return byOrder;
+    }
+
     private Set<String> collectLedgerOrderIds(Instant start, Instant end, String channel) {
         Set<String> ids = new HashSet<>(support.paymentOperationRepository().findDistinctCabinetOrderIdsBetween(
                 start, end, channel));
@@ -620,7 +754,27 @@ public class ReconciliationService {
                 r.getReconId(), r.getReconDate(), r.getChannel(),
                 r.getPlatformTotal(), r.getLedgerTotal(), r.getDiffCents(),
                 r.getMatchedCount(), r.getUnmatchedCount(), r.getStatus(),
-                r.getCreatedAt(), r.getCompletedAt()
+                r.getCreatedAt(), r.getCompletedAt(), errorMessageOf(r)
         );
+    }
+
+    /**
+     * 从 detail JSON 提取最近失败原因透传给运营台（此前 detailJson 前端从不解析，
+     * FAILED 批次详情页看不到错误，只能翻审计）。出口过 SensitiveMask（存量行未脱敏）。
+     */
+    private String errorMessageOf(PaymentReconciliation r) {
+        if (r.getDetail() == null || r.getDetail().isBlank()) {
+            return null;
+        }
+        try {
+            var node = support.objectMapper().readTree(r.getDetail());
+            var error = node == null ? null : node.get("error");
+            if (error != null && error.isTextual() && !error.asText().isBlank()) {
+                return SensitiveMask.freeText(error.asText());
+            }
+        } catch (Exception ignore) {
+            // 历史脏 detail 不透传原文
+        }
+        return null;
     }
 }

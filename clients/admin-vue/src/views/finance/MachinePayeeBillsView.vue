@@ -341,7 +341,7 @@ function billStatusText(status: string): string {
 // 服务端分页（billId 降序），不再全量拉回切片。
 const crud = useCrudTable<MachinePayeeBill>({
   rowKey: (r) => r.billId,
-  sort: { prop: 'billId', mode: 'local', defaultDir: 'desc' },
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
   fetchPage: async (params) => {
     const q = new URLSearchParams();
     if (filterMonth.value) q.set('billMonth', filterMonth.value);

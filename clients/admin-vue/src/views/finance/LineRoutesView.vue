@@ -14,11 +14,12 @@
           </div>
         </div>
       </template>
-      <el-tabs v-model="activeTab" v-stable-tabs>
+      <el-tabs v-model="activeTab" v-stable-tabs @tab-change="onTabChange">
         <!-- 线路管理 -->
         <el-tab-pane label="线路管理" name="routes">
           <CrudTable
             :table="routesCrud"
+            pref-key="routes"
             row-key="id"
             selectable
             sort-field-label="线路编号"
@@ -40,6 +41,7 @@
                 @clear="searchRoutes"
               />
               <el-button type="primary" @click="searchRoutes">查询</el-button>
+              <span class="hint">关键词对全量线路前端筛选</span>
               <span v-if="chiefRaw !== null" class="chief-line">
                 总线路负责人（多个，可随时改指）：
                 <el-tag v-for="c in chiefList" :key="c" size="small" class="chief-tag">{{
@@ -72,6 +74,7 @@
           <h4>线长销售提成（线路柜销售额合计）</h4>
           <CrudTable
             :table="summaryManagersCrud"
+            pref-key="summary-managers"
             row-key="managerId"
             selectable
             :show-refresh="false"
@@ -120,6 +123,7 @@
           <h4>补货员佣金（按实际补货留痕）</h4>
           <CrudTable
             :table="summaryStaffsCrud"
+            pref-key="summary-staffs"
             row-key="staffUserId"
             selectable
             :show-refresh="false"
@@ -144,6 +148,7 @@
         <el-tab-pane label="补货员钱包" name="wallets">
           <CrudTable
             :table="walletsCrud"
+            pref-key="wallets"
             row-key="staffUserId"
             selectable
             sort-field-label="补货员"
@@ -219,6 +224,7 @@
     >
       <CrudTable
         :table="membersCrud"
+        pref-key="members"
         row-key="id"
         :actions="memberActions"
         actions-test-id="route-member"
@@ -346,7 +352,7 @@
 
     <!-- 钱包流水 -->
     <el-dialog v-model="ledgerDialogVisible" title="钱包流水" width="640px">
-      <CrudTable :table="ledgerCrud" row-key="ledgerId" :show-refresh="false">
+      <CrudTable :table="ledgerCrud" pref-key="ledger" row-key="ledgerId" :show-refresh="false">
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ formatDateTimeMinute(row.createdAt) }}</template>
         </el-table-column>
@@ -551,7 +557,8 @@ function memberRoleText(role: string): string {
 // 后端均为全量 list 接口 ⇒ fetchPage 拉全量后按页切片。
 const routesCrud = useCrudTable<LineRoute>({
   rowKey: (r) => r.id,
-  sort: { prop: 'id', mode: 'local', defaultDir: 'desc' },
+  // 全量接口：server 模式让方向切换重查，fetchPage 对全量先排序再切片（local 只排本页是假顺序）
+  sort: { prop: 'id', mode: 'server', defaultDir: 'desc' },
   fetchPage: async (p) => {
     const fetched = await api.request<LineRoute[]>(AdminEndpoints.lineRoutes, 'GET');
     const kw = routeKeyword.value.trim().toLowerCase();
@@ -559,7 +566,7 @@ const routesCrud = useCrudTable<LineRoute>({
       ? fetched.filter(
           (r) =>
             String(r.id).includes(kw) ||
-            r.routeName.toLowerCase().includes(kw) ||
+            (r.routeName || '').toLowerCase().includes(kw) ||
             String(r.managerId).includes(kw) ||
             managerName(r.managerId).toLowerCase().includes(kw) ||
             (r.remark || '').toLowerCase().includes(kw) ||
@@ -577,13 +584,29 @@ const routesCrud = useCrudTable<LineRoute>({
   }
 });
 
+// 月合计两表共用一次请求（同月在途去重），不再各发一遍全量
+let summaryInflight: {
+  month: string;
+  promise: Promise<{ managers: ManagerSummary[]; staffs: StaffSummary[] }>;
+} | null = null;
+function fetchSummary() {
+  const month = summaryMonth.value;
+  if (summaryInflight?.month === month) return summaryInflight.promise;
+  const promise = api.request<{ managers: ManagerSummary[]; staffs: StaffSummary[] }>(
+    AdminEndpoints.lineCommissionMonthlySummary(month),
+    'GET'
+  );
+  summaryInflight = { month, promise };
+  void promise.finally(() => {
+    if (summaryInflight?.promise === promise) summaryInflight = null;
+  });
+  return promise;
+}
 const summaryManagersCrud = useCrudTable<ManagerSummary>({
   rowKey: (r) => r.managerId,
+  autoLoad: false,
   fetchPage: async (p) => {
-    const res = await api.request<{ managers: ManagerSummary[]; staffs: StaffSummary[] }>(
-      AdminEndpoints.lineCommissionMonthlySummary(summaryMonth.value),
-      'GET'
-    );
+    const res = await fetchSummary();
     const kw = summaryKeyword.value.trim().toLowerCase();
     const all = (res.managers ?? []).filter(
       (r) =>
@@ -598,11 +621,9 @@ const summaryManagersCrud = useCrudTable<ManagerSummary>({
 
 const summaryStaffsCrud = useCrudTable<StaffSummary>({
   rowKey: (r) => r.staffUserId,
+  autoLoad: false,
   fetchPage: async (p) => {
-    const res = await api.request<{ managers: ManagerSummary[]; staffs: StaffSummary[] }>(
-      AdminEndpoints.lineCommissionMonthlySummary(summaryMonth.value),
-      'GET'
-    );
+    const res = await fetchSummary();
     const kw = summaryKeyword.value.trim();
     const all = (res.staffs ?? []).filter((r) => !kw || String(r.staffUserId).includes(kw));
     const start = p.page * p.size;
@@ -612,7 +633,8 @@ const summaryStaffsCrud = useCrudTable<StaffSummary>({
 
 const walletsCrud = useCrudTable<Wallet>({
   rowKey: (r) => r.staffUserId,
-  sort: { prop: 'staffUserId', mode: 'local', defaultDir: 'asc' },
+  autoLoad: false,
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
   fetchPage: async (p) => {
     const res = await api.request<{ items: Wallet[]; total: number }>(
       AdminEndpoints.staffWallets(p.page, p.size, walletKeyword.value),
@@ -669,6 +691,14 @@ function searchWallets(): void {
   void walletsCrud.search();
 }
 
+const loadedTabs = new Set<string>(['routes']);
+function onTabChange(name: string | number): void {
+  const key = String(name);
+  if (loadedTabs.has(key)) return;
+  loadedTabs.add(key);
+  if (key === 'monthly') loadSummary();
+  else if (key === 'wallets') void walletsCrud.load();
+}
 function loadSummary(): void {
   void summaryManagersCrud.load({ resetPage: true });
   void summaryStaffsCrud.load({ resetPage: true });
@@ -961,6 +991,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 .chief-line {
   margin-right: var(--space-2);
   font-size: 13px;

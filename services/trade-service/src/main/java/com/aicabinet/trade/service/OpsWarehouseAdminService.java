@@ -169,6 +169,20 @@ public class OpsWarehouseAdminService {
         return warehouseInboundApprovalService.submitBinInbound(operatorId, body);
     }
 
+    /** 入库调整单列表：读权限 + 仓范围下推；指名仓号须在范围内（越权 403）。 */
+    public PageResult<WarehouseInboundApprovalDto> listWarehouseInboundAdjustments(
+            Long operatorId, String warehouseId, String status, String kind,
+            String keyword, int page, int size) {
+        requireWarehouseRead(operatorId);
+        String wh = warehouseId == null ? "" : warehouseId.trim();
+        if (!wh.isEmpty()) {
+            requireWarehouseInScope(operatorId, wh);
+        }
+        return warehouseInboundApprovalService.listPage(
+                pushdownWarehouseIds(operatorId), wh.isEmpty() ? null : wh,
+                status, kind, keyword, page, size);
+    }
+
     /** 入库审批前只读明细（盲批闭合）：权限与范围闸同 review。 */
     public WarehouseInboundApprovalDetailDto warehouseInboundApprovalDetail(
             Long operatorId, String docNo) {

@@ -192,6 +192,8 @@ import {
 } from '@/utils/consumer-api';
 import { softFallback } from '@/utils/soft-fallback';
 import {
+  consumerBizTypeLabel,
+  consumerMessageTarget,
   dedupeNotifications,
   resolveConsumerMsgFilter,
   type ConsumerMsgFilter
@@ -447,9 +449,14 @@ async function onSubscribe() {
   }
 }
 
-// Unicode 转义：公众号绑定/解绑是微信端能力，支付宝端源码/产物不进竞品字面量
-const WX_LABEL = '\u5fae\u4fe1';
-const SERVICE_ACCOUNT_LABEL = '\u670d\u52a1\u53f7';
+// 条件编译真排除：公众号绑定/解绑是微信端能力，竞品品牌文案只进非支付宝产物
+// （转义字面量已被泄漏门禁解码判红）；支付宝端入口不可达，中性兜底不冒充品牌。
+let WX_LABEL = '';
+let SERVICE_ACCOUNT_LABEL = '通知账号';
+// #ifndef MP-ALIPAY
+WX_LABEL = '微信';
+SERVICE_ACCOUNT_LABEL = '服务号';
+// #endif
 
 /** 2026-12-09 CB-085：解绑服务号通知——二次确认，只清公众号绑定不动小程序身份。 */
 async function onOfficialUnbind() {
@@ -539,102 +546,20 @@ async function onOpen(m: NotificationDto) {
 }
 
 function goByBiz(m: NotificationDto) {
-  const rawId = String(m.bizId || '').trim();
-  const id = rawId ? encodeURIComponent(rawId) : '';
-  const type = String(m.bizType || '').toUpperCase();
-  const tpl = String(m.templateCode || '').toLowerCase();
-  switch (type) {
-    case 'ORDER':
-      if (id) {
-        uni.navigateTo({ url: `/pages/order-detail/order-detail?orderId=${id}` });
-      } else if (tpl.includes('unpaid') || tpl.includes('pending')) {
-        goOrdersTab(true);
-      } else {
-        goOrdersTab();
-      }
-      break;
-    case 'DISPUTE':
-      if (id) {
-        // ticketId 数字走工单；否则按 sessionId 打开审核详情
-        const looksTicket = /^\d+$/.test(rawId);
-        uni.navigateTo({
-          url: looksTicket
-            ? `/pages/dispute/detail?ticketId=${id}`
-            : `/pages/dispute/detail?sessionId=${id}`
-        });
-      } else {
-        goOrdersTab();
-      }
-      break;
-    case 'RECHARGE':
-      // 2026-12-28 定位扫：充值页已消费 orderId（高亮+滚动到该笔记录，含已取消/翻页查找），
-      // 不再把 bizId 丢掉只打开充值页首屏。
-      uni.navigateTo({
-        url: id ? `/pages/recharge/recharge?orderId=${id}` : '/pages/recharge/recharge'
-      });
-      break;
-    case 'COUPON':
-      // C-P2-8：后端 COUPON 消息 bizId=已持有的 user_coupon.couponId（如 coupon_expiring），
-      // 不是营销活动 id。禁止误调 claimCampaign。
-      // 2026-12-28 定位扫：原先写优先券 storage 并提示「下次优先使用」，但券包 onShow
-      // 立即清掉该键、结算也已自动择优（A10）⇒ 提示是假的且该券不定位。改带 couponId，
-      // 券包高亮+滚动到该券；券已过期/已使用时券包自动切到其所在档位，不藏成空列表。
-      if (/^\d+$/.test(rawId)) {
-        uni.navigateTo({ url: `/pages/coupons/coupons?tab=UNUSED&couponId=${id}` });
-      } else {
-        uni.navigateTo({ url: '/pages/coupons/coupons' });
-      }
-      break;
-    case 'POINTS':
-      uni.navigateTo({
-        url:
-          tpl.includes('redeem') || tpl.includes('exchange')
-            ? '/pages/points/redeem'
-            : '/pages/points/points'
-      });
-      break;
-    case 'FEEDBACK':
-      // 后端 feedback_reply 的 bizType=FEEDBACK、bizId=feedbackId；原先落 default 点了没反应。
-      uni.navigateTo({
-        url: id
-          ? `/pages/feedback/feedback?tab=mine&feedbackId=${id}`
-          : '/pages/feedback/feedback?tab=mine'
-      });
-      break;
-    case 'RECALL':
-    case 'CAMPAIGN':
-    case 'MARKETING':
-      // 2026-12-28 定位扫：营销页已消费 campaignId（高亮+滚动到该活动；已结束给未命中说明）。
-      // RECALL 的 bizId 后端恒为 null，无 id 时只打开活动页。
-      uni.navigateTo({
-        url: /^\d+$/.test(rawId)
-          ? `/pages/marketing/index?campaignId=${id}`
-          : '/pages/marketing/index'
-      });
-      break;
-    case 'ANNOUNCEMENT':
-      uni.navigateTo({
-        url: id ? `/pages/announcements/detail?id=${id}` : '/pages/announcements/announcements'
-      });
-      break;
-    default:
-      // 无可打开页面的消息点了不能没反应（已读已标，内容就在卡片上）
-      uni.showToast({ title: '该消息暂无可打开的页面', icon: 'none' });
-      break;
+  // 落点判定抽到 message-list 纯函数（行为单测钉住），这里只执行跳转。
+  const target = consumerMessageTarget(m);
+  if (target.kind === 'navigate') {
+    uni.navigateTo({ url: target.url });
+  } else if (target.kind === 'ordersTab') {
+    goOrdersTab(target.pendingOnly);
+  } else {
+    // 无可打开页面的消息点了不能没反应（已读已标，内容就在卡片上）
+    uni.showToast({ title: target.title, icon: 'none' });
   }
 }
 
 function bizTypeLabel(type?: string) {
-  const t = String(type || '').toUpperCase();
-  if (t === 'ORDER') return '订单';
-  if (t === 'DISPUTE') return '售后';
-  if (t === 'RECHARGE') return '充值';
-  if (t === 'COUPON') return '优惠券';
-  if (t === 'POINTS') return '积分';
-  if (t === 'RECALL' || t === 'CAMPAIGN' || t === 'MARKETING') return '活动';
-  if (t === 'ANNOUNCEMENT') return '公告';
-  if (t === 'FEEDBACK') return '反馈';
-  return '';
+  return consumerBizTypeLabel(type);
 }
 
 function formatTime(t?: string) {

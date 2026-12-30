@@ -261,7 +261,9 @@
             >{{
               s?.dormantUsers30d ?? '未统计'
             }}
-            人（末单30-90天前，最多发1000人；实际发放可能因对照组/冷却期少于目标人数）</span
+            人（末单30-90天前，最多发1000人；实际发放可能因对照组/冷却期少于目标人数{{
+              appliedKeyword.trim() ? '；页面关键词只过滤名单展示，不缩小召回范围' : ''
+            }}）</span
           >
         </el-form-item>
       </el-form>
@@ -363,11 +365,33 @@ function displayNamePhone(row: Row) {
   return parts.length ? parts.join(' / ') : '暂无';
 }
 
+// 关键词在已加载名单内过滤（复购 TOP10 / 沉睡最多 1000 人，截断已明示）；
+// 只按脱敏展示值与用户ID匹配：原始姓名/手机不进匹配，完整手机号搜不到（防脱敏 oracle）。
+function matchesKeyword(row: Row) {
+  const kw = appliedKeyword.value.trim().toLowerCase();
+  if (!kw) return true;
+  return [row.userId, displayNamePhone(row)].some((x) =>
+    String(x || '')
+      .toLowerCase()
+      .includes(kw)
+  );
+}
+const filteredTopRepeatBuyers = computed(() =>
+  (s.value?.topRepeatBuyers || []).filter(matchesKeyword)
+);
+const filteredDormantUsers = computed(() => (s.value?.dormantUsers || []).filter(matchesKeyword));
+const dormantPageRows = computed(() => {
+  const rows = filteredDormantUsers.value;
+  const start = (dormantPage.value - 1) * dormantPageSize;
+  return rows.slice(start, start + dormantPageSize);
+});
+
 const { onExport: exportDormantCsv } = useListCsv({
   filePrefix: '沉睡用户名单',
   headers: ['用户ID', '姓名(脱敏)', '手机(脱敏)', '累计订单', '累计消费(元)', '上次消费'],
+  // 导出必须与屏幕同口径：此前忽略关键词，筛完导出仍是全名单
   toRows: () =>
-    (s.value?.dormantUsers || []).map((r) => [
+    filteredDormantUsers.value.map((r) => [
       r.userId,
       maskNameDisplay(r.name),
       maskPhoneDisplay(r.phone),
@@ -381,7 +405,7 @@ const { onExport: exportRepeatCsv } = useListCsv({
   filePrefix: '复购用户TOP10',
   headers: ['用户ID', '姓名(脱敏)', '手机(脱敏)', '累计订单', '累计消费(元)'],
   toRows: () =>
-    (s.value?.topRepeatBuyers || []).map((r) => [
+    filteredTopRepeatBuyers.value.map((r) => [
       r.userId,
       maskNameDisplay(r.name),
       maskPhoneDisplay(r.phone),
@@ -399,13 +423,15 @@ async function onExportDormant() {
     ElMessage.warning('数据加载中，请稍后再导出');
     return;
   }
-  // 名单上限 1000 而 KPI 是全量：截断导出必须先明示，不静默少导
+  // 名单上限 1000 而 KPI 是全量：截断导出必须先明示，不静默少导；
+  // 有关键词时导出的是过滤后名单，确认人数必须按过滤后报，不能报全名单人数
   const total = s.value.dormantUsers30d;
   const shown = s.value.dormantUsers?.length || 0;
-  if (total > shown) {
+  const exporting = filteredDormantUsers.value.length;
+  if (total > shown || appliedKeyword.value.trim()) {
     try {
       await ElMessageBox.confirm(
-        `沉睡用户共 ${total} 人，名单与导出最多 ${shown} 人，本次只导出这 ${shown} 人。`,
+        `沉睡用户共 ${total} 人，名单最多 ${shown} 人${appliedKeyword.value.trim() ? `，关键词「${appliedKeyword.value.trim()}」过滤后 ${exporting} 人` : ''}，本次只导出这 ${exporting} 人。`,
         '导出范围确认',
         { confirmButtonText: '仅导出名单内', cancelButtonText: '取消', type: 'warning' }
       );
@@ -491,6 +517,11 @@ function openRecall() {
 
 async function doRecall() {
   if (!recallCouponDefId.value || recalling.value || couponDefsFailed.value) return;
+  // 目标人数来自上次成功加载；加载失败/在途时人数可能是旧口径，不许拿它确认发券
+  if (loading.value || loadFailed.value || !s.value) {
+    ElMessage.warning('用户分析数据未成功加载，目标人数不可信，请刷新后再召回');
+    return;
+  }
   recalling.value = true;
   try {
     const def = couponDefs.value.find((c) => c.couponDefId === recallCouponDefId.value);
@@ -508,7 +539,9 @@ async function doRecall() {
     const result = await api.request<{ issuedCount: number; notifiedCount: number }>(
       AdminEndpoints.growthUserRecall,
       'POST',
-      { couponDefId: recallCouponDefId.value, days: days.value, requestId: recallRequestId.value }
+      // 沉睡口径恒为末单30-90天（目标人数 dormantUsers30d 同口径）：此前传页面窗口
+      // days（7/90）会让实际发放范围与确认框人数不一致。窗口选择只影响订单/营收。
+      { couponDefId: recallCouponDefId.value, days: 30, requestId: recallRequestId.value }
     );
     ElMessage.success(`已向 ${result.issuedCount} 位用户发券并通知 ${result.notifiedCount} 人`);
     recallVisible.value = false;
@@ -538,26 +571,6 @@ const dormantTruncText = computed(() => {
   const total = s.value?.dormantUsers30d;
   const shown = s.value?.dormantUsers?.length ?? 0;
   return total != null && total > shown ? `，当前仅列 ${shown}/${total}` : '';
-});
-// 关键词在已加载名单内过滤（复购 TOP10 / 沉睡最多 1000 人，截断已明示）；
-// 姓名/手机后端已脱敏，故按脱敏展示值与用户ID匹配，不假装能按完整手机号搜。
-function matchesKeyword(row: Row) {
-  const kw = appliedKeyword.value.trim().toLowerCase();
-  if (!kw) return true;
-  return [row.userId, row.name, row.phone, displayNamePhone(row)].some((x) =>
-    String(x || '')
-      .toLowerCase()
-      .includes(kw)
-  );
-}
-const filteredTopRepeatBuyers = computed(() =>
-  (s.value?.topRepeatBuyers || []).filter(matchesKeyword)
-);
-const filteredDormantUsers = computed(() => (s.value?.dormantUsers || []).filter(matchesKeyword));
-const dormantPageRows = computed(() => {
-  const rows = filteredDormantUsers.value;
-  const start = (dormantPage.value - 1) * dormantPageSize;
-  return rows.slice(start, start + dormantPageSize);
 });
 
 function applyKeyword() {

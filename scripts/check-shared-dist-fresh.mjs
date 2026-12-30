@@ -119,7 +119,13 @@ try {
     checked.push(pkg);
   }
 } finally {
-  rmSync(outRoot, { recursive: true, force: true });
+  try {
+    rmSync(outRoot, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(
+      `[check-shared-dist-fresh] WARN 临时编译目录清理失败（best-effort，不改变已定版结果）：${outRoot}（${e?.message ?? e}）`
+    );
+  }
 }
 
 if (checked.length === 0) fail('没有任何带已跟踪 dist 的 shared 包，锚点可能已失效');

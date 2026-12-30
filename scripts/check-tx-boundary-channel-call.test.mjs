@@ -11,14 +11,18 @@
  * 同时验证注释/字符串遮蔽、字段类型识别、能力探测豁免这些解析细节。
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, rmSync, existsSync as _existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync as _existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'));
-const SANDBOX = join(ROOT, '.tmp', 'tx-gate-fixture');
+const TAG = '[check-tx-boundary-channel-call.test]';
+// 每次运行建全新 mkdtemp 沙箱（准备阶段不 rmSync，避免批量护栏）；收尾 best-effort 清理
+const SANDBOX = makeSandbox('tx-gate-fixture', join(ROOT, '.tmp'));
 const SRC = join(SANDBOX, 'services', 'trade-service', 'src', 'main', 'java');
 const BASELINE = join(SANDBOX, 'scripts', 'tx-boundary-channel-call-baseline.json');
+const createdDirs = [SANDBOX];
 mkdirSync(SRC, { recursive: true });
 mkdirSync(join(SANDBOX, 'scripts'), { recursive: true });
 
@@ -55,24 +59,8 @@ const KEYS = Array.from(
 KEYS.forEach((_, i) => writeJava(`Fixture${i}.java`, ['run']));
 // 上一轮 R1 注入可能留下带违规的 Intruder.java；先覆盖成干净版本，避免夹具依赖运行顺序。
 writeJava('Intruder.java', ['quiet'], false);
-// 裸调用夹具同理：上一轮留下的违规文件会污染本轮「基线齐 ⇒ 绿」的计数，先清掉。
-for (const name of [
-  'BareIntruder.java',
-  'BarePackage.java',
-  'BareQuiet.java',
-  'NonTxBare.java',
-  'ExternalBare.java',
-  'OverloadQuiet.java',
-  'OverloadHit.java',
-  'RecursiveQuiet.java',
-  'TwoHop.java',
-  'AfterCommitQuiet.java',
-  'AnonAfterCommitQuiet.java',
-  'FakeAfterCommit.java',
-  'EagerArgHit.java'
-]) {
-  rmSync(join(SRC, name), { force: true });
-}
+// 裸调用夹具同理：旧版靠上一轮残留文件做「先清理」，现每次运行都是全新
+// mkdtemp 沙箱，无需也不允许准备阶段 rmSync（safe-delete 批量护栏）。
 
 // 100+ 个 @Transactional 方法：每个类补 20 个无渠道调用的空方法，满足扫描面下限。
 writeJava(
@@ -90,7 +78,8 @@ function writeBaseline(keys) {
   );
 }
 
-process.env.GATE_ROOT = SANDBOX;
+// 2026-12-30 gate-root-env-ban：沙箱根走 evaluate(root)/checkBaseline(offenders, root)
+// 参数注入，不再用环境变量改门禁扫描根。
 const gate = await import(
   pathToFileURL(join(ROOT, 'scripts', 'check-tx-boundary-channel-call.mjs')).href
 );
@@ -133,15 +122,15 @@ assert.ok(gate.methodBody('void a(){ if(x){} }', 7).includes('if(x)'), '大括�
 
 // ── R1：基线齐 ⇒ 绿 ──
 writeBaseline(KEYS);
-let r = gate.evaluate();
+let r = gate.evaluate(SANDBOX);
 assert.equal(r.txMethods > 100, true, `事务方法数不足：${r.txMethods}`);
 assert.equal(r.channelMethods, 6, `命中数异常：${r.channelMethods}`);
-assert.deepEqual(gate.checkBaseline(r.offenders), [], '基线齐时不应报错');
+assert.deepEqual(gate.checkBaseline(r.offenders, SANDBOX), [], '基线齐时不应报错');
 
 // ── R1：新增事务内渠道调用（无基线） ⇒ 红 ──
 writeJava('Intruder.java', ['run']);
-r = gate.evaluate();
-const r1 = gate.checkBaseline(r.offenders);
+r = gate.evaluate(SANDBOX);
+const r1 = gate.checkBaseline(r.offenders, SANDBOX);
 assert.ok(
   r1.some((e) => e.includes('Intruder.java#run') && e.includes('R1')),
   `新增违规未判红：${r1.join(' | ')}`
@@ -149,8 +138,8 @@ assert.ok(
 
 // ── R2：已修方法但基线没摘 ⇒ 红 ──
 writeBaseline([...KEYS, 'services/trade-service/src/main/java/Gone.java#run']);
-r = gate.evaluate();
-const r2 = gate.checkBaseline(r.offenders);
+r = gate.evaluate(SANDBOX);
+const r2 = gate.checkBaseline(r.offenders, SANDBOX);
 assert.ok(
   r2.some((e) => e.includes('Gone.java#run') && e.includes('不再命中')),
   `陈旧基线未判红：${r2.join(' | ')}`
@@ -334,7 +323,7 @@ writeRaw(
     }`
 );
 
-r = gate.evaluate();
+r = gate.evaluate(SANDBOX);
 const offenderByKey = new Map(r.offenders.map((o) => [o.key, o]));
 const bareKey = 'services/trade-service/src/main/java/BareIntruder.java#planForOrder';
 assert.ok(
@@ -352,7 +341,7 @@ assert.ok(
 );
 assert.ok(
   gate
-    .checkBaseline(r.offenders)
+    .checkBaseline(r.offenders, SANDBOX)
     .some((e) => e.includes('BareIntruder.java#planForOrder') && e.includes('R1')),
   '裸调用命中未走 R1 判红（无基线豁免时）'
 );
@@ -387,3 +376,4 @@ assert.ok(
 console.log(
   '[check-tx-boundary-channel-call.test] OK：29 项断言全过（含 R1/R2/R3 与裸调用展开负向）'
 );
+cleanupSandboxesBestEffort(createdDirs, TAG);

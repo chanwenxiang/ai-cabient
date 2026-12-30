@@ -27,9 +27,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 中危 66 同族清理（2026-12-30）：扫描根固定为仓根，不接受 GATE_ROOT
+// 环境变量改根（CI 可被改指假树假绿）；夹具走 evaluate(root) 注入沙箱。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-bill-download-url-allowlist]';
 const MIN_DOWNLOAD_METHODS = 2;
 const ALIPAY_FILE =
@@ -142,6 +142,68 @@ const FETCH_RE = /\.(?:uri|openStream|getForObject|getForEntity|exchange)\s*\(/;
 const VALIDATE_RE =
   /\b(?:normalize\w*Url|require\w*Url|validate\w*Url|assert\w*Url)\s*\(|\bOutboundUrlGuard\s*\.|\.endsWith\s*\(\s*"\.[a-z0-9.-]+"\)/;
 
+/** 校验条件取反：白名单锚点以正形态出现在 throw 分支条件里（合规反被拦、违规放行）。 */
+function judgeInverted(rel, body, suffix, tag) {
+  const problems = [];
+  for (const m of body.matchAll(/\bif\s*\(/g)) {
+    // 条件括号配平提取（复合条件含 endsWith()/getUserInfo() 嵌套括号）
+    let depth = 0;
+    let end = -1;
+    for (let i = m.index + m[0].length - 1; i < body.length; i++) {
+      if (body[i] === '(') depth++;
+      else if (body[i] === ')' && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) continue;
+    const cond = body.slice(m.index + m[0].length, end);
+    // then 分支：{…} 配平块或单语句；只看本分支是否 throw，不借后续 throw
+    let j = end + 1;
+    while (j < body.length && /\s/.test(body[j])) j++;
+    let then;
+    if (body[j] === '{') {
+      let d = 0;
+      let k = j;
+      for (; k < body.length; k++) {
+        if (body[k] === '{') d++;
+        else if (body[k] === '}' && --d === 0) break;
+      }
+      then = body.slice(j, k + 1);
+    } else {
+      const semi = body.indexOf(';', j);
+      then = body.slice(j, semi < 0 ? body.length : semi + 1);
+    }
+    if (!/\bthrow\b/.test(then)) continue;
+    const anchors = [
+      new RegExp(`\.endsWith\\s*\\(\\s*"${suffix.replace(/\./g, '\\.')}"\\)`),
+      /"https"\.equals\s*\(/
+    ];
+    for (const re of anchors) {
+      const hit = re.exec(cond);
+      // 取反可写在接收者前（!host.endsWith）或锚点前（!"https".equals）：
+      // 看锚点所在 &&/|| 分段内、锚点之前是否有 !
+      const segmentBefore = hit
+        ? cond
+            .slice(0, hit.index)
+            .split(/\|\||&&/)
+            .pop()
+        : '';
+      if (hit && !segmentBefore.includes('!')) {
+        problems.push(
+          `${tag} ${rel}: 白名单校验条件取反（正形态锚点进 throw 分支）——合规地址被拦、违规地址放行`
+        );
+      }
+    }
+    if (/getUserInfo\s*\(\s*\)\s*==\s*null/.test(cond)) {
+      problems.push(
+        `${tag} ${rel}: userinfo 校验取反（== null 才 throw）——带 userinfo 的地址反被放行`
+      );
+    }
+  }
+  return problems;
+}
+
 function judgeNamed(rel, src, kind) {
   const problems = [];
   const code = maskCode(src);
@@ -150,6 +212,12 @@ function judgeNamed(rel, src, kind) {
     if (!download) {
       problems.push(`R1 ${rel}: 找不到 download(String) 方法——锚点漂移判红`);
     } else {
+      // normalize 返回值被丢弃、仍用原 url 发请求 = 没校验（2026-12-30 语义夹具补）
+      if (/^\s*normalizeBillDownloadUrl\s*\([^;]*\)\s*;/m.test(download)) {
+        problems.push(
+          `R1 ${rel}: normalizeBillDownloadUrl 返回值被丢弃——须用归一后的 URI 发请求，原 url 未校验`
+        );
+      }
       const normAt = download.search(/\bnormalizeBillDownloadUrl\s*\(/);
       const fetchAt = download.search(FETCH_RE);
       if (normAt < 0)
@@ -170,6 +238,7 @@ function judgeNamed(rel, src, kind) {
         problems.push(`R1 ${rel}: normalizeBillDownloadUrl 缺 userinfo 拒绝`);
       if (!/\bthrow\b/.test(norm))
         problems.push(`R1 ${rel}: normalizeBillDownloadUrl 无 throw——校验不拦截`);
+      problems.push(...judgeInverted(rel, norm, '.alipay.com', 'R1'));
     }
   } else {
     const download = methodBody(code, /\bbyte\[\]\s+download\s*\(\s*String\s+\w+/);
@@ -181,6 +250,7 @@ function judgeNamed(rel, src, kind) {
       if (!/"https"/.test(download)) problems.push(`R2 ${rel}: download 缺 https scheme 判定`);
       if (!/getUserInfo\s*\(/.test(download)) problems.push(`R2 ${rel}: download 缺 userinfo 拒绝`);
       if (!/\bthrow\b/.test(download)) problems.push(`R2 ${rel}: download 无 throw——校验不拦截`);
+      problems.push(...judgeInverted(rel, download, '.weixin.qq.com', 'R2'));
       const validateAt = download.search(/\.endsWith\s*\(\s*"\.weixin\.qq\.com"\)/);
       const fetchAt = download.search(FETCH_RE);
       if (validateAt >= 0 && fetchAt >= 0 && validateAt > fetchAt) {
@@ -204,6 +274,10 @@ export function judgeGeneric(rel, src) {
     methods++;
     const fetchAt = body.search(FETCH_RE);
     if (fetchAt < 0) continue;
+    // normalize*Url 返回归一地址，裸调用丢弃返回值仍用原 url = 没校验
+    if (/^\s*normalize\w*Url\s*\([^;]*\)\s*;/m.test(body)) {
+      problems.push(`R3 ${rel}: normalize*Url 返回值被丢弃——须用归一后的地址发请求，原 url 未校验`);
+    }
     const validateAt = body.search(VALIDATE_RE);
     if (validateAt < 0 || validateAt > fetchAt) {
       problems.push(

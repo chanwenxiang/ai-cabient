@@ -14,6 +14,45 @@ export function satellitePurchaseStatusLabel(status: string): string {
   return key ? `未知状态（${key}）` : '状态未知';
 }
 
+/**
+ * 收货接口 2xx 不等于收货成功（2026-12-30 中危）：必须校验回包单号与状态。
+ * 只有 RECEIVED / PARTIAL_RECEIVED 算本次入库落库；CREATED/PENDING_APPROVAL
+ * 说明服务端未受理收货，REJECTED/CANCELLED/未知状态更不得报「已收货」并推进
+ * 本地已提交快照（否则库存未入、页面却以为已入，差异被掩盖）。
+ */
+export function isSatellitePurchaseReceiveSuccess(
+  result: { purchaseOrderId?: number | string | null; status?: string | null } | null | undefined,
+  expectedOrderId: number | string,
+  expectQtyDelta = true
+): boolean {
+  if (!result || String(result.purchaseOrderId ?? '') !== String(expectedOrderId)) return false;
+  const key = String(result.status || '')
+    .trim()
+    .toUpperCase();
+  if (key === 'RECEIVED' || key === 'PARTIAL_RECEIVED') return true;
+  // 仅批次/效期修正（无数量增量）后端落库后状态仍是 CREATED，不得误报未确认
+  return !expectQtyDelta && key === 'CREATED';
+}
+
+/**
+ * 建单接口 2xx 同理：幂等回放可能回一张已驳回/已取消的旧单，
+ * 不得报「已提交」并清幂等键。只有待审核/待收货/部分收货/已收货算受理。
+ */
+export function isSatellitePurchaseCreateAccepted(
+  result: { purchaseOrderId?: number | string | null; status?: string | null } | null | undefined
+): boolean {
+  if (!result || result.purchaseOrderId == null || result.purchaseOrderId === '') return false;
+  const key = String(result.status || '')
+    .trim()
+    .toUpperCase();
+  return (
+    key === 'PENDING_APPROVAL' ||
+    key === 'CREATED' ||
+    key === 'PARTIAL_RECEIVED' ||
+    key === 'RECEIVED'
+  );
+}
+
 /** 审批进度文案：待审核单须说清卡在哪个节点、待谁处理（后台同口径，姓名截断）。 */
 export function satellitePurchaseApprovalText(order: {
   status?: string;

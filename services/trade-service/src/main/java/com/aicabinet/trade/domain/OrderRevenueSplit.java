@@ -41,6 +41,19 @@ public class OrderRevenueSplit {
     /** 已因提现冻结延迟、尚未从商户钱包冲回的分账金额（分）。 */
     private long walletReversalPendingCents;
 
+    /**
+     * 差额调整轮次序号（V664）：钱包差额/平台补记/微信回退幂等键的不可变轮次元素。
+     * 只按目标金额生成键时份额往返（100→80→100→80）第二轮会撞第一轮键被吞账。
+     */
+    private long adjustmentSeq;
+
+    /**
+     * 已入商户钱包、但不由 {@code merchantCents}+状态表达的待结算额（分，V664）：
+     * 平台承担退款保留/补记的份额。提现 T+1 聚合按 settleAfter 一并扣减，
+     * 防 split 落 VOIDED/仍 ACCRUED 时绕过待结算闸。
+     */
+    private long walletPendingSettleCents;
+
     private String status = "ACCRUED";
 
     private String wechatOutOrderNo;

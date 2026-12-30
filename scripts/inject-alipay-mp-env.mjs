@@ -4,7 +4,7 @@
  *
  * A-4（2026-12-29 用户确认）：`2021007118617439` 是消费者真实端 mp-alipay 的
  * appid（公开标识、非密钥），已写入 `src/manifest.json` 的 mp-alipay.appid；
- * 已弃用壳 `clients/alipay-mp-shell` 历史上共用同一 appid，壳不用了，真实端
+ * 已弃用壳 `已删除的支付宝壳目录` 历史上共用同一 appid，壳不用了，真实端
  * release 覆盖壳线上版本为预期，**不再要求 ACK、不得再被同 appid 误拦**。
  *
  * 做法：改构建产物 `dist/{build,dev}/mp-alipay/mini.project.json`（已被 .gitignore 忽略）。
@@ -56,7 +56,7 @@ const packageDir = process.cwd();
 const CONFIRMED_CONSUMER_ALIPAY_APPID = '2021007118617439';
 
 /**
- * A-4：壳（clients/alipay-mp-shell）已弃用且不用了，壳残留 app_id 与真实端
+ * A-4：壳（已删除的支付宝壳目录）已弃用且不用了，壳残留 app_id 与真实端
  * 相同是历史共用；用户已确认该 appid 归真实端，release 直接放行（覆盖壳为
  * 预期），不再要求 ALIPAY_SHELL_DEPRECATED_ACK。反之 release 显式配了其它
  * appid 必须 fail-closed，防误填网页应用 appid 发布到错误账号。

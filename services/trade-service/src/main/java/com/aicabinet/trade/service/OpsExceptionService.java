@@ -100,6 +100,27 @@ public class OpsExceptionService {
         this.systemConfigService = systemConfigService;
     }
 
+    /**
+     * V666 消费者报修状态回流：setter + @Lazy 注入（DeviceFaultReportService
+     * 构造器依赖本类，@Lazy 代理断开循环；为 null 时不回流，生产由 Spring 注入）。
+     */
+    private DeviceFaultReportService deviceFaultReportService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeviceFaultReportService(@Lazy DeviceFaultReportService deviceFaultReportService) {
+        this.deviceFaultReportService = deviceFaultReportService;
+    }
+
+    /** V666 仅 DEVICE_FAULT 卡回流消费者报修行（领取→处理中，结案→已处理+通知）。 */
+    private void syncFaultReports(OpsException item, boolean resolved,
+                                  String resolution, Long operatorId) {
+        if (deviceFaultReportService != null
+                && "DEVICE_FAULT".equalsIgnoreCase(item.getExceptionType())) {
+            deviceFaultReportService.syncFromException(
+                    item.getExceptionId(), resolved, resolution, operatorId);
+        }
+    }
+
     public OpsExceptionService(OpsExceptionMapper repository, PermissionService permissionService,
                                MerchantScopeService merchantScopeService,
                                OpsExceptionServiceSupport support,
@@ -447,6 +468,7 @@ public class OpsExceptionService {
                         "异常已被他人认领（处理人=" + item.getAssigneeUserId() + "），请走转派");
             }
             item.setAssigneeUserId(operatorId); item.setStatus(PROCESSING);
+            syncFaultReports(item, false, null, operatorId);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_CLAIM", OPS_EXCEPTION, exceptionId, item.getExceptionType());
             return toDto(item);
         });
@@ -536,6 +558,7 @@ public class OpsExceptionService {
             }
             item.setAssigneeUserId(operatorId); item.setStatus(STATUS_RESOLVED); item.setResolution(trim(resolution));
             item.setResolvedAt(Instant.now()); repository.save(item);
+            syncFaultReports(item, true, trim(resolution), operatorId);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_RESOLVE", OPS_EXCEPTION, exceptionId, trim(resolution));
             return toDto(item);
         });
@@ -629,6 +652,10 @@ public class OpsExceptionService {
             item.setResolution(text);
             item.setResolvedAt(Instant.now());
             repository.save(item);
+            // 报修人看到的结果说明不带 repairTicketId 内部编号，只给运营填写的结案说明
+            syncFaultReports(item, true,
+                    trim(resolution) == null || trim(resolution).isBlank()
+                            ? "已安排维修人员跟进处理" : trim(resolution), operatorId);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_RESOLVE_WITH_REPAIR", OPS_EXCEPTION, exceptionId, text);
             return toDto(item);
         });
@@ -652,6 +679,9 @@ public class OpsExceptionService {
                 locked.setResolution(text);
                 locked.setResolvedAt(Instant.now());
                 repository.save(locked);
+                // 高危5：争议同步结案同样回流消费者报修（此前漏调，报修行永久挂待处理）；
+                // resolution 是争议内部结论，不外泄给报修人，用默认消费者文案。
+                syncFaultReports(locked, true, null, operatorId);
                 support.auditService().appendLog(operatorId, "OPS_EXCEPTION_SYNC_FROM_DISPUTE", OPS_EXCEPTION,
                         locked.getExceptionId(), text);
             }
@@ -669,6 +699,9 @@ public class OpsExceptionService {
                 locked.setResolution(trim(resolution));
                 locked.setResolvedAt(Instant.now());
                 repository.save(locked);
+                // 高危5：系统自动结案回流消费者报修（此前漏调）；resolution 为系统
+                // 内部说明不外泄，operator 传 null 不落无意义的 0 号审计。
+                syncFaultReports(locked, true, null, null);
                 support.auditService().appendLog(0L, "OPS_EXCEPTION_AUTO_RESOLVE", OPS_EXCEPTION,
                         locked.getExceptionId(), trim(resolution));
             });
@@ -700,6 +733,8 @@ public class OpsExceptionService {
                 locked.setResolution(trim(resolution));
                 locked.setResolvedAt(Instant.now());
                 repository.save(locked);
+                // 高危5：离线自动销卡回流消费者报修（此前漏调，柜机恢复后报修仍挂待处理）。
+                syncFaultReports(locked, true, null, null);
                 support.auditService().appendLog(0L, "OPS_EXCEPTION_AUTO_RESOLVE", OPS_EXCEPTION,
                         locked.getExceptionId(), trim(resolution));
             });
@@ -729,6 +764,8 @@ public class OpsExceptionService {
             item.setResolution(trim(resolution));
             item.setResolvedAt(Instant.now());
             repository.save(item);
+            // 结案回流统一收口（商户仅库存类可结案，非 DEVICE_FAULT 时为 no-op）。
+            syncFaultReports(item, true, null, merchantUserId);
             support.auditService().appendLog(merchantUserId, "MERCHANT_OPS_EXCEPTION_RESOLVE", OPS_EXCEPTION,
                     exceptionId, trim(resolution));
             return toDto(item);
@@ -744,6 +781,7 @@ public class OpsExceptionService {
             item.setAssigneeUserId(assigneeUserId);
             item.setStatus(PROCESSING);
             repository.save(item);
+            syncFaultReports(item, false, null, operatorId);
             support.auditService().appendLog(operatorId, "OPS_EXCEPTION_TRANSFER", OPS_EXCEPTION, exceptionId,
                     "接收人：用户 " + assigneeUserId + "；原因：" + trim(reason));
             return toDto(item);
@@ -771,6 +809,7 @@ public class OpsExceptionService {
             item.setAssigneeUserId(operatorId);
             item.setStatus(PROCESSING);
             repository.save(item);
+            syncFaultReports(item, false, null, operatorId);
             support.auditService().appendLog(operatorId, action, OPS_EXCEPTION, exceptionId,
                     IDEMPOTENCY_ATTEMPT_MARKER + idempotencyKey + "；" + trim(detail));
             return toDto(item);
@@ -794,6 +833,7 @@ public class OpsExceptionService {
             item.setResolution(trim(result));
             item.setResolvedAt(Instant.now());
             repository.save(item);
+            syncFaultReports(item, true, trim(result), operatorId);
             support.auditService().appendLog(operatorId, action, OPS_EXCEPTION, exceptionId,
                     IDEMPOTENCY_MARKER + idempotencyKey + "；结果：" + trim(result));
             return toDto(item);
@@ -909,6 +949,8 @@ public class OpsExceptionService {
         item.setResolution(trim(result));
         item.setResolvedAt(Instant.now());
         repository.save(item);
+        // 结案回流统一收口（当前人工结案类型非 DEVICE_FAULT 时为 no-op，防将来扩类型漏调）。
+        syncFaultReports(item, true, null, plan.operatorId());
         support.auditService().appendLog(plan.operatorId(), "OPS_EXCEPTION_MANUAL_RESOLVE", OPS_EXCEPTION, plan.exceptionId(),
                 plan.marker() + "; " + result);
         return toDto(item);

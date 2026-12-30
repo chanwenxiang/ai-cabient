@@ -290,6 +290,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { TableColumnCtx } from 'element-plus';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -389,10 +390,17 @@ function queryParams(params?: CrudPageParams) {
 
 // KPI 汇总与列表同接口返回，在 fetchPage 内就地捕获；仅采纳最新一次请求，防止快速切维后串数据
 let fetchSeq = 0;
+// 已生效筛选快照：导出/CSV 区间只认它，不读未点查询的输入活值
+const appliedQuery = ref('');
+const appliedDim = ref(dim.value);
+const appliedRange = ref<[string, string] | null>(range.value);
 
 /** 拉取一页销售报表；查询拼装保持原样（page 已是 0 起） */
 async function fetchPage(params: CrudPageParams) {
   const seq = ++fetchSeq;
+  appliedQuery.value = queryParams().toString();
+  appliedDim.value = dim.value;
+  appliedRange.value = range.value ? [range.value[0], range.value[1]] : null;
   const data = await api.request<{
     items: SalesRow[];
     total: number;
@@ -530,6 +538,7 @@ const kpiTiles = computed(() => {
 // 页内 CSV（选中优先）保留在页面：页头导出按钮共用，无选中时走后端整单导出
 const { onExport: exportSelectedCsv } = useListCsv({
   filePrefix: '销售报表',
+  scope: () => ({ total: crud.total, selected: crud.hasSelection }),
   headers: [
     '编码',
     '名称',
@@ -560,7 +569,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
       };
       const avg = (total?: number | null, n?: number | null) => {
         const v = avgCents(total, n);
-        return v == null ? '' : (v / 100).toFixed(2);
+        return v == null ? '' : centsToYuanFixed(v);
       };
       return [
         r.dimKey || '',
@@ -577,7 +586,7 @@ const { onExport: exportSelectedCsv } = useListCsv({
         rate(r.marginCents, net),
         avg(r.revenueCents, r.orderCount),
         avg(r.revenueCents, r.qty),
-        range.value ? `${range.value[0]}~${range.value[1]}` : '',
+        appliedRange.value ? `${appliedRange.value[0]}~${appliedRange.value[1]}` : '',
         basisLabel(reportMeta.value.basis, '净额对账口径'),
         reportMeta.value.asOf || ''
       ];
@@ -652,9 +661,11 @@ async function onExport() {
     return;
   }
   try {
-    await downloadAuthFile(
-      AdminEndpoints.salesReportsExport(queryParams()),
-      csvFileName(`销售报表-${dim.value}`)
+    notifyExportResult(
+      await downloadAuthFile(
+        AdminEndpoints.salesReportsExport(appliedQuery.value || queryParams()),
+        csvFileName(`销售报表-${appliedDim.value}`)
+      )
     );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');

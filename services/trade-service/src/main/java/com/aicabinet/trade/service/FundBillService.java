@@ -503,10 +503,12 @@ public class FundBillService {
                         "日毛利锁是全平台口径，仅全局范围账号可固化");
             }
         }
-        LocalDate day = bizDate != null ? bizDate : LocalDate.now(ZONE).minusDays(1);
-        if (!day.isBefore(LocalDate.now(ZONE))) {
-            day = LocalDate.now(ZONE).minusDays(1);
+        // 显式传今天/未来日期拒绝，不静默改写成昨天固化错日；未传才默认昨天（定时任务口径）。
+        if (bizDate != null && !bizDate.isBefore(LocalDate.now(ZONE))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "只能固化已结束营业日（今天及未来日期不可固化）：" + bizDate);
         }
+        LocalDate day = bizDate != null ? bizDate : LocalDate.now(ZONE).minusDays(1);
         final LocalDate targetDay = day;
         return runWithMarginSolidifyLock(targetDay, () -> doSolidifyMargin(operatorId, targetDay));
     }

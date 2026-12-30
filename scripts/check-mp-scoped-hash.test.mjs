@@ -4,7 +4,16 @@
  *
  *   node scripts/check-mp-scoped-hash.test.mjs
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runAsync } from './lib/async-spawn.mjs';
@@ -90,8 +99,34 @@ async function runGate(args, env = {}) {
 }
 
 // 4) CI 干净检出（无产物）：不再默默 SKIP，必须输出「已验接线」
+// 2026-12-30 gate-root-env-ban：不再用环境变量改产物根复刻无产物；把门禁
+// 本体与两端 package.json 按仓内相对结构复制进沙箱后无参 spawn 副本
+// （副本仓根即沙箱，默认产物目录全不存在 ⇒ 走无产物验接线分支）。
 {
-  const out = await runGate([], { MP_SCOPED_HASH_ROOTS: '__no_such_artifact_dir__' });
+  const sb = mkdtempSync(join(tmpdir(), 'mp-scoped-hash-clean-'));
+  let out;
+  try {
+    mkdirSync(join(sb, 'scripts'), { recursive: true });
+    copyFileSync(GATE, join(sb, 'scripts/check-mp-scoped-hash.mjs'));
+    for (const rel of BUILD_HOOK_TARGETS) {
+      mkdirSync(join(sb, dirname(rel)), { recursive: true });
+      copyFileSync(resolve(ROOT, rel), join(sb, rel));
+    }
+    const r = await runAsync(process.execPath, [join(sb, 'scripts/check-mp-scoped-hash.mjs')], {
+      cwd: sb,
+      env: {}
+    });
+    assert(r.status === 0, `无产物沙箱应绿，exit=${r.status}：${r.stderr}`);
+    out = r.stdout;
+  } finally {
+    try {
+      rmSync(sb, { recursive: true, force: true });
+    } catch (e) {
+      console.warn(
+        `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${sb}（${e?.message ?? e}）`
+      );
+    }
+  }
   assert(
     /已验 consumer\/merchant/.test(out) && /build:mp-alipay/.test(out),
     `无产物时没有验接线：${out}`
@@ -125,14 +160,23 @@ async function runGate(args, env = {}) {
       bad.length === 1 && bad[0].missing.includes('aaaa1111'),
       `axml/acss 哈希不一致应红：${JSON.stringify(bad)}`
     );
-    rmSync(join(dir, 'page.acss'));
+    {
+      const acssPath = join(dir, 'page.acss');
+      if (existsSync(acssPath)) renameSync(acssPath, `${acssPath}.aside-0`);
+    }
     const noStyle = findScopedHashMismatches(dir);
     assert(
       noStyle.length === 1 && noStyle[0].missing[0].includes('acss missing'),
       `有 axml 无 acss 应红：${JSON.stringify(noStyle)}`
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      console.warn(
+        `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${dir}（${e?.message ?? e}）`
+      );
+    }
   }
 }
 

@@ -38,9 +38,19 @@ export function writeAlertsKpiHandoff(kpi: TodoKpiKey, deviceId = '') {
   writeHandoff(kpi, String(deviceId || '').trim());
 }
 
-/** 无具体定位的告警入口（消息中心 DEVICE/ALERT）：清掉旧类别+柜机筛选再进待办。 */
+/** 无具体定位的告警入口：清掉旧类别+柜机筛选再进待办。 */
 export function writeAlertsClearHandoff() {
   writeHandoff('', '');
+}
+
+/**
+ * 按柜筛选待办交接：bizId/柜机号作为定位键，待办页按该柜筛选；
+ * 未命中时待办页明示未找到，不冒充已定位。
+ * 注：消息中心 DEVICE/ALERT 通知已改直达柜机详情（utils/notification-nav），
+ * 不再走本交接；本函数供工作台等「看该柜待办」入口使用。
+ */
+export function writeAlertsDeviceHandoff(deviceId: string) {
+  writeHandoff('', String(deviceId || '').trim());
 }
 
 export function consumeAlertsKpiHandoff(): AlertsHandoff | null {

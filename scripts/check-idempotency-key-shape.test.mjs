@@ -273,7 +273,13 @@ public class Demo {
     writeFileSync(noSites, '{"foo":1}', 'utf8');
     check('登记表缺 sites ⇒ 不 ok', loadRegistry(noSites).ok === false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      console.warn(
+        `${TAG} WARN 沙箱清理失败（best-effort，不改变已定版结果）：${dir}（${e?.message ?? e}）`
+      );
+    }
   }
 }
 

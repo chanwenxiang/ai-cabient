@@ -26,9 +26,9 @@ import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-admin-csv-escape]';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = process.env.ADMIN_CSV_ESCAPE_ROOT
-  ? process.env.ADMIN_CSV_ESCAPE_ROOT
-  : join(ROOT, 'clients', 'admin-vue', 'src');
+// 扫描面固定仓内路径（2026-12-30 gate-root-env-ban）：不接受环境变量
+// 改扫描根（CI 可被改指假树假绿）。
+const SRC = join(ROOT, 'clients', 'admin-vue', 'src');
 
 /** 共享实现自身与其单测豁免 */
 const EXEMPT = [/\/utils\/csv\.ts$/, /\/utils\/csv\.test\.ts$/];
@@ -88,7 +88,7 @@ for (const { full, rel } of files) {
   }
 }
 
-const MIN_FILES = Number(process.env.ADMIN_CSV_ESCAPE_MIN_FILES || 20);
+const MIN_FILES = 20; // 扫描面锚点固定，不接受环境变量调低（假绿口子）
 if (files.length < MIN_FILES) {
   console.error(`${TAG} FAIL: 只扫到 ${files.length} 个文件，扫描根疑似错误（${SRC}）`);
   process.exit(1);

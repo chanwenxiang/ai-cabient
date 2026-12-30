@@ -48,7 +48,14 @@ public record DisputeTicketDto(
         java.util.List<String> videoPreviewUrls,
         /** 2026-12-24：录像核验判据（与后端 validateVideoReviewGate 同源：旧边缘 video_uri 非空，
          *  或将邑视频台账 jiangyi_order_video 该订单有非空 video_urls）；null=未知 fail-closed。 */
-        Boolean videoReviewRequired
+        Boolean videoReviewRequired,
+        /** 消费者撤回口径（仅 OPEN 有值）：true=账单已付清，撤回不动钱；
+         *  false=未付清，撤回按确认账单扣款；null=当前不可自助撤回（无确认清单/
+         *  订单状态异常），前端不展示撤回入口、后端 fail-closed。 */
+        Boolean billPaid,
+        /** 未付撤回将扣金额（分，整数）：已有待支付订单为应付减净实收，
+         *  无订单为识别清单参考合计（实扣可因会员/优惠更低）；已付为 0。 */
+        Integer withdrawChargeAmountCents
 ) {
     public DisputeTicketDto(
             String ticketId,
@@ -82,7 +89,7 @@ public record DisputeTicketDto(
                 createdAt, resolvedAt, videoUri, videoPreviewUrl, sessionState, orderId,
                 billedAmountCents, slaDueAt, slaOverdue, slaHoursRemaining, category, priority,
                 operatorNote, closedAt, reopenedAt, messages, evidence, reviewCode, detectedClasses,
-                null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public DisputeTicketDto(
@@ -118,7 +125,7 @@ public record DisputeTicketDto(
                 createdAt, resolvedAt, videoUri, videoPreviewUrl, sessionState, orderId,
                 billedAmountCents, slaDueAt, slaOverdue, slaHoursRemaining, category, priority,
                 operatorNote, closedAt, reopenedAt, messages, evidence, reviewCode, detectedClasses,
-                refundedAmountCents, null, null, null, null, null, null, null, null, null);
+                refundedAmountCents, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public DisputeTicketDto(
@@ -155,7 +162,7 @@ public record DisputeTicketDto(
                 createdAt, resolvedAt, videoUri, videoPreviewUrl, sessionState, orderId,
                 billedAmountCents, slaDueAt, slaOverdue, slaHoursRemaining, category, priority,
                 operatorNote, closedAt, reopenedAt, messages, evidence, reviewCode, detectedClasses,
-                refundedAmountCents, null, deviceName, null, null, null, null, null, null, null);
+                refundedAmountCents, null, deviceName, null, null, null, null, null, null, null, null, null);
     }
 
     public DisputeTicketDto(
@@ -193,7 +200,7 @@ public record DisputeTicketDto(
                 createdAt, resolvedAt, videoUri, videoPreviewUrl, sessionState, orderId,
                 billedAmountCents, slaDueAt, slaOverdue, slaHoursRemaining, category, priority,
                 operatorNote, closedAt, reopenedAt, messages, evidence, reviewCode, detectedClasses,
-                refundedAmountCents, claimedAmountCents, deviceName, null, null, null, null, null, null, null);
+                refundedAmountCents, claimedAmountCents, deviceName, null, null, null, null, null, null, null, null, null);
     }
 
     /** 含 assignee，消费者文案字段为空（兼容旧装配）。 */
@@ -234,6 +241,6 @@ public record DisputeTicketDto(
                 billedAmountCents, slaDueAt, slaOverdue, slaHoursRemaining, category, priority,
                 operatorNote, closedAt, reopenedAt, messages, evidence, reviewCode, detectedClasses,
                 refundedAmountCents, claimedAmountCents, deviceName, assignee,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
     }
 }

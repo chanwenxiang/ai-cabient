@@ -70,7 +70,7 @@ public class InventoryAdjustmentController {
         return ApiResponse.ok(inventoryAdjustmentService.withdraw(operatorId(request), docNo));
     }
 
-    /** C9：BLOCKED 待核盘盈批次录入实际效期后放行（前端待接：审批列表对 expiryVerifiedAt=null 的已批盘盈单展示核实入口）。 */
+    /** C9：BLOCKED 待核盘盈批次录入实际效期后放行（前端：审批待办页「已批盘盈待核效期」区）。 */
     @RequiresPermissions(value = {"ops:replenishment:edit", "ops:approval:list"},
             logical = RequiresPermissions.Logical.OR)
     @PostMapping("/{docNo}/verify-expiry")

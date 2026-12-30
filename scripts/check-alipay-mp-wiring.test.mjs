@@ -56,7 +56,8 @@ function baseSources() {
     indexPage: read(`${consumer}/src/pages/index/index.vue`),
     entryOptions: read(`${consumer}/src/utils/entry-options.ts`),
     cleanScript: read('scripts/clean-alipay-mp-static-excludes.mjs'),
-    injectScript: read('scripts/inject-alipay-mp-env.mjs')
+    injectScript: read('scripts/inject-alipay-mp-env.mjs'),
+    privacyModal: read('packages/shared-uni/src/components/privacy-consent-modal.vue')
   };
 }
 
@@ -302,6 +303,50 @@ function expectFail(sources, fragment, label) {
   s.entryOptions = "const tip = 'getLaunchOptionsSync()';";
   s.indexPage = 'readEntryOptions();';
   expectFail(s, 'getLaunchOptionsSync', '启动参数只在字符串里');
+}
+
+// —— ⑫ 支付宝隐私同意官方按钮（2026-12-30 实测：普通按钮弹窗关不掉） ——
+{
+  const s = baseSources();
+  // 只破坏 MP-ALIPAY 块：把官方按钮退回普通 @click 按钮（微信块保持完好也不算数）
+  s.privacyModal = s.privacyModal.replace(
+    /(#ifdef MP-ALIPAY[\s\S]*?)open-type="agreePrivacyAuthorization"/,
+    '$1type="button"'
+  );
+  expectFail(s, '官方隐私同意按钮', '支付宝同意按钮退回普通按钮');
+}
+{
+  const s = baseSources();
+  s.privacyModal = s.privacyModal.replace(
+    /(#ifdef MP-ALIPAY[\s\S]*?)@agreeprivacyauthorization/,
+    '$1@agree-removed'
+  );
+  expectFail(s, '官方隐私同意按钮', '支付宝同意事件解绑');
+}
+{
+  const s = baseSources();
+  s.privacyModal = null;
+  expectFail(s, '目标文件缺失', '隐私弹窗组件缺失防空转');
+}
+
+// —— ⑨ 2026-12-30 支付宝隐私同意必须是官方按钮（负向：删任一官方形态必须判红） ——
+{
+  const s = baseSources();
+  s.privacyModal = s.privacyModal.replace(/open-type="agreePrivacyAuthorization"/g, '');
+  expectFail(s, 'open-type=agreePrivacyAuthorization', '删掉官方同意按钮 open-type');
+  assert(
+    checkWiring(s).some((f) => f.includes('open-type=agreePrivacyAuthorization')),
+    '删掉 open-type=agreePrivacyAuthorization 必须判红且点名官方按钮'
+  );
+}
+{
+  const s = baseSources();
+  s.privacyModal = s.privacyModal.replace(/@agreeprivacyauthorization/g, '');
+  expectFail(s, 'open-type=agreePrivacyAuthorization', '删掉 @agreeprivacyauthorization 回调');
+  assert(
+    checkWiring(s).some((f) => f.includes('@agreeprivacyauthorization')),
+    '删掉 @agreeprivacyauthorization 必须判红且点名事件'
+  );
 }
 
 console.log(`✅ ${TAG} 通过（${checks} 条断言）`);

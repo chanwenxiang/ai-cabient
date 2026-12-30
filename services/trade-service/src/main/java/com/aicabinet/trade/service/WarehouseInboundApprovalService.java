@@ -306,6 +306,47 @@ public class WarehouseInboundApprovalService {
         return toDto(row);
     }
 
+    /**
+     * 入库调整单列表（后台残留闭合）：此前只有详情/审批，历史单据无处查。
+     * warehouseIds=null 全局不限；空集零范围直接空页。status/kind 非法值 400 fail-closed，
+     * 不静默当全部。keyword 服务端真筛选（单号/摘要/仓号/货位），与导出同口径。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseInboundApprovalDto> listPage(
+            java.util.Collection<String> warehouseIds, String warehouseId, String status,
+            String kind, String keyword, int page, int size) {
+        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
+        if (st != null && !List.of(STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED).contains(st)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
+        String kd = kind == null || kind.isBlank() ? null : kind.trim().toUpperCase();
+        if (kd != null && !List.of(KIND_MANUAL_INBOUND, KIND_BIN_INBOUND).contains(kd)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 kind：" + kd);
+        }
+        int p = Math.max(page, 0);
+        int s = Math.min(Math.max(size, 1), 100);
+        if (warehouseIds != null && warehouseIds.isEmpty()) {
+            return new com.aicabinet.common.dto.PageResult<>(List.of(), p, s, 0L);
+        }
+        String wh = warehouseId == null || warehouseId.isBlank() ? null : warehouseId.trim();
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        var query = com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<WarehouseInboundAdjustment>lambdaQuery()
+                .in(warehouseIds != null, WarehouseInboundAdjustment::getWarehouseId, warehouseIds)
+                .eq(wh != null, WarehouseInboundAdjustment::getWarehouseId, wh)
+                .eq(st != null, WarehouseInboundAdjustment::getStatus, st)
+                .eq(kd != null, WarehouseInboundAdjustment::getKind, kd)
+                .and(kw != null, w -> w.like(WarehouseInboundAdjustment::getDocNo, kw)
+                        .or().like(WarehouseInboundAdjustment::getSummary, kw)
+                        .or().like(WarehouseInboundAdjustment::getWarehouseId, kw)
+                        .or().like(WarehouseInboundAdjustment::getBinCode, kw))
+                .orderByDesc(WarehouseInboundAdjustment::getAdjustmentId);
+        var result = adjustmentRepository.selectPage(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(p + 1L, s), query);
+        return new com.aicabinet.common.dto.PageResult<>(
+                result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
+    }
+
     /** 审批用：按单号取归属仓（范围闸门在调用方先过）。 */
     @Transactional(readOnly = true)
     public String warehouseIdOf(String docNo) {

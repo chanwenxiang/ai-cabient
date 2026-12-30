@@ -18,9 +18,9 @@ import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { dirname, join, relative as _relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具走 evaluate(root) 注入沙箱。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_REL = 'services/trade-service/src/main/java/com/aicabinet/trade';
 const FILES = ['service/OrderPaymentService.java', 'service/PayScoreOrderNotifyService.java'];
 

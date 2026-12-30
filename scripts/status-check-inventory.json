@@ -1,7 +1,7 @@
 {
   "batch": 16,
   "baselineMissingCheck": 87,
-  "note": "R20 P3-1：仅封闭状态机列。值域由 SysDictBootstrap ↔ shared-dict ↔ CHECK 三方自动对齐，禁止人工枚举白名单。第 1~8 批按资金/订单/争议/对账/设备/主数据/内容链；第 9 批起引入通用族 active_inactive_status={ACTIVE,INACTIVE}（因 enable_status 受 MA-146 别名影响两端口不等，不可复用），覆盖纯启用/停用列；第 10 批续覆盖 8 列纯启用/停用（ops_department/sku_catalog/user_info/member_level_rule/points_redeem_item/coupon_definition/ops_role/platform_fund_account），platform_fund_account 同期从 excludedColumns 解停泊；第 11 批以专用族 user_account_status={ACTIVE,INACTIVE,DELETED} 收口 user_info（源码穷举实证真域为三值，DELETED=AU-149 账号注销）；第 12 批转入②类：7 列复用既有专用族（upload_status/handover_status×2/device_lifecycle/inventory_lot_status/risk_disposition_status/sku_review_status），零新族，门禁 R7 同批升级为按 getter 精确锚定（防同实体多状态列跨列污染）；第 13 批建 3 个专用族（approval_instance_status/approval_task_status 两列域不同必须分族 + coupon_status）销账审批链与用户券 3 列；第 14 批建 3 个专用族（ota_release_status/ota_upgrade_status 设备上报白名单 fail-closed/notification_log_status 单值 SENT）销账通知 OTA 3 列，merchant.audit_status 零写点登记排除。第 17 批（H-03/H-04）：warehouse_transfer_order.status 与 system_config_change_request.status 此前已有 CHECK 但 VARCHAR(16) 写不进 PARTIALLY_RECEIVED(18)/BREAK_GLASS_PENDING(19) 且无字典族，V647 扩列宽并新纳入三方对齐；两列非 87 基线缺 CHECK 列，maxPendingColumns 按门禁派生公式 87-66=21 同步下调，特此注明非销基线欠账。第 18 批（L-15）：merchant_settlement_bill_adjustment.status（V640 已有 CHECK 未登记）与 warehouse_transfer_in_transit.status（V617 建表无状态 CHECK）经 V649 NOT VALID 重建/新增后纳入三方对齐；两列同属非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-68=19 同步下调。V628/V639 配置复核状态域已由 V647 收口，不重复登记。第 19 批（CI 红灯 R20 P3-1）：10 份存量迁移（V531/V534/V595/V596/V605/V608/V611/V621/V625/V626）的 13 个状态列 CHECK 最后定义未登记（门禁 R9），经 V651 同值域 NOT VALID 前向重建并纳入三方对齐；13 列同属非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-81=6 同步下调。",
+  "note": "R20 P3-1：仅封闭状态机列。值域由 SysDictBootstrap ↔ shared-dict ↔ CHECK 三方自动对齐，禁止人工枚举白名单。第 1~8 批按资金/订单/争议/对账/设备/主数据/内容链；第 9 批起引入通用族 active_inactive_status={ACTIVE,INACTIVE}（因 enable_status 受 MA-146 别名影响两端口不等，不可复用），覆盖纯启用/停用列；第 10 批续覆盖 8 列纯启用/停用（ops_department/sku_catalog/user_info/member_level_rule/points_redeem_item/coupon_definition/ops_role/platform_fund_account），platform_fund_account 同期从 excludedColumns 解停泊；第 11 批以专用族 user_account_status={ACTIVE,INACTIVE,DELETED} 收口 user_info（源码穷举实证真域为三值，DELETED=AU-149 账号注销）；第 12 批转入②类：7 列复用既有专用族（upload_status/handover_status×2/device_lifecycle/inventory_lot_status/risk_disposition_status/sku_review_status），零新族，门禁 R7 同批升级为按 getter 精确锚定（防同实体多状态列跨列污染）；第 13 批建 3 个专用族（approval_instance_status/approval_task_status 两列域不同必须分族 + coupon_status）销账审批链与用户券 3 列；第 14 批建 3 个专用族（ota_release_status/ota_upgrade_status 设备上报白名单 fail-closed/notification_log_status 单值 SENT）销账通知 OTA 3 列，merchant.audit_status 零写点登记排除。第 17 批（H-03/H-04）：warehouse_transfer_order.status 与 system_config_change_request.status 此前已有 CHECK 但 VARCHAR(16) 写不进 PARTIALLY_RECEIVED(18)/BREAK_GLASS_PENDING(19) 且无字典族，V647 扩列宽并新纳入三方对齐；两列非 87 基线缺 CHECK 列，maxPendingColumns 按门禁派生公式 87-66=21 同步下调，特此注明非销基线欠账。第 18 批（L-15）：merchant_settlement_bill_adjustment.status（V640 已有 CHECK 未登记）与 warehouse_transfer_in_transit.status（V617 建表无状态 CHECK）经 V649 NOT VALID 重建/新增后纳入三方对齐；两列同属非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-68=19 同步下调。V628/V639 配置复核状态域已由 V647 收口，不重复登记。第 19 批（CI 红灯 R20 P3-1）：10 份存量迁移（V531/V534/V595/V596/V605/V608/V611/V621/V625/V626）的 13 个状态列 CHECK 最后定义未登记（门禁 R9），经 V651 同值域 NOT VALID 前向重建并纳入三方对齐；13 列同属非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-81=6 同步下调。第 20 批（中危 57）：V665 repair_ticket.source 与 V666 device_fault_report.status 此前故意不加 CHECK 绕登记，V669 前向补 NOT VALID CHECK 并纳入三方对齐；2 列非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-83=4 同步下调。第 21 批（2026-12-30 收口）：notification_dispatch_outbox 扩 CLOSED 的 V671 登记进 MIGRATIONS（清单 migration 字段此前已指向 V671、字典族两端已含 CLOSED，唯门禁未登记致 R1/R9 红；V671 原稿两条 VALIDATE 已在本地库执行，按用户拍板恢复原稿不改 checksum，门禁以表名+约束名精确登记兼容（增删/改名仍红））；device_info.power_supply_status 的 V622 CHECK 藏 DO $$ 块内不可解析致 R9b 红，V675 同值域 NOT VALID 前向重建 + 新字典族 device_power_supply_status 纳入三方对齐；该列非 87 基线缺 CHECK 列，maxPendingColumns 按派生公式 87-84=3 同步下调。", 
   "tables": [
     {
       "table": "cabinet_order",
@@ -433,7 +433,7 @@
       "constraint": "chk_approval_instance_status",
       "chain": "ops",
       "batch": 13,
-      "migration": "V476__status_check_batch13_approval_coupon.sql"
+      "migration": "V663__approval_instance_cancelled_status_check.sql"
     },
     {
       "table": "approval_task",
@@ -478,7 +478,7 @@
       "constraint": "chk_notification_log_status",
       "chain": "content",
       "batch": 14,
-      "migration": "V513__notification_log_status_parity.sql"
+      "migration": "V667__notification_log_closed_status.sql"
     },
     {
       "table": "line_route",
@@ -622,7 +622,7 @@
       "constraint": "chk_notification_dispatch_outbox_status",
       "chain": "content",
       "batch": 19,
-      "migration": "V651__status_enum_parity_register_batch19.sql"
+      "migration": "V671__notification_outbox_closed_and_writeoff_idempotency.sql"
     },
     {
       "table": "settlement_payee",
@@ -731,9 +731,36 @@
       "chain": "ops",
       "batch": 19,
       "migration": "V651__status_enum_parity_register_batch19.sql"
+    },
+    {
+      "table": "repair_ticket",
+      "column": "source",
+      "dictFamily": "repair_ticket_source",
+      "constraint": "chk_repair_ticket_source",
+      "chain": "dispute",
+      "batch": 20,
+      "migration": "V669__repair_source_and_fault_report_status_checks.sql"
+    },
+    {
+      "table": "device_fault_report",
+      "column": "status",
+      "dictFamily": "device_fault_report_status",
+      "constraint": "chk_device_fault_report_status",
+      "chain": "device",
+      "batch": 20,
+      "migration": "V669__repair_source_and_fault_report_status_checks.sql"
+    },
+    {
+      "table": "device_info",
+      "column": "power_supply_status",
+      "dictFamily": "device_power_supply_status",
+      "constraint": "ck_device_info_power_supply_status",
+      "chain": "device",
+      "batch": 21,
+      "migration": "V675__device_power_supply_status_parity.sql"
     }
   ],
-  "maxPendingColumns": 6,
+  "maxPendingColumns": 3,
   "excludedColumns": [
     "commission_clawback.status",
     "consumer_preauth_hold.status",

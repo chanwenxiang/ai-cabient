@@ -5,6 +5,8 @@
 #   1. git archive HEAD 打源码归档（工作区未提交内容不会进部署，先检查干净）
 #   2. scp 上传 → 服务器原地解包（目录 bind mount inode 不变，无需重建 gateway）
 #   3. 清理 admin 陈旧哈希资产（解包不删文件，历次部署会积攒旧 js）
+#   3b. [4/7] Flyway checksum 漂移对账 + [4b/7] 存量数据预检真扫目标库（红=中止，
+#       见 scripts/devops/pre-deploy-data-precheck.sql，V660/V662/V668-V671）
 #   4. 服务器现场按 SHA 构建 trade/device/jiangyi → 按副本数重建并逐个验镜像与健康
 #   5. 重建 gateway/HAProxy → 验证 admin 与业务可达
 #
@@ -354,6 +356,29 @@ fi
 rm -f "$APPLIED_TMP"
 echo "✅ 目标库 checksum 与本次部署的迁移文件逐条一致"
 
+echo "── [4b/7] 部署前存量数据预检（真扫目标库，红=中止）──"
+# 2026-12-30 残留第 5 项：V660 唯一索引 / V662 sku 回填 / V669-V671 新 CHECK 与
+# VALIDATE 此前只在迁移头注释里写「部署前扫描」，从未真扫，存量脏数据要到 trade
+# 启动跑 Flyway 才失败（或 V662 静默写错品类快照）。这里在构建前真扫目标库：
+# 脚本只读（READ ONLY 事务）、样本脱敏、阻断项 >0 非零退出。刻意不设跳过开关——
+# 有 BLOCKER 先按脚本输出人工处置（合并双档/改号/订正脏值，脚本不自动修数据），
+# 重跑预检 PASS 后再部署。SQL 从本地 HEAD 喂入（与刚解包的服务器树同源），
+# 凭据留在 postgres 容器 env 内，与 [4/7] 同一通道。
+PRECHECK_SQL="scripts/devops/pre-deploy-data-precheck.sql"
+if ! git ls-files --error-unmatch "$PRECHECK_SQL" >/dev/null 2>&1; then
+  echo "❌ 预检脚本 $PRECHECK_SQL 未被 git 跟踪（不会进部署包，本地与服务器口径会漂移）"
+  echo "   先 git add + commit 再部署。"
+  exit 1
+fi
+REMOTE_PRECHECK="cd '$PROD_DIR' && docker compose -p ai-cabinet --env-file infra/.env.production -f infra/docker-compose.yml -f infra/docker-compose.apps.yml -f infra/docker-compose.production.yml -f infra/docker-compose.prod-server.yml -f infra/docker-compose.xxljob.yml --profile apps exec -T postgres sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1'"
+if ! ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" "$REMOTE_PRECHECK" < "$PRECHECK_SQL"; then
+  echo "❌ 部署前存量预检未通过（见上方 BLOCKER 样本）：禁止部署。"
+  echo "   按 scripts/devops/pre-deploy-data-precheck.sql 头注释的处置路径人工处理，"
+  echo "   重跑预检至 PRECHECK PASS 后再重新部署；不得跳过本步强行构建。"
+  exit 1
+fi
+echo "✅ 部署前存量预检 PASS（WARN 如有，须在部署记录留痕）"
+
 echo "── [5/7] 构建 SHA 镜像 + 按副本数重建应用 ──"
 ssh "${SSH_OPTS[@]}" -p "$PROD_PORT" "${SSH_CMD[0]}" bash -s -- \
   "$PROD_DIR" "$SHA" "$TRADE_REPLICAS" "$DEVICE_REPLICAS" "$JIANGYI_REPLICAS" << 'REMOTE2'
@@ -680,15 +705,33 @@ FLYWAY_HEAD_VERSION="${FLYWAY_HEAD%%|*}"
   echo "❌ Flyway 水位不一致：库中最新=V$FLYWAY_HEAD_VERSION，HEAD 期望=V$FLYWAY_EXPECTED（新迁移未应用或库超前于代码）"
   exit 1
 }
+# 逐版本硬证据（2026-12-30 补）：只验水位回答不了中间版本各自应用了没、何时应用的。
+# 回查最近 10 条 version|success|installed_on 逐条落证据，断言每条 success 且含期望水位。
+# 只读查询，不含敏感信息（无连接串/口令/业务数据）。
+FLYWAY_RECENT=$($C exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F"|" -c "select version, success, installed_on from flyway_schema_history where version is not null order by installed_rank desc limit 10"')
+[ -n "$FLYWAY_RECENT" ] || { echo "❌ flyway_schema_history 最近版本回查为空（采集失败，fail-closed）"; exit 1; }
+if grep -qvE '^[0-9][0-9.]*\|(t|true)\|' <<<"$FLYWAY_RECENT"; then
+  echo "❌ Flyway 最近 10 条存在未成功或格式异常记录："
+  printf '%s\n' "$FLYWAY_RECENT"
+  exit 1
+fi
+grep -qE "^${FLYWAY_EXPECTED//./\\.}\|(t|true)\|" <<<"$FLYWAY_RECENT" || {
+  echo "❌ Flyway 最近记录不含期望水位 V$FLYWAY_EXPECTED 的成功行"
+  exit 1
+}
 {
   echo "sha=$SHA"
   echo "deployed_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "flyway_expected=$FLYWAY_EXPECTED"
-  echo "flyway_head=$FLYWAY_HEAD" 
+  echo "flyway_head=$FLYWAY_HEAD"
   echo "flyway_failed=$FLYWAY_FAILED"
+  echo "flyway_recent_version_success_installed_on:"
+  printf '%s\n' "$FLYWAY_RECENT"
   echo "containers:"
   docker ps --filter name=ai-cabinet- --format '{{.Names}} {{.Image}} {{.Status}}'
 } > "$DIR/.deploy-evidence.txt"
+# 历史追加：.deploy-evidence.txt 每部署覆盖，事后查某次部署证据会被下一次冲掉
+{ echo "---"; cat "$DIR/.deploy-evidence.txt"; } >> "$DIR/.deploy-evidence-history.txt"
 echo "✅ 部署证据已落 $DIR/.deploy-evidence.txt："
 cat "$DIR/.deploy-evidence.txt"
 REMOTE3

@@ -165,6 +165,28 @@ public class MerchantFeaturePackService {
         return merchantScopeService.intersectDeviceCabinetScope(userId, byMerchant);
     }
 
+    /** 商户范围柜机集（不叠加货柜收窄/功能包）；null=全局，空集=零范围。 */
+    @Transactional(readOnly = true)
+    public Set<String> merchantScopedDeviceIds(Long userId) {
+        return merchantScopeService.merchantScopedDeviceIds(userId);
+    }
+
+    /**
+     * 补货任务作用域：柜机在 FIELD 包范围内，或任务已指派给当前账号且柜机所属
+     * 商户在账号商户范围内（待执行 PENDING/IN_PROGRESS，含跨日未完成与临期下架类
+     * 行任务）。后者不越商户范围：跨商户指派仍走 requireDevicePack 拒绝。
+     */
+    @Transactional(readOnly = true)
+    public void requireDevicePackOrAssignedOpenTask(
+            Long userId, String deviceId, Long assigneeUserId, String taskStatus) {
+        boolean assignedOpen = userId != null && userId.equals(assigneeUserId)
+                && ("PENDING".equals(taskStatus) || "IN_PROGRESS".equals(taskStatus));
+        if (assignedOpen && merchantScopeService.isDeviceInMerchantScope(userId, deviceId)) {
+            return;
+        }
+        self.requireDevicePack(userId, deviceId, MerchantFeaturePacks.FIELD);
+    }
+
     /** 与 {@link MerchantScopeService#intersectDeviceFilter} 相同语义，但限制在功能包内。 */
     @Transactional(readOnly = true)
     public Collection<String> intersectDeviceFilterForPack(Long userId, String requestedDeviceId, String pack) {

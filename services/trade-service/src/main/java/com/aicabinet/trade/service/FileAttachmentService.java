@@ -68,6 +68,8 @@ public class FileAttachmentService {
     private static final int MAX_EVIDENCE = 5;
     /** R15-L3：单用户未绑定（PENDING）凭证配额——堵「只传不绑」的无界堆积面。 */
     private static final int MAX_PENDING_EVIDENCE = 20;
+    /** 商户自助上传营业执照配额（按商户累计行数）：防只传不提交无界堆积；同图去重不占新额。 */
+    static final int MAX_LICENSE_UPLOADS_PER_MERCHANT = 30;
     /** MA-516：柜机盘点凭证 URL 片段（回看路径）与 fileId 提取式。 */
     private static final String DEVICE_STOCKTAKE_EVIDENCE_URL_FRAGMENT = "/stocktake-evidence/";
     private static final Pattern DEVICE_STOCKTAKE_EVIDENCE_FILE_ID_PATTERN =
@@ -609,6 +611,36 @@ public class FileAttachmentService {
     @Transactional
     public FileAttachmentDto uploadBusinessLicense(Long operatorId, MultipartFile file) {
         OperatorAuth.requireOperator(operatorId);
+        return doUploadBusinessLicense(operatorId, String.valueOf(operatorId), file, null);
+    }
+
+    /**
+     * 商户自助上传营业执照（资质提交/重提前置通道）：此前只有运营台上传入口，
+     * 商户小程序资质提交只能手填图片地址、无图床可用。复用同一存储/魔数嗅探/
+     * 去 EXIF 通道，refId=商户 ID（归属锚点，提交时据此校验不得挂他人执照），
+     * uploadedBy=上传成员。调用方须先校验 userId 对 merchantId 的绑定范围。
+     * 去重只复用本商户的既有行——复用他人行会让提交归属校验误判、
+     * 且预览放行口径（上传者/所属商户）对本人不成立。
+     */
+    @Transactional
+    public FileAttachmentDto uploadBusinessLicenseForMerchant(Long userId, String merchantId,
+                                                              MultipartFile file) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录");
+        }
+        String mid = merchantId == null ? "" : merchantId.trim();
+        if (mid.isEmpty() || mid.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商户 ID 无效");
+        }
+        return doUploadBusinessLicense(userId, mid, file, mid);
+    }
+
+    /**
+     * @param merchantScope 非空=商户自助：去重限本商户/本人行 + 按商户累计配额；
+     *                      空=运营上传（既有口径不变）
+     */
+    private FileAttachmentDto doUploadBusinessLicense(Long uploadedBy, String refId,
+                                                      MultipartFile file, String merchantScope) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择营业执照照片");
         }
@@ -622,6 +654,10 @@ public class FileAttachmentService {
         if (sha != null) {
             FileAttachment existing = fileAttachmentMapper.findByContentSha256(sha).stream()
                     .filter(r -> REF_BUSINESS_LICENSE.equals(r.getRefType()))
+                    // 高危7：商户自助去重只复用本商户行（refId=商户）；此前 uploadedBy
+                    // 命中也复用，同一成员绑定多商户时为 A 传的执照会被 B 复用串户。
+                    .filter(r -> merchantScope == null
+                            || merchantScope.equals(r.getRefId()))
                     .filter(r -> r.getStoragePath() != null && !r.getStoragePath().isBlank())
                     .filter(r -> !r.getStoragePath().startsWith(MINIO)
                             || minioVideoService.objectExists(r.getStoragePath()))
@@ -631,23 +667,52 @@ public class FileAttachmentService {
                 return toDto(existing);
             }
         }
+        if (merchantScope != null) {
+            Long uploaded = fileAttachmentMapper.selectCount(
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<FileAttachment>lambdaQuery()
+                            .eq(FileAttachment::getRefType, REF_BUSINESS_LICENSE)
+                            .eq(FileAttachment::getRefId, merchantScope));
+            if (uploaded != null && uploaded >= MAX_LICENSE_UPLOADS_PER_MERCHANT) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "营业执照照片上传次数已达上限（" + MAX_LICENSE_UPLOADS_PER_MERCHANT
+                                + " 张），请联系运营处理");
+            }
+        }
         String ext = extensionFor(contentType, file.getOriginalFilename());
         String token = UUID.randomUUID().toString().replace("-", "");
-        String objectKey = ObjectStorageKeys.businessLicenseKey(operatorId, token, ext);
+        String objectKey = ObjectStorageKeys.businessLicenseKey(uploadedBy, token, ext);
         String storagePath = storeOrReuse(sha, objectKey, bytes, contentType);
         FileAttachment row = new FileAttachment();
         row.setRefType(REF_BUSINESS_LICENSE);
-        row.setRefId(String.valueOf(operatorId));
+        row.setRefId(refId);
         row.setFileName(safeName(file.getOriginalFilename(), token + ext));
         row.setFileSize((long) bytes.length);
         row.setContentType(contentType);
         row.setStoragePath(storagePath);
         row.setStorageBucket(storagePath.startsWith(MINIO) ? minioProperties.bucket() : LOCAL);
         row.setContentSha256(sha);
-        row.setUploadedBy(operatorId);
+        row.setUploadedBy(uploadedBy);
         row.setCreatedAt(Instant.now());
         fileAttachmentMapper.insert(row);
         return toDto(row);
+    }
+
+    /**
+     * 资质提交归属校验：执照图 URL 指向站内营业执照附件时，该附件须属于本商户
+     * （refId=商户 ID，只认商户归属）；否则商户可把他人执照 fileId 挂到自己档案，
+     * 审核看到错图且私有媒体反查会把本商户判为所属商户放行查看。高危7：此前
+     * uploadedBy=提交人也放行，同一成员绑定多商户时可把为 A 商户上传的执照
+     * 用于 B 商户，现移除该放行（运营代传存量图靠提交侧「与现值相同」放行）。
+     */
+    @Transactional(readOnly = true)
+    public void requireLicenseOwnedByMerchant(Long userId, String merchantId, Long fileId) {
+        FileAttachment row = fileAttachmentMapper.selectById(fileId);
+        boolean owned = row != null && REF_BUSINESS_LICENSE.equals(row.getRefType())
+                && merchantId != null && merchantId.equals(row.getRefId());
+        if (!owned) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "营业执照照片无效，请重新上传后再提交");
+        }
     }
 
     /** 运营后台品牌 Logo 上传。 */

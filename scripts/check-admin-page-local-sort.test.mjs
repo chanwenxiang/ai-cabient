@@ -115,6 +115,37 @@ assert(
   '默认锚点下单文件必须红（防扫描面缩水假绿）'
 );
 
+// 3b) 语义补（2026-12-30）：data.content/records、sortBy 工具函数、方法简写 fetchPage
+assert(
+  problemsOf(
+    page(
+      '    const data = await api.request(x);\n    data.content.sort((a, b) => a.id - b.id);\n    return { items: data.content, total: data.total };'
+    )
+  ).some((p) => /本地排序/.test(p)),
+  'data.content 本地排序必须红'
+);
+assert(
+  problemsOf(
+    page(
+      '    const data = await api.request(x);\n    return { items: _.sortBy(data.items, "id"), total: data.total };'
+    )
+  ).some((p) => /本地排序/.test(p)),
+  '_.sortBy(data.items) 本地排序必须红'
+);
+assert(
+  evaluateLocalSorts(
+    {
+      'x/ListView.vue':
+        '<template><view /></template><script setup>const crud = useCrudTable({' +
+        'async fetchPage(params) { const data = await api.request(x);' +
+        ' data.items.sort((a, b) => a.id - b.id); return { items: data.items, total: 0 }; }' +
+        '});</script>'
+    },
+    LOW
+  ).problems.some((p) => /本地排序/.test(p)),
+  '方法简写 fetchPage 内本地排序必须红'
+);
+
 // 4) 真实仓面：admin views 当前零本页本地排序且锚点达标
 const viewsDir = join(ROOT, 'clients/admin-vue/src/views');
 assert(existsSync(viewsDir), 'views 目录应存在');

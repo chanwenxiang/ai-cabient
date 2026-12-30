@@ -163,7 +163,11 @@ const BUDGET = {
   //   ② 最大 route DeviceDetailView 138.3KB（≤150）、ui-vendor 1051.6（≤1200）、
   //      index 125.1（≤138）、leaflet 179.7（≤220）、echarts-vendor 510.3（≤600）均未越界；
   //   ③ 无素材 base64 内联、无跨 chunk 重复模块；按惯例抬额到 4080（≈1.3% 余量），不删功能压体积。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4080)
+  // 2026-12-30 第十五次校准（实测 4101.7KB，越界 21.7KB = 0.53%）：收口批新增治理/报表/修复页面并
+  //   重建 static/admin 后，ui-vendor(1051.6)/index(128.3)/leaflet(179.7)/echarts-vendor(510.3)/
+  //   最大路由 DeviceDetailView(138.3) 分项全部达标，仅总量超旧预算 21.7KB；用户确认按推荐上调总预算，
+  //   不做拆分优化（拆分优化进 backlog）。抬到 4120（≈0.45% 余量），分项阈值一律不动。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4120)
 };
 
 function kb(bytes) {

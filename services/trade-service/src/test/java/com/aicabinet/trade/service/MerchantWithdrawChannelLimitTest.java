@@ -217,8 +217,9 @@ class MerchantWithdrawChannelLimitTest {
     void payeeDailyAtLimit_passes() {
         registerWechatWithLimits(wechatDefaults());
         // 1800 + 200 = 2000 = 限额上限。判定是严格大于才拒（>），故恰好用满必须放行。
-        // 2026-12-09 复审 #2：额度聚合改走 payoutAccountService（跨商户+线长两侧），桩同步迁移
-        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(180_000L);
+        // 单收款人跨行聚合：按收款人身份（同渠道同账号的全部账户行）统计，桩同步迁移
+        when(payoutAccountService.sumPaidAmountByPayeeIdentitySince(eq(wechatAccount), any()))
+                .thenReturn(180_000L);
         assertDoesNotThrow(() -> service.persistWithdrawApplication(
                 merchant(), 20_000L, "R-3", null));
     }
@@ -227,7 +228,8 @@ class MerchantWithdrawChannelLimitTest {
     @DisplayName("单收款人当日已用满 ¥2000，再提应被拒")
     void payeeDailyExceeded_rejected() {
         registerWechatWithLimits(wechatDefaults());
-        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(200_000L);
+        when(payoutAccountService.sumPaidAmountByPayeeIdentitySince(eq(wechatAccount), any()))
+                .thenReturn(200_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(merchant(), 20_000L, "R-4", null));
         assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
@@ -239,7 +241,8 @@ class MerchantWithdrawChannelLimitTest {
     void multipleSmallWithdraws_accumulateForPayeeDaily() {
         registerWechatWithLimits(wechatDefaults());
         // 单笔 180 元三笔 = 540 元，远低于单笔 200，但收款人当日已被别处用掉 1900
-        when(payoutAccountService.sumPaidAmountByAccountSince(eq(9L), any())).thenReturn(1_900_000L);
+        when(payoutAccountService.sumPaidAmountByPayeeIdentitySince(eq(wechatAccount), any()))
+                .thenReturn(190_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(merchant(), 18_000L, "R-5", null));
         assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());

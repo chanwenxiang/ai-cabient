@@ -222,7 +222,8 @@ export function checkWiring(sources) {
     'indexPage',
     'entryOptions',
     'cleanScript',
-    'injectScript'
+    'injectScript',
+    'privacyModal'
   ]) {
     if (typeof sources[rel] !== 'string') missing.push(rel);
   }
@@ -264,6 +265,24 @@ export function checkWiring(sources) {
   if (manifest && manifest['mp-alipay']?.usePrivacyCheck !== true) {
     fail(
       'manifest.json mp-alipay 缺 usePrivacyCheck=true：支付宝隐私功能不启用，隐私弹窗链路真机不生效'
+    );
+  }
+  // 15) 支付宝隐私同意必须是官方按钮（2026-12-30 实测）：普通 @click 按钮 +
+  // requirePrivacyAuthorize 的 buttonId 对应不上官方同意按钮，平台不回调、弹窗关不掉。
+  // 判据：MP-ALIPAY 条件编译块内同时有 open-type=agreePrivacyAuthorization、
+  // @agreeprivacyauthorization 与 id=privacy-accept（注释里的字样不算）。
+  const privacyModal = sources.privacyModal.replace(/<!--[\s\S]*?-->/g, (m) =>
+    m.includes('#ifdef') || m.includes('#ifndef') || m.includes('#endif') ? m : ''
+  );
+  const alipayBlock = privacyModal.match(/#ifdef MP-ALIPAY[\s\S]*?#endif/)?.[0];
+  if (
+    !alipayBlock ||
+    !alipayBlock.includes('open-type="agreePrivacyAuthorization"') ||
+    !alipayBlock.includes('@agreeprivacyauthorization') ||
+    !alipayBlock.includes('id="privacy-accept"')
+  ) {
+    fail(
+      'privacy-consent-modal 的 MP-ALIPAY 块缺官方隐私同意按钮（open-type=agreePrivacyAuthorization + @agreeprivacyauthorization + id=privacy-accept）：普通按钮点同意平台不回调，弹窗关不掉'
     );
   }
   // 12) 分享兜底图双端共用，clean 脚本不得再删（2026-12-28：曾误删致支付宝分享卡图 404）
@@ -443,7 +462,8 @@ function main() {
     indexPage: readSource(`${consumer}/src/pages/index/index.vue`),
     entryOptions: readSource(`${consumer}/src/utils/entry-options.ts`),
     cleanScript: readSource('scripts/clean-alipay-mp-static-excludes.mjs'),
-    injectScript: readSource('scripts/inject-alipay-mp-env.mjs')
+    injectScript: readSource('scripts/inject-alipay-mp-env.mjs'),
+    privacyModal: readSource('packages/shared-uni/src/components/privacy-consent-modal.vue')
   });
 
   if (failures.length > 0) {

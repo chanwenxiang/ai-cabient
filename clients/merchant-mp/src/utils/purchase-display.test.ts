@@ -26,7 +26,9 @@ import {
   purchaseOrderQtySummary,
   purchaseOrderLineUnitLabel,
   satelliteReceiveSubmittedLines,
-  satelliteReceiveMinExpiryDate
+  satelliteReceiveMinExpiryDate,
+  isSatellitePurchaseCreateAccepted,
+  isSatellitePurchaseReceiveSuccess
 } from './purchase-display';
 
 describe('purchase-display', () => {
@@ -64,7 +66,10 @@ describe('purchase-display', () => {
 
   it('only pending receive statuses can confirm inbound', () => {
     expect(canReceiveSatellitePurchase('CREATED')).toBe(true);
+    expect(canReceiveSatellitePurchase('PARTIAL_RECEIVED')).toBe(true);
+    // 待审核不能收货：页面明示审核通过后才出现确认收货，不放宽状态机
     expect(canReceiveSatellitePurchase('PENDING_APPROVAL')).toBe(false);
+    expect(canReceiveSatellitePurchase('RECEIVED')).toBe(false);
   });
 
   it('receive confirm needs batch, expiry and qty', () => {
@@ -346,5 +351,47 @@ describe('审批展示/列表筛选/收货行语义（2026-12-27 采购单 sweep
         '2026-12-27'
       )
     ).toBe(true);
+  });
+});
+
+describe('采购回包校验：2xx 不等于成功（中危）', () => {
+  it('收货须单号一致且状态已收货/部分收货', () => {
+    expect(isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 8, status: 'RECEIVED' }, 8)).toBe(
+      true
+    );
+    expect(
+      isSatellitePurchaseReceiveSuccess({ purchaseOrderId: '8', status: 'PARTIAL_RECEIVED' }, 8)
+    ).toBe(true);
+    expect(
+      isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 8, status: 'PENDING_APPROVAL' }, 8)
+    ).toBe(false);
+    expect(isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 9, status: 'RECEIVED' }, 8)).toBe(
+      false
+    );
+    expect(isSatellitePurchaseReceiveSuccess(null, 8)).toBe(false);
+    expect(isSatellitePurchaseReceiveSuccess({ status: 'RECEIVED' }, 8)).toBe(false);
+    // 仅批次修正（无数量增量）状态仍 CREATED 算成功；有增量时 CREATED 不算
+    expect(
+      isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 8, status: 'CREATED' }, 8, false)
+    ).toBe(true);
+    expect(
+      isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 8, status: 'CREATED' }, 8, true)
+    ).toBe(false);
+    expect(
+      isSatellitePurchaseReceiveSuccess({ purchaseOrderId: 8, status: 'REJECTED' }, 8, false)
+    ).toBe(false);
+  });
+  it('建单回放已驳回/已取消不算提交成功', () => {
+    expect(
+      isSatellitePurchaseCreateAccepted({ purchaseOrderId: 8, status: 'PENDING_APPROVAL' })
+    ).toBe(true);
+    expect(isSatellitePurchaseCreateAccepted({ purchaseOrderId: 8, status: 'REJECTED' })).toBe(
+      false
+    );
+    expect(isSatellitePurchaseCreateAccepted({ purchaseOrderId: 8, status: 'CANCELLED' })).toBe(
+      false
+    );
+    expect(isSatellitePurchaseCreateAccepted({ status: 'CREATED' })).toBe(false);
+    expect(isSatellitePurchaseCreateAccepted(null)).toBe(false);
   });
 });

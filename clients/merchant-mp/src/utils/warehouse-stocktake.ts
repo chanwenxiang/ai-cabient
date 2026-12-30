@@ -256,6 +256,15 @@ export function stocktakeSubmitGateForRows(rows: Pick<StocktakeDraftRow, 'counte
   const invalid = rows.filter(
     (r) => String(r.countedInput ?? '').trim() !== '' && !isValidCountedInput(r.countedInput)
   ).length;
+  if (!rows.length) {
+    return {
+      ok: false,
+      unentered: 0,
+      invalid: 0,
+      message:
+        '该盘点单没有盘点明细（该仓暂无有货批次），不能提交；请取消本单，采购收货入库后再新建盘点单'
+    };
+  }
   const parts: string[] = [];
   if (unentered) parts.push(`还有 ${unentered} 行未录入实盘`);
   if (invalid) parts.push(`有 ${invalid} 行实盘数不合法（须为不小于 0 的整数）`);

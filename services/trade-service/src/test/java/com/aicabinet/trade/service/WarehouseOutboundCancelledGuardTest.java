@@ -152,8 +152,71 @@ class WarehouseOutboundCancelledGuardTest {
         verify(outboundLineRepository, never()).save(any());
     }
 
+    /**
+     * 待拍板项4+高危6：已签收未上架任务取消按实收量回仓——PARTIAL 差额
+     * （remainderQty）货未到手不回仓防幻影库存，差额台账保留待追责/补发判定。
+     */
     @Test
-    void cancelDeviceLines_clearsPickedFlag() {
+    void cancelForUnappliedTask_shippedReceivedLine_restoresStockAndMovement() {
+        WarehouseOutbound shipped = outbound("SHIPPED");
+        WarehouseOutboundLine received = pickedLine(1L);
+        received.setHandoverStatus("PARTIAL");
+        received.setRemainderQty(2);
+        received.setBinId(null);
+        com.aicabinet.trade.domain.WarehouseInventory inv =
+                new com.aicabinet.trade.domain.WarehouseInventory();
+        inv.setWarehouseId("WH-1");
+        inv.setSkuId("SKU-1");
+        inv.setBatchNo("B1");
+        inv.setQuantity(3);
+        when(outboundRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(shipped));
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(9L, "CAB-1"))
+                .thenReturn(List.of(received));
+        when(outboundLineRepository.findByOutboundIdOrderByLineIdAsc(9L))
+                .thenReturn(List.of(received));
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNo("WH-1", "SKU-1", "B1"))
+                .thenReturn(Optional.empty());
+        when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate("WH-1", "SKU-1", "B1"))
+                .thenReturn(Optional.of(inv));
+        when(skuCatalogRepository.findById("SKU-1")).thenReturn(Optional.empty());
+
+        service.cancelOutboundForDeviceForUnappliedTask(9L, "CAB-1", 1L);
+
+        // 发运 5、PARTIAL 差额 2 ⇒ 实收 3 回仓：总仓 3+3=6，差额台账保留 2 不清零
+        assertEquals(6, inv.getQuantity());
+        assertEquals("CANCELLED", received.getHandoverStatus());
+        assertEquals(2, received.getRemainderQty());
+        assertFalse(received.isPicked());
+        assertEquals("CANCELLED", shipped.getStatus());
+        org.mockito.ArgumentCaptor<com.aicabinet.trade.domain.WarehouseMovement> movement =
+                org.mockito.ArgumentCaptor.forClass(
+                        com.aicabinet.trade.domain.WarehouseMovement.class);
+        verify(movementRepository).save(movement.capture());
+        assertEquals("OUTBOUND_CANCEL", movement.getValue().getMovementType());
+        assertEquals(3, movement.getValue().getDeltaQty());
+        verify(inTransitService).cancelOpenForDevice(9L, "CAB-1");
+    }
+
+    /** 通用整单/未签收取消入口仍拒绝已交接行，不因任务取消新入口放宽。 */
+    @Test
+    void cancelUnreceived_shippedReceivedLine_stillRejected() {
+        WarehouseOutbound shipped = outbound("SHIPPED");
+        WarehouseOutboundLine received = pickedLine(1L);
+        received.setHandoverStatus("RECEIVED");
+        when(outboundRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(shipped));
+        when(outboundLineRepository.findByOutboundIdAndDeviceIdOrderByLineIdAsc(9L, "CAB-1"))
+                .thenReturn(List.of(received));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.cancelUnreceivedOutboundForDevice(9L, "CAB-1", 1L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(inventoryRepository, never()).save(any());
+        verify(movementRepository, never()).save(any());
+    }
+
+    @Test
+    void cancelDeviceLines_clearsPickedFlag() { 
         WarehouseOutbound draft = outbound("DRAFT");
         when(outboundRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(draft));
         WarehouseOutboundLine line = pickedLine(1L);

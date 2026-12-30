@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getOrgFilter, reconcileOrgFilter, setOrgFilter } from './org-filter';
+import {
+  getOrgFilter,
+  reconcileOrgFilter,
+  resolveExportMerchantId,
+  setOrgFilter
+} from './org-filter';
 
 const storage = new Map<string, unknown>();
 beforeEach(() => {
@@ -36,5 +41,19 @@ describe('org-filter 账号隔离', () => {
     storage.delete('merchant_user_id');
     setOrgFilter('M1');
     expect(getOrgFilter()).toBe('');
+  });
+});
+
+describe('resolveExportMerchantId 导出与列表同范围（高危 20）', () => {
+  it('列表按组织收窄（订单/柜机）时导出缺省跟随组织', () => {
+    expect(resolveExportMerchantId('org', undefined, 'M1')).toBe('M1');
+    expect(resolveExportMerchantId('org', undefined, '')).toBeUndefined();
+  });
+  it('列表恒全量（结算/分账/销售报表）时导出缺省不得按组织收窄', () => {
+    expect(resolveExportMerchantId('all', undefined, 'M1')).toBeUndefined();
+  });
+  it('显式 merchantId 一律尊重，空串=明确全部不回落组织', () => {
+    expect(resolveExportMerchantId('all', 'M2', 'M1')).toBe('M2');
+    expect(resolveExportMerchantId('org', '', 'M1')).toBeUndefined();
   });
 });

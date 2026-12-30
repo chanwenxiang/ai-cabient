@@ -267,6 +267,31 @@ check('识别面：路径含 export 也算；非导出端点不进判定面', ()
   assert.equal(v.stats.exportEndpoints, 1, '只应把 1 个导出端点计入判定面');
 });
 
+// 2026-12-30 gate-root-env-ban 负向：旧 EXPORT_PERM_ROOT 指空树 + 降锚点 env 不得洗绿
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const { dirname, join, resolve } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const envR = await runAsync(
+    process.execPath,
+    [join(root, 'scripts', 'check-export-perm-pairing.mjs')],
+    {
+      env: {
+        ...process.env,
+        EXPORT_PERM_ROOT: join(root, '__decoy_missing__'),
+        EXPORT_PERM_MIN_CONTROLLERS: '0',
+        EXPORT_PERM_MIN_ENDPOINTS: '0'
+      }
+    }
+  );
+  assert.equal(
+    envR.status,
+    0,
+    `旧 EXPORT_PERM_ROOT 改根不得生效（应仍绿）：${(envR.stderr || '').slice(-200)}`
+  );
+}
+
 console.log(
   `${TAG} OK（${checks} 例：合规绿 / 未登记红且报错点准确 / 缺码红 / 豁免生效 / 漂移红 / ` +
     `形状非法红 / fail-closed / 回归）`

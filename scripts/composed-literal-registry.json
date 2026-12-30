@@ -578,6 +578,30 @@
       "count": 1,
       "classification": "external",
       "why": "actorHoldsCode 解析权限码冒号分层（ops:xxx:yyy）构造 xxx:* 通配前缀，与权限码常量命名空间及 PermissionService 通配口径同源"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/PayoutAccountService.java",
+      "sep": ":",
+      "kind": "writer",
+      "count": 1,
+      "classification": "internal",
+      "why": "收款账号密文 AAD aadOf(ownerType:ownerId:channel:accountType)：加密（:99）与解密（:215/:277/:294）共用同一 aadOf 单源拼装、无 split 解析读侧；改分隔符或字段序会使存量密文解密必失败，须走迁移"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/SystemConfigService.java",
+      "sep": "；",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "validateEscalationCrossConfig 报错文案以中文分号拼接缺项清单（告警升级链开启前必须补齐：…），仅回显给运营，仓内无解析读侧"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ProcurementService.java",
+      "sep": "\\u0003",
+      "kind": "writer",
+      "count": 1,
+      "classification": "internal",
+      "why": "V668 采购退货幂等载荷指纹 purchaseReturnFingerprint：逐行意图串以 \\u0003 连接后与 \\u0001/\\u0002 分隔的规范串一并 SHA-256 落 payload_fingerprint，无 split 解析读侧；改分隔符/字段序会使存量指纹比对必失败（同键重试误判异载荷 409），须走迁移"
     }
   ]
 }

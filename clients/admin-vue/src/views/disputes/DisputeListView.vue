@@ -22,6 +22,80 @@
       <el-tab-pane label="识别争议" name="RECOGNITION" />
     </el-tabs>
 
+    <!-- 客服超额度动钱待审批：后端 money-approvals 此前无前端，超额度退款/免单
+         提交后无人能批、申请人也无从跟踪。仅 money-approve 权限可见。 -->
+    <div v-if="canMoneyApprove || canResolveDispute" class="money-approval-block">
+      <div class="money-approval-head">
+        <strong>客服动钱待审批（{{ moneyApprovals.length }} 条）</strong>
+        <span class="hint">通过后由申请人重试原操作消费该批准；驳回后原操作不可再执行</span>
+        <el-button size="small" :loading="moneyApprovalLoading" @click="loadMoneyApprovals">
+          刷新
+        </el-button>
+      </div>
+      <p v-if="!canMoneyApprove" class="hint">
+        超额度动钱申请提交后由持 ops:dispute:money-approve
+        的审批人在此处理；当前账号无审批权限，看不到待审批列表（含本人申请进度），请联系审批人确认后再以相同参数重试原操作。
+      </p>
+      <div v-else-if="moneyApprovalError" class="hint">
+        加载失败（待审批条数未统计，不代表 0 条）：{{ moneyApprovalError }}
+      </div>
+      <CrudTable
+        v-else
+        :table="moneyCrud"
+        pref-key="dispute-money-approvals"
+        row-key="actionId"
+        :show-refresh="false"
+        empty-text="暂无客服动钱待审批"
+      >
+        <el-table-column label="动作" width="130">
+          <template #default="{ row }">{{ moneyActionLabel(row.actionType) }}</template>
+        </el-table-column>
+        <el-table-column label="金额" width="120" align="right" class-name="col-money">
+          <template #default="{ row }">{{ yuanText(row.amountCents) }}</template>
+        </el-table-column>
+        <el-table-column label="工单 / 订单" min-width="220">
+          <template #default="{ row }">
+            {{ row.ticketId || '无工单' }} / {{ row.orderId || row.bizRef || '无订单' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="责任方" width="130">
+          <template #default="{ row }">{{ responsibilityLabel(row.responsibilityParty) }}</template>
+        </el-table-column>
+        <el-table-column label="申请人" width="150">
+          <template #default="{ row }">
+            {{ row.operatorId == null ? '未知' : `申请人编号 ${row.operatorId}` }}
+            <el-tag v-if="isSelfMoneyApproval(row)" size="small" type="warning">本人申请</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="提交时间" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="170" align="center" class-name="col-action">
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="moneyDecidingId === row.actionId"
+              :disabled="moneyDecidingId != null"
+              @click="decideMoneyApproval(row, true)"
+            >
+              通过
+            </el-button>
+            <el-button
+              size="small"
+              type="danger"
+              plain
+              :loading="moneyDecidingId === row.actionId"
+              :disabled="moneyDecidingId != null"
+              @click="decideMoneyApproval(row, false)"
+            >
+              驳回
+            </el-button>
+          </template>
+        </el-table-column>
+      </CrudTable>
+    </div>
+
     <el-radio-group
       v-if="categoryTab === 'RECOGNITION'"
       v-model="reviewCodeTab"
@@ -63,6 +137,9 @@
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
+        <el-button v-hasPermi="['ops:dispute:resolve']" type="primary" @click="openCreateDispute"
+          >新建争议</el-button
+        >
         <!-- B4 批量：只领取/归档（关闭已解决），不结案不动钱；逐条结果 -->
         <el-button
           v-hasPermi="['ops:dispute:resolve']"
@@ -84,6 +161,57 @@
         <el-checkbox v-model="queueMode">队列模式</el-checkbox>
       </el-form-item>
     </el-form>
+
+    <!-- 客服代建争议单：会话号/订单号二选一；已有工单后端 409 防重复建单 -->
+    <el-dialog v-model="createVisible" title="新建争议工单" width="480px">
+      <el-form label-width="90px">
+        <el-form-item label="会话号">
+          <el-input v-model="createForm.sessionId" clearable placeholder="与订单号二选一" />
+        </el-form-item>
+        <el-form-item label="订单号">
+          <el-input v-model="createForm.orderId" clearable placeholder="与会话号二选一" />
+        </el-form-item>
+        <el-form-item label="类型" required>
+          <el-select v-model="createForm.category" style="width: 100%">
+            <el-option label="用户申诉" value="USER_APPEAL" />
+            <el-option label="识别争议" value="RECOGNITION" />
+            <el-option label="录像缺失" value="VIDEO_MISSING" />
+            <el-option label="支付问题" value="PAYMENT" />
+            <el-option label="库存问题" value="INVENTORY" />
+            <el-option label="其他" value="OTHER" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-select
+            v-model="createForm.priority"
+            clearable
+            placeholder="按金额/类型自动"
+            style="width: 100%"
+          >
+            <el-option label="P0 紧急" value="P0" />
+            <el-option label="P1 高" value="P1" />
+            <el-option label="P2 中" value="P2" />
+            <el-option label="P3 低" value="P3" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="原因" required>
+          <el-input
+            v-model="createForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="256"
+            show-word-limit
+            placeholder="争议原因（消费者可见并收到通知）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="createSubmitting" @click="submitCreateDispute"
+          >创建</el-button
+        >
+      </template>
+    </el-dialog>
 
     <div class="table-scroll">
       <div class="table-scroll-inner">
@@ -450,7 +578,10 @@
               >
               <el-checkbox v-else v-model="noVideoAck">无录像 / 无法播放，仍结案</el-checkbox>
               <el-button
-                v-if="selected.deviceId && canAccessPath('/exceptions')"
+                v-if="
+                  (selected.sessionId || selected.orderId || selected.deviceId) &&
+                  canAccessPath('/exceptions')
+                "
                 size="small"
                 @click="goExceptions(selected)"
                 >异常中心</el-button
@@ -1383,6 +1514,60 @@ const csvOptions: CrudCsvOptions = {
     ])
 };
 
+/** 客服代建争议单（后台此前无建单入口）。 */
+const createVisible = ref(false);
+const createSubmitting = ref(false);
+const createForm = ref({
+  sessionId: '',
+  orderId: '',
+  category: 'USER_APPEAL',
+  priority: '',
+  reason: ''
+});
+function openCreateDispute() {
+  createForm.value = {
+    sessionId: '',
+    orderId: '',
+    category: 'USER_APPEAL',
+    priority: '',
+    reason: ''
+  };
+  createVisible.value = true;
+}
+async function submitCreateDispute() {
+  const sessionId = createForm.value.sessionId.trim();
+  const orderId = createForm.value.orderId.trim();
+  const reason = createForm.value.reason.trim();
+  if (!sessionId && !orderId) {
+    ElMessage.warning('请填写会话号或订单号（二选一）');
+    return;
+  }
+  if (!reason) {
+    ElMessage.warning('请填写争议原因');
+    return;
+  }
+  createSubmitting.value = true;
+  try {
+    const created = await api.request<DisputeRow>(AdminEndpoints.disputeCreate, 'POST', {
+      sessionId: sessionId || undefined,
+      orderId: orderId || undefined,
+      category: createForm.value.category,
+      priority: createForm.value.priority || undefined,
+      reason
+    });
+    createVisible.value = false;
+    ElMessage.success(`争议工单已创建：${created.ticketId}`);
+    // 建后定位到该单：关键词=工单号、状态=OPEN，避免落回全量列表找不到
+    status.value = 'OPEN';
+    keyword.value = created.ticketId;
+    await crud.search();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '创建争议工单失败'));
+  } finally {
+    createSubmitting.value = false;
+  }
+}
+
 /** B4 批量/队列 */
 const batchActing = ref(false);
 const queueMode = ref(false);
@@ -1693,7 +1878,8 @@ function rowActions(row: DisputeTicketDto): CrudRowAction[] {
   const actions: CrudRowAction[] = [{ key: 'detail', label: '详情', icon: View, type: 'primary' }];
   appendDisputeVideoAction(actions, row);
   appendDisputeMappingAction(actions, row);
-  if (row.deviceId && canAccessPath('/exceptions')) {
+  // 任一定位键（会话/订单/设备）都能跳异常中心定位；只认 deviceId 会让有会话无设备的争议无入口
+  if ((row.sessionId || row.orderId || row.deviceId) && canAccessPath('/exceptions')) {
     actions.push({ key: 'exception', label: '异常', icon: Warning, overflow: true });
   }
   if (row.orderId && canAccessPath('/orders')) {
@@ -2370,6 +2556,8 @@ onActivated(async () => {
     // 只是从详情或其它页返回：停在当前页，静默补一次数据（不清勾选、不闪 loading）
     await crud.silentRefresh();
   }
+  // keep-alive 返回也要刷新动钱待审批，否则新提交的超额度申请一直看不见
+  void loadMoneyApprovals();
   await openFocusedTicket();
 });
 onDeactivated(() => {
@@ -2378,10 +2566,114 @@ onDeactivated(() => {
   selected.value = null;
   clearEmbedVideo();
 });
+// ── 客服超额度动钱待审批（后端 money-approvals 此前无前端入口） ──
+type MoneyApprovalRow = {
+  actionId: number;
+  actionType?: string;
+  bizRef?: string;
+  ticketId?: string;
+  orderId?: string;
+  operatorId?: number;
+  amountCents?: number;
+  responsibilityParty?: string;
+  createdAt?: string;
+};
+const canMoneyApprove = computed(() => auth.hasPerm('ops:dispute:money-approve'));
+const canResolveDispute = computed(() => auth.hasPerm('ops:dispute:resolve'));
+function responsibilityLabel(v?: string): string {
+  const labels: Record<string, string> = {
+    PLATFORM: '平台',
+    MERCHANT: '商户',
+    USER: '用户',
+    CUSTOMER: '用户',
+    DEVICE: '设备',
+    NONE: '无责任方'
+  };
+  return v ? labels[v] || `未知责任方（${v}）` : '未标注';
+}
+function isSelfMoneyApproval(row: MoneyApprovalRow): boolean {
+  return row.operatorId != null && Number(auth.userId) === Number(row.operatorId);
+}
+const moneyApprovals = ref<MoneyApprovalRow[]>([]);
+const moneyApprovalLoading = ref(false);
+const moneyApprovalError = ref('');
+const moneyDecidingId = ref<number | null>(null);
+const moneyCrud = useCrudTable<MoneyApprovalRow>({
+  rowKey: (r) => r.actionId,
+  autoLoad: false,
+  fetchPage: () => Promise.resolve(moneyApprovals.value)
+});
+
+function moneyActionLabel(actionType?: string): string {
+  const labels: Record<string, string> = {
+    WAIVE: '免单',
+    REFUND: '退款',
+    ADJUST: '改单',
+    COUPON_ISSUE: '发券',
+    COUPON_BATCH_ISSUE: '批量发券'
+  };
+  return labels[String(actionType || '')] || actionType || '动钱动作';
+}
+
+async function loadMoneyApprovals() {
+  if (!canMoneyApprove.value || moneyApprovalLoading.value) return;
+  moneyApprovalLoading.value = true;
+  try {
+    moneyApprovals.value =
+      (await api.request<MoneyApprovalRow[]>(AdminEndpoints.disputeMoneyApprovalsPending, 'GET')) ||
+      [];
+    moneyApprovalError.value = '';
+    await moneyCrud.search();
+  } catch (e) {
+    moneyApprovalError.value = errorMessage(e, '加载动钱待审批失败');
+  } finally {
+    moneyApprovalLoading.value = false;
+  }
+}
+
+async function decideMoneyApproval(row: MoneyApprovalRow, approve: boolean) {
+  if (moneyDecidingId.value != null) return;
+  moneyDecidingId.value = row.actionId;
+  try {
+    let remark = '';
+    try {
+      const self = isSelfMoneyApproval(row);
+      const res = await ElMessageBox.prompt(
+        `${approve ? '通过' : '驳回'}${moneyActionLabel(row.actionType)} ${yuanText(row.amountCents)}（工单 ${row.ticketId || '无'}）${self ? '。⚠️ 这是本人提交的申请，自审须填写备注留痕' : '，可填写审批备注'}：`,
+        approve ? '通过动钱审批' : '驳回动钱审批',
+        {
+          type: approve ? 'warning' : 'error',
+          confirmButtonText: approve ? '确认通过' : '确认驳回',
+          cancelButtonText: '取消',
+          inputPlaceholder: self ? '自审备注（必填）' : '审批备注（可选）',
+          inputValidator: (v: string) => !self || !!v?.trim() || '本人申请自审必须填写备注留痕'
+        }
+      );
+      remark = res.value?.trim() || '';
+    } catch {
+      return;
+    }
+    await api.request(
+      approve
+        ? AdminEndpoints.disputeMoneyApprovalApprove(row.actionId)
+        : AdminEndpoints.disputeMoneyApprovalReject(row.actionId),
+      'POST',
+      { remark: remark || null }
+    );
+    ElMessage.success(approve ? '已通过，申请人重试原操作即可执行' : '已驳回，原操作不可再执行');
+    await loadMoneyApprovals();
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '动钱审批失败'));
+  } finally {
+    moneyDecidingId.value = null;
+  }
+}
+
 onMounted(async () => {
   // crud 已配 autoLoad:false：首查需等路由查询参数落位（applyRouteQuery/syncRouteQuery 后）再显式触发
   applyRouteQuery();
   syncRouteQuery();
+  void loadMoneyApprovals();
   await crud.load();
   await openFocusedTicket(); // 原 load() 收尾：深链工单号自动打开工作台
 });
@@ -2465,6 +2757,19 @@ onMounted(async () => {
 }
 .status-tabs {
   margin: 0 0 10px;
+}
+.money-approval-block {
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 8px;
+  padding: 10px var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.money-approval-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
 }
 .items-title {
   font-weight: 600;

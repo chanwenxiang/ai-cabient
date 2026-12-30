@@ -11,7 +11,14 @@ const merchantApi = read('./merchant-api.ts');
 
 describe('商户钱包提现撤回', () => {
   it('按钮显隐与 handler 同权限码，不靠点击后 toast 拦截', () => {
-    expect(walletPage).toContain("hasPerm(me, 'merchant:wallet:apply')");
+    // 实现为按 role 分流的多行三元（商户 wallet:apply / 线长 line-wallet:withdraw），
+    // 模板显隐（me）与 handler 拦截（me.value）两处同码；me 未就绪 hasPerm 恒 false，fail-closed。
+    expect(walletPage).toContain(
+      "hasPerm(\n                  me,\n                  props.role === 'line' ? 'merchant:line-wallet:withdraw' : 'merchant:wallet:apply'"
+    );
+    expect(walletPage).toContain(
+      "!hasPerm(\n      me.value,\n      props.role === 'line' ? 'merchant:line-wallet:withdraw' : 'merchant:wallet:apply'"
+    );
     expect(walletPage).toContain('canWithdrawMerchantWithdraw(props.role, w.status)');
   });
 });

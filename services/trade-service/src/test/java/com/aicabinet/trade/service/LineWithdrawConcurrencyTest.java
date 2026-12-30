@@ -83,11 +83,23 @@ class LineWithdrawConcurrencyTest {
         //    严格模式下这类未被消费的 stub 会报 UnnecessaryStubbing 而让用例变红。
         lenient().when(payoutAccountService.resolveForApply(any(), any(), any()))
                 .thenReturn(stubLinePayeeAccount());
-        lenient().when(payoutChannelRegistry.find(any())).thenReturn(java.util.Optional.empty());
-        // 出款时按申请快照取回真实账户（V308）；返回空则回落默认账户，行为等价
-        lenient().when(payoutAccountMapper.findByAccountId(anyLong())).thenReturn(java.util.Optional.empty());
-        lenient().when(withdrawMapper.sumAmountByChannelSince(any(), any())).thenReturn(0L);
-        lenient().when(withdrawMapper.sumAmountByPayeeSince(any(), any())).thenReturn(0L);
+        // 打款前限额复查 fail-closed：渠道未注册即拒绝打款（保留 APPROVED），
+        // 夹具须注册真实 WECHAT 渠道及渠道硬限额（单笔 ¥200/单收款人日 ¥2000/日总额 ¥50000）
+        com.aicabinet.trade.payout.PayoutChannel wechatChannel =
+                org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutChannel.class);
+        lenient().when(wechatChannel.channel()).thenReturn("WECHAT");
+        lenient().when(wechatChannel.channelLimits()).thenReturn(
+                new com.aicabinet.trade.payout.PayoutChannelLimits(20_000L, 200_000L, 5_000_000L));
+        lenient().when(payoutChannelRegistry.find(any()))
+                .thenReturn(java.util.Optional.of(wechatChannel));
+        // 出款时按申请快照取回真实账户（V308）。2026-12-30 起快照账户被删是打款前
+        // 终态失败（不再回落默认账户），故必须返回归属一致的快照账户本身。
+        lenient().when(payoutAccountMapper.findByAccountId(anyLong()))
+                .thenReturn(java.util.Optional.of(stubLinePayeeAccount()));
+        // 备付 gate+markPaying 原子化新增渠道 gate 锁（platform-fund:gate:*）；
+        // 默认放行，钱包锁的忙/闲仍由各用例的精确 stub 覆盖（后 stub 优先）。
+        lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
+                .thenReturn(true);
         // 备付守卫 fail-closed：未装配时拒打款；单测默认放行备付校验
         PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
         lenient().when(fundService.gateLinePayout(anyString(), anyLong(), anyLong()))
@@ -178,6 +190,8 @@ class LineWithdrawConcurrencyTest {
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(11L);
         account.setOwnerType(PayoutConstants.PAYEE_OWNER_LINE_MANAGER);
+        // 打款前快照校验复核 ownerId 与单据 managerId 一致（本类单据均为线长 8）
+        account.setOwnerId("8");
         account.setAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
         account.setChannel(com.aicabinet.common.constants.CabinetConstants.PAY_CHANNEL_WECHAT);
         account.setAccountName("测试线长");

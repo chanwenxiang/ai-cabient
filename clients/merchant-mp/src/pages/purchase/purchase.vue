@@ -303,15 +303,23 @@
             >实收数是累计数（默认补齐待收）；整行未到的把实收数保持在已收数（未收过填
             0），该行本次不入库、待收保留；到期日在 {{ minExpiryDate }} 之前的临期品会被拒收</text
           >
+          <text v-if="order.status === 'PENDING_APPROVAL'" class="recv-hint"
+            >待审核通过后变为「待收货」，届时在此确认收货入库；审核前不能收货</text
+          >
           <app-button
             v-if="canReceiveSatellitePurchase(order.status)"
             variant="primary"
             block
             :loading="receivingId === order.purchaseOrderId"
-            :disabled="!canConfirmOrder(order) || withdrawingId === order.purchaseOrderId"
+            :disabled="
+              !canWrite || !canConfirmOrder(order) || withdrawingId === order.purchaseOrderId
+            "
             label="货已到仓，确认收货"
             @click="receive(order)"
           />
+          <text v-if="canReceiveSatellitePurchase(order.status) && !canWrite" class="hint"
+            >当前账号无收货权限（merchant:replenishment:request），请联系管理员开通后再收货</text
+          >
           <!-- 批次2 采购撤回：待审核/待收货且未收货，本人提交由后端校验 -->
           <app-button
             v-if="canWithdrawSatellitePurchase(order)"
@@ -346,12 +354,21 @@ import { requestActionErrorMessage } from '@/utils/self-replenish-submit';
 import { secureRandomToken } from '@/utils/secure-id';
 import { isRetriableMpTransportError } from '@aicabinet/shared-uni/request';
 import {
+  clearPendingPurchaseAttempt,
+  loadPendingPurchaseAttempt,
+  loadPendingPurchaseAttemptState,
+  purchaseIntentFingerprint,
+  savePendingPurchaseAttempt
+} from '@/utils/pending-idempotency';
+import {
   canConfirmSatelliteReceive,
   canReceiveSatellitePurchase,
   canSubmitSatellitePurchase,
   canWithdrawSatellitePurchase,
   defaultSatelliteReceiveBatch,
   defaultSatelliteReceiveExpiry,
+  isSatellitePurchaseCreateAccepted,
+  isSatellitePurchaseReceiveSuccess,
   isSuspectSingleUnitPurchaseCost,
   matchesPurchaseSkuKeyword,
   matchesSatellitePurchaseFilter,
@@ -786,6 +803,12 @@ async function loadOrders() {
       ...row,
       lines: hydrateReceiveLines(row.lines, prevByKey, row.purchaseOrderId)
     }));
+    // 高危 19：落盘的待确认参考号已在单据列表出现 ⇒ 旧单已建，清键解锁新意图
+    const storedAttempt = loadPendingPurchaseAttempt();
+    if (storedAttempt && rows.some((row) => row.refNo === storedAttempt.refNo)) {
+      clearPendingPurchaseAttempt(storedAttempt.refNo);
+      if (submitRequestNo.value === storedAttempt.refNo) submitRequestNo.value = '';
+    }
   } catch (e) {
     if (seq !== listSeq) return;
     listError.value = requestActionErrorMessage(e, '加载失败');
@@ -930,7 +953,7 @@ async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) 
     return;
   }
   try {
-    await merchantApi.receiveSatellitePurchaseOrder(order.purchaseOrderId, {
+    const received = await merchantApi.receiveSatellitePurchaseOrder(order.purchaseOrderId, {
       lines: payloadLines.map((line) => ({
         lineId: line.lineId,
         skuId: line.skuId,
@@ -940,6 +963,15 @@ async function receive(order: { purchaseOrderId: number; lines?: OrderLine[] }) 
         receivedQty: Number(line.receivedQty) || line.orderedQty
       }))
     });
+    // 中危：2xx 不等于收货成功——回包单号/状态不对（未受理/已驳回/已取消/未知）
+    // 不得报已收货、不得推进本地快照，先刷新单据以服务端状态为准。
+    if (!isSatellitePurchaseReceiveSuccess(received, order.purchaseOrderId, deltaCases > 0)) {
+      showError(
+        `收货未确认：服务端返回状态 ${satellitePurchaseStatusLabel(received?.status || '')}，请刷新单据核对后再操作`
+      );
+      await loadOrders();
+      return;
+    }
     // 成功即把已提交行快照推进到提交值：随后的 loadOrders 若失败/服务端已规范化，
     // 也不会把已落库修正继续判为「待提交变更」反复重提覆盖他人。
     for (const line of payloadLines) {
@@ -1000,8 +1032,83 @@ async function submit() {
     return;
   }
   try {
-    // 键在第一次提交时生成，失败/超时重试沿用同一个（成功后才清）
-    if (!submitRequestNo.value) submitRequestNo.value = newSubmitRequestNo();
+    // 高危 19：键 + 意图指纹落盘，超时后杀进程重进仍复用同键；
+    // 同意图（供应商/仓库/行明细/备注一致）复用，意图已变且旧单结果未知时
+    // 不得直接换新键（旧单可能已建，换键即第二张），先让用户到单据页按参考号核对。
+    const fingerprint = purchaseIntentFingerprint(lines, purchaseNotes.value);
+    const storedState = loadPendingPurchaseAttemptState();
+    if (storedState.kind === 'corrupt') {
+      // 中危 41 同型：损坏记录不自动删、不当无意图，先到单据页核对
+      showError('本地保存的采购记录已损坏，请先到「单据」页核对是否已有未确认采购单');
+      mode.value = 'list';
+      await loadOrders();
+      return;
+    }
+    // stale 与 fresh 同等对待：过期不自动删键（中危 40），仍走下方核对流程
+    const stored =
+      storedState.kind === 'fresh' || storedState.kind === 'stale' ? storedState.attempt : null;
+    if (
+      stored &&
+      (stored.supplierId !== supplier.supplierId ||
+        stored.warehouseId !== warehouseId.value ||
+        stored.fingerprint !== fingerprint)
+    ) {
+      const abandon = await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '上一笔采购结果未确认',
+          content:
+            `参考号 ${stored.refNo} 的提交结果尚未确认（可能已建单）。` +
+            '请先到「单据」页核对：已有该参考号请勿重提；确认没有该单后，再继续本次新提交。',
+          confirmText: '已核对无此单',
+          cancelText: '去单据核对',
+          success: (res) => resolve(res.confirm === true),
+          fail: () => resolve(false)
+        });
+      });
+      if (!abandon) {
+        mode.value = 'list';
+        await loadOrders();
+        return;
+      }
+      // 低危：自报「已核对无此单」不能直接清键——先实查单据列表：
+      // 查到该参考号说明旧单已建（清键解锁但本次不重提）；列表加载失败不清键。
+      await loadOrders();
+      if (listError.value) {
+        showError('单据列表加载失败，无法核对上一笔采购，请稍后重试');
+        return;
+      }
+      if (orders.value.some((row) => row.refNo === stored.refNo)) {
+        clearPendingPurchaseAttempt(stored.refNo);
+        submitRequestNo.value = '';
+        showError(`上一笔采购单已生成（参考号 ${stored.refNo}），请勿重复提交`);
+        mode.value = 'list';
+        return;
+      }
+      clearPendingPurchaseAttempt(stored.refNo);
+      submitRequestNo.value = '';
+    }
+    if (!submitRequestNo.value) {
+      submitRequestNo.value =
+        stored &&
+        stored.supplierId === supplier.supplierId &&
+        stored.warehouseId === warehouseId.value &&
+        stored.fingerprint === fingerprint
+          ? stored.refNo
+          : newSubmitRequestNo();
+    }
+    // 发请求前落盘：此后杀进程重进恢复同键；落盘失败 fail-closed（中危 39）
+    if (
+      !savePendingPurchaseAttempt({
+        refNo: submitRequestNo.value,
+        supplierId: supplier.supplierId,
+        warehouseId: warehouseId.value,
+        fingerprint,
+        createdAt: Date.now()
+      })
+    ) {
+      showError('本地保存失败，无法安全提交采购，请清理存储空间后重试');
+      return;
+    }
     const created = await merchantApi.createSatellitePurchaseOrder({
       supplierId: supplier.supplierId,
       warehouseId: warehouseId.value,
@@ -1009,9 +1116,21 @@ async function submit() {
       notes: purchaseNotes.value.trim() || undefined,
       lines
     });
+    // 2xx 回放旧单（已驳回/已取消）不得报已提交：清键并明示状态，用户改单重提
+    if (!isSatellitePurchaseCreateAccepted(created)) {
+      clearPendingPurchaseAttempt(submitRequestNo.value);
+      submitRequestNo.value = '';
+      showError(
+        `提交未受理：采购单 ${created?.purchaseOrderId ?? ''} 状态 ${satellitePurchaseStatusLabel(created?.status || '')}，请到单据页核对`
+      );
+      mode.value = 'list';
+      await loadOrders();
+      return;
+    }
     showSuccess(
       `已提交采购单 ${created.purchaseOrderId}，${satellitePurchaseStatusLabel(created.status)}`
     );
+    clearPendingPurchaseAttempt(submitRequestNo.value);
     submitRequestNo.value = '';
     purchaseNotes.value = '';
     skuLines.value.forEach((line) => {
@@ -1023,7 +1142,10 @@ async function submit() {
   } catch (e) {
     // R4-D2：业务失败（内容冲突/驳回等，非传输类）清键 —— 保留会让下一次不同内容的
     // 提交被旧单回放吞掉；传输未知保留（首提是否落库未知，重试回放同一意图）。
-    if (!isRetriableMpTransportError(e)) submitRequestNo.value = '';
+    if (!isRetriableMpTransportError(e)) {
+      clearPendingPurchaseAttempt(submitRequestNo.value);
+      submitRequestNo.value = '';
+    }
     // MA-565：非传输失败可能是「上一次超时提交其实已建单 + 这次改量触发内容冲突」——
     // 提示先到单据页核对，避免清键后盲目重提建出第二张单。
     showError(

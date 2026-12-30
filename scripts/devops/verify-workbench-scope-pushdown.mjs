@@ -18,10 +18,11 @@
  * 锚点失配 = 红（探针与源码脱钩，必须重新对准，不许放行）。
  * 用法：node scripts/devops/verify-workbench-scope-pushdown.mjs
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { runAsync } from '../lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from '../lib/gate-sandbox.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 const GATE = 'scripts/check-workbench-scope-pushdown.mjs';
@@ -32,7 +33,8 @@ const FILES = [
   'MerchantInventoryPortalService.java'
 ];
 
-const SANDBOX = resolve(ROOT, '.tmp', `wb-gate-${process.pid}`);
+let SANDBOX = '';
+const createdDirs = [];
 const problems = [];
 
 function md5(file) {
@@ -63,7 +65,8 @@ function restore(name, original) {
 }
 
 async function main() {
-  if (existsSync(SANDBOX)) rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('wb-gate', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
   mkdirSync(join(SANDBOX, SERVICE_REL), { recursive: true });
 
   const realHashes = new Map(FILES.map((f) => [f, md5(join(ROOT, SERVICE_REL, f))]));
@@ -199,8 +202,14 @@ async function main() {
     if (now !== realHashes.get(f))
       problems.push(`真实树被写入：${f} 的 md5 从 ${realHashes.get(f)} 变成 ${now}`);
   }
-  rmSync(SANDBOX, { recursive: true, force: true });
-  if (existsSync(SANDBOX)) problems.push(`沙箱残留：${SANDBOX}`);
+  cleanupSandboxesBestEffort(createdDirs, '[verify-workbench-scope-pushdown]');
+  for (const dir of createdDirs) {
+    if (existsSync(dir)) {
+      console.warn(
+        `[verify-workbench-scope-pushdown] WARN 沙箱残留未删除（best-effort，不改变已定版结果）：${dir}`
+      );
+    }
+  }
 
   if (problems.length) {
     console.error(`[verify-workbench-scope-pushdown] FAIL: ${problems.length} 项`);
@@ -216,6 +225,6 @@ async function main() {
 
 main().catch((error) => {
   console.error('[verify-workbench-scope-pushdown] 异常：', error);
-  rmSync(SANDBOX, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, '[verify-workbench-scope-pushdown]');
   process.exit(1);
 });

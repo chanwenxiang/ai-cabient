@@ -479,6 +479,17 @@ const queueKeyword = ref('');
 /** 告警明细卡（顶部「紧急明细」chip 点击后滚动定位到此处） */
 const alertQueueRef = ref<ComponentPublicInstance | null>(null);
 const onboardPending = ref(0);
+/**
+ * 工作台聚合接口未覆盖的待处理队列（审批/反馈/提现/余额退款/发票）：
+ * 此前这些队列只在各自页面可见，不进工作台计数，运营不点进去就不知道有待办
+ * （审批待办尤其如此：框架无角标，待审单可长期无人处理）。
+ * 计数走各列表接口 size=1 取 total（与进件待办同模式），下钻带同状态筛选；
+ * 无入口权限不请求、不计未知；请求失败/缺 total 记 unknown，禁止假 0 报正常。
+ */
+type QueueCount = { count: number; unknown: boolean };
+const queueCounts = ref<Record<string, QueueCount>>({});
+const queueCount = (key: string): QueueCount =>
+  queueCounts.value[key] ?? { count: 0, unknown: true };
 /** 数据口径标签（演示/生产）；null = 尚未确认，加载完成后失败也必须明示 */
 const dataScopeLabel = ref<string | null>(null);
 /** 已成功加载后刷新全失败：屏幕上是旧数据，必须挂过期标记而非冒充今日快照 */
@@ -522,6 +533,15 @@ const quickLinks = computed<QuickLink[]>(() => [
     unknown: workbenchMissing.value,
     path: '/devices',
     query: { online: 'OFFLINE', lifecycleStatus: 'DEPLOYED' }
+  },
+  {
+    // 与后端 pendingMerchantRepairRequests 同口径（source=MERCHANT 且 OPEN、设备范围下推）；
+    // 无维修工单查看权限回 null 未统计，下钻预置同筛选落到这批申请。
+    label: '商户维修申请',
+    count: workbench.value?.pendingMerchantRepairRequests || 0,
+    unknown: workbenchMissing.value || workbench.value?.pendingMerchantRepairRequests == null,
+    path: '/repair-tickets',
+    query: { source: 'MERCHANT', status: 'OPEN' }
   },
   {
     label: '缺货柜/SKU',
@@ -590,6 +610,89 @@ const quickLinks = computed<QuickLink[]>(() => [
     // 旧入口 /warehouse 没有菜单登记项，会被 fail-closed 整卡隐藏。
     path: '/warehouse/fulfillment',
     query: { tab: 'transit', overdue: '1' }
+  },
+  {
+    // 本人（超管为全部）待审审批任务，含采购/库存调整/盘点差异/入库等审批流事项；
+    // 计数=收件箱 pendingTaskCount，下钻即待办列表本身
+    label: '审批待办',
+    count: queueCount('approval').count,
+    unknown: queueCount('approval').unknown,
+    path: '/approval-inbox'
+  },
+  {
+    label: '待审提现',
+    count: queueCount('merchantWithdraw').count,
+    unknown: queueCount('merchantWithdraw').unknown,
+    path: '/merchant-withdraw',
+    query: { tab: 'withdraws', status: 'PENDING_REVIEW' }
+  },
+  {
+    label: '线长待审提现',
+    count: queueCount('lineWithdraw').count,
+    unknown: queueCount('lineWithdraw').unknown,
+    path: '/line-managers',
+    query: { tab: 'withdraws', status: 'PENDING_REVIEW' }
+  },
+  {
+    label: '待审余额退款',
+    count: queueCount('balanceRefund').count,
+    unknown: queueCount('balanceRefund').unknown,
+    path: '/balance-refunds',
+    query: { status: 'PENDING_REVIEW' }
+  },
+  {
+    label: '待回复反馈',
+    count: queueCount('feedback').count,
+    unknown: queueCount('feedback').unknown,
+    path: '/feedback',
+    query: { status: 'PENDING' }
+  },
+  {
+    label: '待开票',
+    count: queueCount('invoicePending').count,
+    unknown: queueCount('invoicePending').unknown,
+    path: '/invoices',
+    query: { status: 'PENDING' }
+  },
+  {
+    // 待红冲与待开票是两个状态、两个动作，分开计数分开下钻，勿合并后只跳一个状态
+    label: '待红冲发票',
+    count: queueCount('invoiceRedFlush').count,
+    unknown: queueCount('invoiceRedFlush').unknown,
+    path: '/invoices',
+    query: { status: 'RED_FLUSH_PENDING' }
+  },
+  {
+    // SKU 诊断待评审：计数=sku-review status=PENDING total，下钻同筛选
+    label: 'SKU诊断待评审',
+    count: queueCount('skuReviewPending').count,
+    unknown: queueCount('skuReviewPending').unknown,
+    path: '/sku-review',
+    query: { status: 'PENDING' }
+  },
+  {
+    // 月结草稿：计数=close-sheets status=DRAFT total（仓范围下推），下钻同筛选
+    label: '月结草稿',
+    count: queueCount('closeSheetDraft').count,
+    unknown: queueCount('closeSheetDraft').unknown,
+    path: '/warehouse/monthly-close-sheets',
+    query: { status: 'DRAFT' }
+  },
+  {
+    // 设备租金逾期：后端 overdue=1 与欠租锁柜同判据（宽限配置），下钻同筛选
+    label: '设备租金逾期',
+    count: queueCount('rentalOverdue').count,
+    unknown: queueCount('rentalOverdue').unknown,
+    path: '/device-rental',
+    query: { overdue: '1' }
+  },
+  {
+    // 场地租金逾期：后端 overdue=1（UNPAID 且账期早于当前月），下钻同筛选
+    label: '场地租金逾期',
+    count: queueCount('siteRentOverdue').count,
+    unknown: queueCount('siteRentOverdue').unknown,
+    path: '/org-sites',
+    query: { tab: 'bills', overdue: '1' }
   }
 ]);
 
@@ -606,9 +709,37 @@ function filterZone(labels: string[]) {
 }
 
 const workZones = computed(() => {
-  const fund = filterZone(['超时待支付', '对账差异', '分账异常']);
-  const fulfill = filterZone(['待审争议', '异常中心', '异常会话', '补货任务', '未上柜超时']);
-  const device = filterZone(['停售货柜', '投放柜离线', '缺货柜/SKU', '临期批次', '待下架任务']);
+  const fund = filterZone([
+    '超时待支付',
+    '对账差异',
+    '分账异常',
+    '待审提现',
+    '线长待审提现',
+    '待审余额退款',
+    '待开票',
+    '待红冲发票',
+    '设备租金逾期',
+    '场地租金逾期'
+  ]);
+  const fulfill = filterZone([
+    '审批待办',
+    '待审争议',
+    '待回复反馈',
+    '异常中心',
+    '异常会话',
+    '补货任务',
+    '未上柜超时',
+    'SKU诊断待评审',
+    '月结草稿'
+  ]);
+  const device = filterZone([
+    '停售货柜',
+    '投放柜离线',
+    '商户维修申请',
+    '缺货柜/SKU',
+    '临期批次',
+    '待下架任务'
+  ]);
   const onboard: QuickLink[] = canAccessPath('/merchant-onboarding')
     ? [
         {
@@ -624,7 +755,7 @@ const workZones = computed(() => {
     {
       key: 'fund',
       title: '资金异常',
-      hint: '支付超时 · 对账 · 分账',
+      hint: '支付超时 · 对账 · 分账 · 提现退款 · 发票',
       items: fund,
       total: fund.reduce((s, i) => s + i.count, 0),
       extraPath: '/finance',
@@ -634,7 +765,7 @@ const workZones = computed(() => {
     {
       key: 'fulfill',
       title: '履约异常',
-      hint: '争议 · 异常会话 · 补货 · 未上柜',
+      hint: '审批 · 争议 · 反馈 · 异常会话 · 补货 · 未上柜',
       items: fulfill,
       // 异常中心 count 已含 openExceptionCount，勿再加一次（否则角标双计）
       total: fulfill.reduce((s, i) => s + i.count, 0),
@@ -721,7 +852,14 @@ const todayBandUnknown = computed(
     // 对账域受限回 null：有对账入口却未统计，总数缺对账一类，勿报完整/运行正常
     (canAccessPath('/reconciliation') &&
       workbench.value != null &&
-      workbench.value.reconciliationMismatches == null)
+      workbench.value.reconciliationMismatches == null) ||
+    // 商户维修申请无查看权限回 null：有维修入口却未统计，总数缺这一类，勿报完整
+    (canAccessPath('/repair-tickets') &&
+      workbench.value != null &&
+      workbench.value.pendingMerchantRepairRequests == null) ||
+    // 审批/反馈/提现/退款/发票任一队列计数失败（无入口的队列不请求、不记未知）：
+    // 总数缺该类，勿报完整/运行正常
+    Object.values(queueCounts.value).some((item) => item.unknown)
 );
 
 /**
@@ -1140,6 +1278,115 @@ async function loadOnboardPending(seq: number) {
   }
 }
 
+async function loadQueueCounts(seq: number) {
+  const listTotal = async (url: string): Promise<QueueCount> => {
+    try {
+      const data = await api.request<{ total?: number }>(url, 'GET');
+      // size=1 只为取 total：缺 total 按未统计，禁止拿截断 items 长度冒充总数
+      if (typeof data?.total !== 'number' || !Number.isFinite(data.total)) {
+        return { count: 0, unknown: true };
+      }
+      return { count: Math.max(0, data.total), unknown: false };
+    } catch {
+      return { count: 0, unknown: true };
+    }
+  };
+  const byStatus = (status: string) => new URLSearchParams({ page: '0', size: '1', status });
+  const defs: { key: string; path: string; load: () => Promise<QueueCount> }[] = [
+    {
+      key: 'approval',
+      path: '/approval-inbox',
+      load: async () => {
+        try {
+          const data = await api.request<{ pendingTaskCount?: number }>(
+            AdminEndpoints.approvalsInbox(1),
+            'GET'
+          );
+          if (
+            typeof data?.pendingTaskCount !== 'number' ||
+            !Number.isFinite(data.pendingTaskCount)
+          ) {
+            return { count: 0, unknown: true };
+          }
+          return { count: Math.max(0, data.pendingTaskCount), unknown: false };
+        } catch {
+          return { count: 0, unknown: true };
+        }
+      }
+    },
+    {
+      key: 'merchantWithdraw',
+      path: '/merchant-withdraw',
+      load: () => listTotal(AdminEndpoints.merchantWithdrawsList(byStatus('PENDING_REVIEW')))
+    },
+    {
+      key: 'lineWithdraw',
+      path: '/line-managers',
+      load: () => listTotal(AdminEndpoints.lineWithdrawsList(byStatus('PENDING_REVIEW')))
+    },
+    {
+      key: 'balanceRefund',
+      path: '/balance-refunds',
+      load: () => listTotal(AdminEndpoints.balanceRefundsList(byStatus('PENDING_REVIEW')))
+    },
+    {
+      key: 'feedback',
+      path: '/feedback',
+      load: () => listTotal(AdminEndpoints.feedbackList(byStatus('PENDING')))
+    },
+    {
+      key: 'invoicePending',
+      path: '/invoices',
+      load: () => listTotal(AdminEndpoints.invoicesList(byStatus('PENDING')))
+    },
+    {
+      key: 'invoiceRedFlush',
+      path: '/invoices',
+      load: () => listTotal(AdminEndpoints.invoicesList(byStatus('RED_FLUSH_PENDING')))
+    },
+    {
+      key: 'skuReviewPending',
+      path: '/sku-review',
+      load: () => listTotal(AdminEndpoints.growthSkuReviewList(byStatus('PENDING')))
+    },
+    {
+      key: 'closeSheetDraft',
+      path: '/warehouse/monthly-close-sheets',
+      load: () => listTotal(AdminEndpoints.warehouseCloseSheets(byStatus('DRAFT')))
+    },
+    {
+      // 设备租金账单分页 1-based 历史例外：page=1
+      key: 'rentalOverdue',
+      path: '/device-rental',
+      load: () =>
+        listTotal(
+          AdminEndpoints.rentalBills(new URLSearchParams({ page: '1', size: '1', overdue: '1' }))
+        )
+    },
+    {
+      // 场地租金账单分页 1-based 历史例外：page=1
+      key: 'siteRentOverdue',
+      path: '/org-sites',
+      load: () =>
+        listTotal(
+          AdminEndpoints.siteRentBillsList(
+            new URLSearchParams({ page: '1', size: '1', overdue: '1' })
+          )
+        )
+    }
+  ];
+  const entries = await Promise.all(
+    defs.map(async (def) => {
+      // 无入口权限：不请求、不计未知（与进件待办同口径），卡片本就被权限过滤隐藏
+      if (!canAccessPath(def.path)) return [def.key, { count: 0, unknown: false }] as const;
+      return [def.key, await def.load()] as const;
+    })
+  );
+  // 快速连点刷新时旧响应不得覆盖新一轮计数
+  if (!loadSeq.isCurrent(seq)) return;
+  queueCounts.value = Object.fromEntries(entries);
+}
+
 async function loadDataScope(seq: number) {
   try {
     const scope = await api.request<{
@@ -1203,7 +1450,7 @@ async function load(opts?: { silent?: boolean }) {
     staleData.value = false;
     // 聚合数据落位后重切告警明细（保持页码，越界由 filteredActions watch 兜底回退）
     void queueCrud.load();
-    await loadOnboardPending(seq);
+    await Promise.all([loadOnboardPending(seq), loadQueueCounts(seq)]);
   } catch (e) {
     if (!loadSeq.isCurrent(seq)) return;
     if (!opts?.silent || !listHydrated.value) {

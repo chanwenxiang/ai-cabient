@@ -75,6 +75,17 @@
       "
     />
 
+    <el-alert
+      v-if="focusSessionId"
+      type="info"
+      :closable="false"
+      show-icon
+      class="sla-banner"
+      :title="`定位会话 ${displayBizNo(focusSessionId)}：只显示该条记录`"
+    >
+      <el-button link type="primary" @click="clearFocusSession">恢复全部</el-button>
+    </el-alert>
+
     <div class="table-scroll">
       <div class="table-scroll-inner">
         <CrudTable
@@ -87,7 +98,6 @@
           :action-width="220"
           actions-testid="session"
           :empty-text="stuckOnly ? `当前无超过 ${STALE_MINUTES} 分钟的滞留会话` : '暂无开门记录'"
-          sort-field-label="更新时间"
           :row-class-name="rowClassName"
           @action="onAction"
         >
@@ -427,6 +437,7 @@ import { CircleClose, Clock, CopyDocument, VideoCamera, View } from '@element-pl
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { dictLabel, displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
@@ -509,47 +520,34 @@ const crud = useCrudTable<SessionRow>({
   // 首查前需先应用路由查询参数（applyRouteQuery），故关闭 autoLoad 由 onMounted 显式首查
   autoLoad: false,
   fetchPage: async (params) => {
-    const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    appendSessionFilters(q);
-    const data = await api.request<PageResult<SessionRow>>(AdminEndpoints.sessionsList(q), 'GET');
-    let rows: SessionRow[] = data.items || [];
-
-    // 焦点会话兜底：路由指定 sessionId 但不在当前页时，单查一条并置顶（原 load 内联逻辑）。
-    // 补查必须带齐当前筛选（类型/时间/仅滞留）：原先只带关键词+状态，会把已被筛选
-    // 排除的会话硬塞回列表，与筛选条件和 total 对不上；置顶后截回页大小，不超页。
-    // 补查失败只提示定位失败，不拖垮整表（主查询已成功）。
     const sid = focusSessionId.value.trim();
-    if (sid && !rows.some((r) => r.sessionId === sid)) {
-      try {
-        const focusQ = new URLSearchParams({ page: '0', size: '1', sessionId: sid });
-        appendSessionFilters(focusQ);
-        const focusData = await api.request<PageResult<SessionRow>>(
-          AdminEndpoints.sessionsList(focusQ),
-          'GET'
-        );
-        const found = focusData.items?.[0];
-        if (found) {
-          rows = [found, ...rows.filter((r) => r.sessionId !== found.sessionId)].slice(
-            0,
-            params.size
-          );
-        }
-      } catch (e) {
-        ElMessage.warning(errorMessage(e, '焦点会话定位失败，已显示当前筛选结果'));
-      }
+    const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
+    if (sid) {
+      // 焦点定位 = 只查该条（total 与行数一致）：此前把焦点行硬塞进当前页并截掉末行，
+      // 同一行在自然页重复出现、total 撒谎、被截行消失（中危）。横幅可恢复全部。
+      q.set('sessionId', sid);
+    } else {
+      appendSessionFilters(q);
     }
+    const data = await api.request<PageResult<SessionRow>>(AdminEndpoints.sessionsList(q), 'GET');
+    const fetched: SessionRow[] = data.items || [];
+    // 本页滞留置顶（横幅已明示「本页 N 条」）：服务端分页且后端未提供 sortDir，
+    // 不再给升/降序切换（此前 local 排序只排当前页是假顺序）；后端默认 updated_at DESC。
+    const stuck = fetched.filter((r) => isStuck(r));
+    const rows =
+      stuck.length && stuck.length < fetched.length
+        ? [...stuck, ...fetched.filter((r) => !isStuck(r))]
+        : fetched;
     await maybeOpenFocusedSession(rows);
-
-    return { items: rows, total: data.total ?? 0 };
-  },
-  // 按更新时间倒序（后端同口径按 updated_at DESC 分页）；滞留会话仍置顶跟进
-  sort: { prop: 'updatedAt', mode: 'local', defaultDir: 'desc', pinned: (r) => isStuck(r) }
+    return { items: rows, total: data.total ?? rows.length };
+  }
 });
 
 const pageStuckCount = computed(() => crud.displayItems.filter((r) => isStuck(r)).length);
 
 const { onExport: exportSelectedCsv } = useListCsv({
   filePrefix: '开门记录',
+  scope: () => ({ total: crud.total, selected: crud.hasSelection }),
   headers: [
     '会话编号',
     '类型',
@@ -614,20 +612,22 @@ function appendSessionFilters(q: URLSearchParams) {
 }
 
 async function onExport() {
-  const selected = crud.pickSelected(crud.displayItems);
-  // 有勾选时导出勾选项；否则走服务端 F 码导出（当前筛选条件）
-  // 🔴 原判据多了 `selected.length < crud.displayItems.length`：全选本页时落空，
-  // 按钮写着「导出选中 (N)」却走服务端全量导出
-  if (selected.length) {
+  // 有勾选时导出勾选项；否则走服务端导出（当前筛选条件）
+  // 🔴 判据必须是 hasSelection：pickSelected 空选返回整页，拿它判「有勾选」
+  // 会让无勾选也只导当前页、服务端全量永远走不到（截断导出）
+  if (crud.hasSelection) {
     exportSelectedCsv();
     return;
   }
   try {
     const q = new URLSearchParams();
-    appendSessionFilters(q);
+    // 导出与屏幕同口径：焦点模式只导该条，不导当前筛选全量
+    if (focusSessionId.value.trim()) q.set('sessionId', focusSessionId.value.trim());
+    else appendSessionFilters(q);
     const qs = q.toString();
-    await downloadAuthFile(AdminEndpoints.sessionsExport(qs), csvFileName('开门记录'));
-    ElMessage.success('已导出');
+    notifyExportResult(
+      await downloadAuthFile(AdminEndpoints.sessionsExport(qs), csvFileName('开门记录'))
+    );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
   }
@@ -937,13 +937,22 @@ async function maybeOpenFocusedSession(rows: SessionRow[]) {
   }
 }
 
+function clearFocusSession() {
+  focusSessionId.value = '';
+  syncRouteQuery();
+  void crud.load({ resetPage: true });
+}
+
 function search() {
+  // 手动查询 = 退出焦点定位，否则筛选条件被焦点模式吞掉、查了没反应
+  focusSessionId.value = '';
   syncRouteQuery();
   void crud.load({ resetPage: true });
 }
 
 function onStatusTab(name: string | number) {
   statusTab.value = String(name);
+  focusSessionId.value = '';
   syncRouteQuery();
   void crud.load({ resetPage: true });
 }

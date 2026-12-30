@@ -418,9 +418,8 @@ const crud = useCrudTable<Row>({
       q.set('overdueOnly', 'true');
     }
     return api.request<{ items: Row[]; total: number }>(AdminEndpoints.feedbackList(q), 'GET');
-  },
-  // 反馈编号本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按反馈编号 升/降序」切换）
-  sort: { prop: 'feedbackId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 // 导出统一并入 CrudTable 工具条（选中优先导出、文件命名由组件内置）

@@ -25,11 +25,12 @@ import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = join(ROOT, 'services', 'trade-service', 'src', 'main', 'java');
-const BASELINE = join(ROOT, 'scripts', 'tx-boundary-channel-call-baseline.json');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具走 evaluate(root)/checkBaseline(offenders, root)
+// 注入沙箱根，相对路径口径与真仓一致。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const srcDirOf = (root) => join(root, 'services', 'trade-service', 'src', 'main', 'java');
+const baselineOf = (root) => join(root, 'scripts', 'tx-boundary-channel-call-baseline.json');
 
 /** 等长空格覆盖注释和字符串字面量，避免注释里的示例/字面量里的 URL 触发假红。 */
 export function maskComments(src) {
@@ -378,14 +379,14 @@ export function selfCalls(body, knownMethods = null) {
 }
 
 /** 真实树扫描：返回 { offenders, txMethods, channelMethods, methodIndex }。 */
-export function evaluate() {
+export function evaluate(root = ROOT) {
   const offenders = [];
   const methodIndex = new Map();
   let txMethods = 0;
   let channelMethods = 0;
 
-  for (const file of walk(SRC)) {
-    const rel = relative(ROOT, file).replace(/\\/g, '/');
+  for (const file of walk(srcDirOf(root))) {
+    const rel = relative(root, file).replace(/\\/g, '/');
     const src = maskComments(readFileSync(file, 'utf8'));
     const bodies = allMethodBodies(src);
     const clientFields = clientFieldNames(src);
@@ -436,10 +437,11 @@ export function evaluate() {
 }
 
 /** 基线校验：条目必须仍对应一个真实命中的方法（R2 棘轮）。 */
-export function checkBaseline(offenders) {
+export function checkBaseline(offenders, root = ROOT) {
   const errors = [];
+  const BASELINE = baselineOf(root);
   if (!existsSync(BASELINE)) {
-    errors.push(`缺少基线文件 ${relative(ROOT, BASELINE)}：首次落地必须显式登记存量，不能静默放行`);
+    errors.push(`缺少基线文件 ${relative(root, BASELINE)}：首次落地必须显式登记存量，不能静默放行`);
     return errors;
   }
   let baseline;

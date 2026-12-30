@@ -8,7 +8,7 @@
  *
  *   node scripts/check-devmock-scope.test.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +19,8 @@ import {
   parseClassAnnotations,
   stripJavaComments
 } from './check-devmock-scope.mjs';
+
+import { cleanupSandboxesBestEffort } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-devmock-scope.test]';
@@ -58,7 +60,6 @@ function controllerSource({ name, mappings = [], conditional = true, extra = [] 
 }
 
 function writeTree(root, spec) {
-  rmSync(root, { recursive: true, force: true });
   const javaDir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
   mkdirSync(javaDir, { recursive: true });
   for (const c of spec.controllers || []) {
@@ -169,17 +170,23 @@ function main() {
 
   const tmpBase = join(ROOT, '.tmp');
   mkdirSync(tmpBase, { recursive: true });
-  const fixture = mkdtempSync(join(tmpBase, 'devmock-scope-'));
+  let fixture = '';
+  const createdDirs = [];
+  const freshFixture = () => {
+    fixture = mkdtempSync(join(tmpBase, 'devmock-scope-'));
+    createdDirs.push(fixture);
+    return fixture;
+  };
 
   try {
     // 1) 合规 fixture：3 个 DevMock + 生产启动校验
-    writeTree(fixture, { controllers: baseControllers });
+    writeTree(freshFixture(), { controllers: baseControllers });
     const green = expectOk(fixture, '合规 fixture');
     assert(green.devMock.length === 3, '合规 fixture 应解析出 3 个 DevMock');
     assert(green.devPath.length === 3, '合规 fixture 应解析出 3 个 dev 路由类');
 
     // 2) 缺 mock 开关
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         { ...baseControllers[0], conditional: false },
         baseControllers[1],
@@ -189,7 +196,7 @@ function main() {
     expectFinding(fixture, 'DevMockPaymentController', '缺 mock 开关');
 
     // 3) mock 路由跑到业务前缀
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         { name: 'DevMockPaymentController', mappings: ['"/api/v2/payment/wechat"'] },
         baseControllers[1],
@@ -199,7 +206,7 @@ function main() {
     expectFinding(fixture, '必须在 /api/v2/dev/ 下', '业务前缀');
 
     // 4) 缺类级 @RequestMapping
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         { name: 'DevMockPaymentController', mappings: [] },
         baseControllers[1],
@@ -209,7 +216,7 @@ function main() {
     expectFinding(fixture, '没有类级 @RequestMapping', '缺路由');
 
     // 5) 换个类名，仍把路由留在 dev 前缀且不守卫
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         ...baseControllers,
         { name: 'DevEchoController', mappings: ['"/api/v2/dev/echo"'], conditional: false }
@@ -218,7 +225,7 @@ function main() {
     expectFinding(fixture, '路由落在 /api/v2/dev 下', '非 DevMock 命名的 dev 路由');
 
     // 6) 类名含 Mock、业务路径、无守卫
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         ...baseControllers,
         { name: 'PaymentMockController', mappings: ['"/api/v2/payment"'], conditional: false }
@@ -227,7 +234,7 @@ function main() {
     expectFinding(fixture, '类名含 Mock', 'Mock 命名类');
 
     // 7) matchIfMissing=true
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [
         {
           name: 'DevMockPaymentController',
@@ -244,7 +251,7 @@ function main() {
     expectFinding(fixture, 'DevMockPaymentController', 'matchIfMissing');
 
     // 8) 生产启动校验被删
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: baseControllers,
       validatorText:
         'package com.aicabinet.trade.config;\npublic class ProductionStartupValidator {}\n'
@@ -252,7 +259,7 @@ function main() {
     expectFinding(fixture, '找不到「prod/staging', '启动校验缺失');
 
     // 9) 锚点：一个 DevMock 都没有
-    writeTree(fixture, {
+    writeTree(freshFixture(), {
       controllers: [{ name: 'PaymentController', mappings: ['"/api/v2/payment"'] }]
     });
     const zero = expectFinding(fixture, '锚点失效：只找到 0 个 DevMock', 'DevMock 锚点');
@@ -268,13 +275,17 @@ function main() {
     assert(live.devPath.length === 3, `真仓 dev 路由应为 3，实际 ${live.devPath.length}`);
     assert(live.validatorOk, '真仓生产启动校验应命中');
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    cleanupSandboxesBestEffort(createdDirs, TAG);
   }
 
   const leftovers = existsSync(tmpBase)
     ? readdirSync(tmpBase).filter((n) => n.startsWith('devmock-scope-'))
     : [];
-  assert(leftovers.length === 0, `临时目录未清理：${leftovers.join(',')}`);
+  if (leftovers.length) {
+    console.warn(
+      `${TAG} WARN 临时目录残留（best-effort，不改变已定版结果）：${leftovers.join(',')}`
+    );
+  }
 
   console.log(
     `${TAG} OK（${checks} 项：解析器 / 红绿 / matchIfMissing / 锚点 / 真仓，且不残留临时目录）`

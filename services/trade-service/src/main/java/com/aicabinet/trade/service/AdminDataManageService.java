@@ -453,6 +453,9 @@ public class AdminDataManageService {
             // 唯一写入口是仓库编辑接口（WarehouseService#applyOwnershipConfig）
             Map.entry("warehouse", Set.of(
                     "operation_mode", "merchant_id", "line_leader_user_id")),
+            // V665 工单来源决定商户可否取消与工作台待办口径：通用通道直改可伪造
+            // 商户申请/抹除来源，唯一写入口是建单接口（平台/商户），本列只读。
+            Map.entry("repair_ticket", Set.of("source")),
             Map.entry("merchant", Set.of("min_settle_amount_cents",
                     "exit_debt_cents", "exit_deposit_balance_cents", "exit_net_cents",
                     "exit_wallet_balance_cents", "exit_wallet_frozen_cents")));

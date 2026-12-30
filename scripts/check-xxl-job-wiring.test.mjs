@@ -5,7 +5,7 @@
  *   node scripts/check-xxl-job-wiring.test.mjs
  */
 import { writeFileSync, readFileSync } from 'node:fs';
-import { createSandbox, expectGreen, expectRed } from './lib/gate-sandbox.mjs';
+import { createSandbox, expectGreen, expectRed, runGateWithEnv } from './lib/gate-sandbox.mjs';
 
 const TAG = '[check-xxl-job-wiring.test]';
 const GATE_INPUTS = [
@@ -34,6 +34,17 @@ try {
   src = src.replace("'0 0/15 * * * ?'", "'0 0/15 1 * 1 ?'");
   writeFileSync(seed, src);
   await expectRed('check-xxl-job-wiring.mjs', sb.root, '接线不一致');
+  checks++;
+
+  // 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得把违规洗绿
+  const envR = await runGateWithEnv('check-xxl-job-wiring.mjs', sb.root, {
+    GATE_ROOT: sb.root + '/__decoy_missing__'
+  });
+  if (envR.status !== 1 || !(envR.stderr || '').includes('接线不一致')) {
+    throw new Error(
+      `旧 GATE_ROOT 不得改扫描根（应仍红并报接线不一致）：exit=${envR.status} ${envR.stderr || ''}`
+    );
+  }
   checks++;
 
   // 注入：头注释的 mysql 导入命令缺 --default-character-set=utf8mb4（P2-94）

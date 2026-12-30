@@ -89,6 +89,18 @@ assert(
   'CRLF 正例应绿（入口归一）'
 );
 assert(problemsInSources({}).length > 0, '缺源码必须红（fail-closed）');
+// 委托壳重载在实现重载之前：锚点须落带 amountCents 的实现，不得误判委托壳不落快照。
+assert(
+  problemsInSources({
+    ...GOOD,
+    service: GOOD.service.replace(
+      'public void start() {',
+      'public void start(String bizType) { start(bizType, null); }\n' +
+        '  public void start(String bizType, Long amountCents) {'
+    )
+  }).length === 0,
+  'start 委托壳 + 金额实现重载应绿（锚点落实现）'
+);
 
 const mutations = [
   [
@@ -147,6 +159,51 @@ const mutations = [
       )
     },
     /节点为空抛错/
+  ],
+  [
+    '死代码 helper 凑 encode 计数（子串假绿）',
+    {
+      ...GOOD,
+      service:
+        GOOD.service.replace(
+          'public void start() {\n    String definitionSnapshotJson = encodeDefinitionSnapshot(def, nodes);',
+          'public void start() {\n    String definitionSnapshotJson = deadHelper();'
+        ) +
+        '\nclass DeadHelper { String deadHelper() { return encodeDefinitionSnapshot(def, nodes); } }\n'
+    },
+    /start 方法体内未 encode/
+  ],
+  [
+    'legacyInFlight 判定了不 throw（2026-12-30 语义补）',
+    {
+      ...GOOD,
+      service: GOOD.service.replace(
+        'if (legacyInFlight > 0) {\n      throw new RuntimeException();\n    }',
+        'if (legacyInFlight > 0) {\n      System.out.println(legacyInFlight);\n    }'
+      )
+    },
+    /无 throw/
+  ],
+  [
+    'snapshotOf 解码后 return null 不回传',
+    {
+      ...GOOD,
+      service: GOOD.service.replace('    return snapshot;\n  }', '    return null;\n  }')
+    },
+    /未 return snapshot/
+  ],
+  [
+    'nodesForInstance 无条件先 return 现行节点（快照分支死代码）',
+    {
+      ...GOOD,
+      service: GOOD.service.replace(
+        'DefinitionSnapshot snapshot = snapshotOf(instance);\n    if (snapshot == null) {',
+        'DefinitionSnapshot snapshot = snapshotOf(instance);\n' +
+          '    if (snapshot != null) { return nodeRepository.findByDefIdOrderBySeqAsc(instance.getDefId()); }\n' +
+          '    if (snapshot == null) {'
+      )
+    },
+    /无条件先 return 现行节点/
   ]
 ];
 for (const [name, mutated, expect] of mutations) {

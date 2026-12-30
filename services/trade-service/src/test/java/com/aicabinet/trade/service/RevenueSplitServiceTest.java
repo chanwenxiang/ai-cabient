@@ -152,7 +152,7 @@ class RevenueSplitServiceTest {
 
         verify(merchantWalletService).debitIfAbsentGuarded(
                 eq("M-1"), eq(540L), eq("SPLIT_PARTIAL_REVERSE"),
-                eq("SPLIT_PARTIAL_REV"), eq("SPLIT-1:g360"), contains("O-1"));
+                eq("SPLIT_PARTIAL_REV"), eq("SPLIT-1:g360:a1"), contains("O-1"));
         verify(splitRepository).save(argThat(s -> s.getMerchantCents() == 360L && s.getGrossCents() == 400L));
     }
 
@@ -665,7 +665,7 @@ class RevenueSplitServiceTest {
 
         verify(merchantWalletService).creditIfAbsent(
                 eq("M-1"), eq(540L), eq("SPLIT_PARTIAL_CREDIT"),
-                eq("SPLIT_PARTIAL"), eq("SPLIT-6:g900"), contains("O-6"));
+                eq("SPLIT_PARTIAL"), eq("SPLIT-6:g900:a1"), contains("O-6"));
     }
 
     @Test
@@ -695,7 +695,8 @@ class RevenueSplitServiceTest {
         // AU-141：finalize 事务内不再同步提交微信回退——落一条待确认腿 + 30s 补偿任务异步提交
         verify(profitSharingService, never()).returnMerchantShare(any(), any(), anyLong(), anyString(), anyString());
         // R20-9：不再断言 split 单值列被覆盖，改钉「按腿写入」的入参。
-        verify(returnLegService).recordOutcome(eq(split), eq("PSR" + split.getSplitId() + ":g360"),
+        // 幂等键含 adjustment_seq（首轮 a1）：份额来回调整时第二轮不与第一轮撞键。
+        verify(returnLegService).recordOutcome(eq(split), eq("PSR" + split.getSplitId() + ":g360:a1"),
                 eq(540L), eq(ReturnSubmitOutcome.PROCESSING), anyString());
         verify(splitRepository).save(argThat(s ->
                 s.getMerchantCents() == 360L
@@ -730,7 +731,7 @@ class RevenueSplitServiceTest {
 
         verify(profitSharingService, never()).returnMerchantShare(any(), any(), anyLong(), anyString(), anyString());
         verify(profitSharingAlertService, never()).sendReturnSubmitFailed(any(), anyString(), anyLong(), anyString());
-        verify(returnLegService).recordOutcome(eq(split), eq("PSR" + split.getSplitId() + ":g360"),
+        verify(returnLegService).recordOutcome(eq(split), eq("PSR" + split.getSplitId() + ":g360:a1"),
                 eq(540L), eq(ReturnSubmitOutcome.PROCESSING), anyString());
         verify(returnCompensationService).scheduleReturnRetry(eq(split), anyList(), eq(30));
     }
@@ -1066,7 +1067,7 @@ class RevenueSplitServiceTest {
 
         verify(merchantWalletService).debitIfAbsentGuarded(
                 eq("M-1"), eq(630L), eq("SPLIT_PARTIAL_REVERSE"),
-                eq("SPLIT_PARTIAL_REV"), eq("SPLIT-AU182A:g270"), contains("O-AU182A"));
+                eq("SPLIT_PARTIAL_REV"), eq("SPLIT-AU182A:g270:a1"), contains("O-AU182A"));
         verify(splitRepository).save(argThat(s ->
                 s.getGrossCents() == 300L && s.getMerchantCents() == 270L && s.getPlatformCents() == 30L));
     }
@@ -1141,7 +1142,7 @@ class RevenueSplitServiceTest {
 
         verify(merchantWalletService).creditIfAbsent(
                 eq("M-1"), eq(450L), eq("SPLIT_PARTIAL_CREDIT"),
-                eq("SPLIT_PARTIAL"), eq("SPLIT-AU182C:g1350"), contains("O-AU182C"));
+                eq("SPLIT_PARTIAL"), eq("SPLIT-AU182C:g1350:a1"), contains("O-AU182C"));
         verify(splitRepository).save(argThat(s -> s.getGrossCents() == 1500L && s.getMerchantCents() == 1350L));
     }
     /** MA-289：状态机的可预期冲突必须是 409，不能被锁封装包成 500「服务器错误」。 */
@@ -1186,5 +1187,13 @@ class RevenueSplitServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals(
                 org.springframework.transaction.annotation.Propagation.REQUIRES_NEW, raceTx.propagation(),
                 "DKE 兜底重查必须新事务：PG 同事务撞唯一键后已 aborted，原事务重查必 25P02");
+    }
+
+    @Test
+    void clampRateBps_boundsHistoricalSnapshot() {
+        org.junit.jupiter.api.Assertions.assertEquals(0, RevenueSplitService.clampRateBps(-500));
+        org.junit.jupiter.api.Assertions.assertEquals(600, RevenueSplitService.clampRateBps(600));
+        org.junit.jupiter.api.Assertions.assertEquals(10_000,
+                RevenueSplitService.clampRateBps(99_999));
     }
 }

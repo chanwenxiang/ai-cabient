@@ -84,12 +84,27 @@ export function notificationReliabilityProblems(src) {
     problems.push('outbox dispatchRow 方法缺失，锁内重读判据无法验证');
   } else if (
     !dispatchBody.includes('outboxRepository.findById(id)') ||
-    !(
-      dispatchBody.includes('isDispatchable(current.getStatus())') ||
-      dispatchBody.includes('"SENT".equals(current.getStatus())')
-    )
+    !dispatchBody.includes('isDispatchable(current.getStatus())')
   ) {
-    problems.push('outbox 拿锁后未重读状态：并发回调可能双发');
+    // 2026-12-30 收紧：旧判据接受 SENT-only 备选（只挡 SENT、放过 DEAD/CLOSED
+    // 重放——消息关闭停 outbox 后 CLOSED 行会被重新投递）。锁内必须走
+    // isDispatchable 全终态吸收判据，不接受只判单个终态的写法。
+    problems.push('outbox 拿锁后未重读并以 isDispatchable 判终态：SENT/DEAD/CLOSED 可能被重放双发');
+  }
+  // isDispatchable 定义本身：仅 PENDING/FAILED 可投递，终态一律吸收。
+  // 定义里混入任一终态 = 该终态可被重放（锁内判据再对也白搭）。
+  const dispatchableBody = methodBody(outbox, 'boolean isDispatchable(');
+  if (dispatchableBody === null) {
+    problems.push('outbox isDispatchable 定义缺失，终态吸收判据无法验证');
+  } else {
+    if (!dispatchableBody.includes('"PENDING"') || !dispatchableBody.includes('"FAILED"')) {
+      problems.push('isDispatchable 未同时放行 PENDING/FAILED：待投递行会被误吸收');
+    }
+    for (const terminal of ['SENT', 'DEAD', 'CLOSED']) {
+      if (dispatchableBody.includes(`"${terminal}"`)) {
+        problems.push(`isDispatchable 放行终态 ${terminal}：终态行可被重放`);
+      }
+    }
   }
   if (
     !migration.includes('uk_notification_log_inapp_semantic') ||

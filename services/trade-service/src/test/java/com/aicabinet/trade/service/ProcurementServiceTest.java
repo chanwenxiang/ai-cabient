@@ -46,6 +46,7 @@ class ProcurementServiceTest {
     @Mock private DistributedLockService distributedLockService;
     @Mock private ApprovalWorkflowService approvalWorkflowService;
     @Mock private AdminAuditService auditService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private ProcurementService service;
 
@@ -57,17 +58,33 @@ class ProcurementServiceTest {
                 warehouseService, purchaseReceiveAllocationMapper, supplierPayableService, distributedLockService,
                 approvalWorkflowService, auditService, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
+        // 中危21 仓数据范围：未装配时收货/取消写入口 fail-closed 503，手工构造须显式注入
+        service.setMerchantScopeService(merchantScopeService);
         org.mockito.Mockito.lenient()
                 .when(skuCatalogRepository.existsById(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(true);
-        // 第10轮批次3：运营建单同卫星路径走服务端 SKU 快照，默认目录价 120/件装 1
-        com.aicabinet.trade.domain.SkuCatalog defaultSku = new com.aicabinet.trade.domain.SkuCatalog();
-        defaultSku.setSkuId("SKU-A");
-        defaultSku.setPurchaseCostCents(120);
-        defaultSku.setPackQty(1);
+        // 第10轮批次3：运营建单同卫星路径走服务端 SKU 快照，默认目录价 120/件装 1。
+        // fillSatelliteLineCosts 已改批量 findBySkuIds（按 skuId 建 map），
+        // 默认答复须按请求 id 逐个回行，否则 map 查不到即 400「未维护采购价」。
         org.mockito.Mockito.lenient()
-                .when(skuCatalogRepository.findById(org.mockito.ArgumentMatchers.anyString()))
-                .thenReturn(java.util.Optional.of(defaultSku));
+                .when(skuCatalogRepository.findBySkuIds(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> {
+                    java.util.Collection<String> ids = inv.getArgument(0);
+                    // 个别用例会以 when(...findBySkuIds(any())) 重桩本方法：重桩调用本身
+                    // 先命中本默认答复且 any() 实参为 null，须与 mapper 默认实现同口径
+                    // 回空集合，否则 ids.stream() NPE 把重桩用例打红（2026-12-30 实跑 3 例）。
+                    if (ids == null || ids.isEmpty()) {
+                        return List.of();
+                    }
+                    return ids.stream().map(id -> {
+                        com.aicabinet.trade.domain.SkuCatalog sku =
+                                new com.aicabinet.trade.domain.SkuCatalog();
+                        sku.setSkuId(id);
+                        sku.setPurchaseCostCents(120);
+                        sku.setPackQty(1);
+                        return sku;
+                    }).toList();
+                });
         org.mockito.Mockito.lenient()
                 .when(distributedLockService.tryLock(
                         org.mockito.ArgumentMatchers.anyString(),
@@ -219,7 +236,7 @@ class ProcurementServiceTest {
         com.aicabinet.trade.domain.SkuCatalog sku = new com.aicabinet.trade.domain.SkuCatalog();
         sku.setSkuId("SKU-A");
         sku.setPurchaseCostCents(120);
-        when(skuCatalogRepository.findById("SKU-A")).thenReturn(java.util.Optional.of(sku));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku));
 
         var dto = service.createSatellitePurchaseOrder(40L, new com.aicabinet.common.dto.CreatePurchaseOrderRequest(
                 "SUP-1", null, null, null, List.of(lineDto("SKU-A", null, null, 8))));
@@ -302,6 +319,61 @@ class ProcurementServiceTest {
         assertEquals("财务审批", orders.get(0).approvalCurrentNodeName());
         assertEquals(List.of("张三"), orders.get(0).approvalPendingAssigneeNames());
         assertEquals(Boolean.TRUE, orders.get(0).approvalSelfSubmitted());
+    }
+
+    @Test
+    void listSatellitePurchaseOrders_mergesAllManagedWarehouses() {
+        // 负责人管多仓时，第二仓的待收货单也要在商户端可见（此前只认第一仓，
+        // 第二仓单无收货入口）。
+        com.aicabinet.trade.domain.Warehouse first = new com.aicabinet.trade.domain.Warehouse();
+        first.setWarehouseId("WH-A");
+        first.setStatus("ACTIVE");
+        com.aicabinet.trade.domain.Warehouse second = new com.aicabinet.trade.domain.Warehouse();
+        second.setWarehouseId("WH-B");
+        second.setStatus("ACTIVE");
+        when(warehouseRepository.findActiveByManagerUserId(40L))
+                .thenReturn(List.of(first, second));
+        PurchaseOrder inB = new PurchaseOrder();
+        inB.setPurchaseOrderId(9L);
+        inB.setSupplierId("SUP-1");
+        inB.setWarehouseId("WH-B");
+        inB.setStatus("CREATED");
+        inB.setCreatedAt(java.time.Instant.now());
+        var pageA = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<PurchaseOrder>(1, 50);
+        pageA.setRecords(List.of());
+        var pageB = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<PurchaseOrder>(1, 50);
+        pageB.setRecords(List.of(inB));
+        when(purchaseOrderRepository.searchPage(null, "WH-A", false, false, 0, 50)).thenReturn(pageA);
+        when(purchaseOrderRepository.searchPage(null, "WH-B", false, false, 0, 50)).thenReturn(pageB);
+        when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(9L))
+                .thenReturn(List.of());
+        when(approvalWorkflowService.pendingViewsForBiz(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq(List.of()),
+                org.mockito.ArgumentMatchers.eq(40L)))
+                .thenReturn(java.util.Map.of());
+
+        var orders = service.listSatellitePurchaseOrders(40L);
+
+        assertEquals(1, orders.size());
+        assertEquals(9L, orders.get(0).purchaseOrderId());
+        assertEquals("WH-B", orders.get(0).warehouseId());
+    }
+
+    @Test
+    void receiveSatellitePurchaseOrder_pendingApproval_rejectedNotReceivable() {
+        com.aicabinet.trade.domain.Warehouse mine = new com.aicabinet.trade.domain.Warehouse();
+        mine.setWarehouseId("WH-MINE");
+        mine.setStatus("ACTIVE");
+        when(warehouseRepository.findActiveByManagerUserId(40L)).thenReturn(List.of(mine));
+        PurchaseOrder order = new PurchaseOrder();
+        order.setPurchaseOrderId(9L);
+        order.setWarehouseId("WH-MINE");
+        order.setStatus("PENDING_APPROVAL");
+        when(purchaseOrderRepository.findByIdForUpdate(9L)).thenReturn(java.util.Optional.of(order));
+
+        assertThrows(ResponseStatusException.class, () -> service.receiveSatellitePurchaseOrder(
+                40L, 9L, new com.aicabinet.common.dto.ReceivePurchaseOrderRequest(List.of(), null, null)));
     }
 
     /**
@@ -418,7 +490,6 @@ class ProcurementServiceTest {
         sku.setStatus("ACTIVE");
         sku.setPackQty(24);
         sku.setPurchaseCostCents(4800);
-        when(skuCatalogRepository.findById("SKU-A")).thenReturn(java.util.Optional.of(sku));
         when(skuCatalogRepository.findAllByOrderBySkuIdAsc()).thenReturn(List.of(sku));
         when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku));
 
@@ -596,6 +667,8 @@ class ProcurementServiceTest {
         order.setSupplierId("SUP-1");
         order.setWarehouseId("WH-1");
         order.setStatus("CREATED");
+        // 收货先读快照过仓范围再抢单锁
+        when(purchaseOrderRepository.findById(1L)).thenReturn(java.util.Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(order));
         when(warehouseRepository.findById("WH-1"))
                 .thenReturn(java.util.Optional.of(managedWarehouse("WH-1")));
@@ -627,6 +700,7 @@ class ProcurementServiceTest {
         order.setSupplierId("SUP-1");
         order.setWarehouseId("WH-1");
         order.setStatus("CREATED");
+        when(purchaseOrderRepository.findById(1L)).thenReturn(java.util.Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(order));
         when(warehouseRepository.findById("WH-1"))
                 .thenReturn(java.util.Optional.of(managedWarehouse("WH-1")));
@@ -666,6 +740,7 @@ class ProcurementServiceTest {
         order.setSupplierId("SUP-1");
         order.setWarehouseId("WH-1");
         order.setStatus("CREATED");
+        when(purchaseOrderRepository.findById(1L)).thenReturn(java.util.Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(order));
         when(warehouseRepository.findById("WH-1"))
                 .thenReturn(java.util.Optional.of(managedWarehouse("WH-1")));

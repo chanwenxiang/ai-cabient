@@ -93,15 +93,9 @@
                 size="small"
                 style="margin-right: 6px"
               >
-                {{ row.channel === 'MINI_PROGRAM' ? '小程序' : '柜机屏' }}
+                {{ channelLabel(row.channel) }}
               </el-tag>
-              {{
-                row.deviceScope === 'SPECIFIC'
-                  ? `${(row.deviceIds || []).length} 台定向`
-                  : row.channel === 'MINI_PROGRAM'
-                    ? '全部场景'
-                    : '全部设备'
-              }}
+              {{ scopeLabel(row) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -309,9 +303,8 @@ const crud = useCrudTable<AdCampaignDto>({
     // 状态是中文标签时（如「投放中」）翻成值再作为 status 参数，保持原有「按标签搜」的可用性。
     const kw = keyword.value.trim();
     if (kw) {
-      const byLabel = dictOptions('ad_campaign_status').find(
-        (o) => o.label === kw || o.label.includes(kw)
-      );
+      // 只认完整标签：此前 label.includes(kw) 让「投」这类名称关键词被翻译成状态过滤吞掉
+      const byLabel = dictOptions('ad_campaign_status').find((o) => o.label === kw);
       // 状态标签只传 status：此前 q=投放中 与 status=RUNNING 同时传、后端 AND，
       // 名称不含「投放中」就一条都搜不到
       if (byLabel) qs.set('status', byLabel.value);
@@ -322,9 +315,8 @@ const crud = useCrudTable<AdCampaignDto>({
       'GET'
     );
     return { items: data.items || [], total: Number(data.total) || 0 };
-  },
-  // 投放 ID 本地排序（替代原 useIdColumnSort 表头排序，改由壳内「按 ID 升/降序」切换）
-  sort: { prop: 'campaignId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const csvOptions: CrudCsvOptions = {
@@ -336,12 +328,8 @@ const csvOptions: CrudCsvOptions = {
       r.campaignId,
       r.name,
       statusLabel(r.status),
-      r.channel === 'MINI_PROGRAM' ? '小程序' : '柜机屏',
-      r.deviceScope === 'SPECIFIC'
-        ? `${(r.deviceIds || []).length} 台定向`
-        : r.channel === 'MINI_PROGRAM'
-          ? '全部场景'
-          : '全部设备',
+      channelLabel(r.channel),
+      scopeLabel(r),
       (r.assetIds || []).length,
       r.impressionCount ?? '',
       r.completeCount ?? '',
@@ -602,6 +590,21 @@ async function removeCampaign(row: AdCampaignDto) {
   }
 }
 
+function channelLabel(channel?: string) {
+  return channel === 'MINI_PROGRAM'
+    ? '小程序'
+    : channel === 'CABINET_SCREEN'
+      ? '柜机屏'
+      : channel
+        ? `未知渠道（${channel}）`
+        : '未知渠道';
+}
+function scopeLabel(row: AdCampaignDto) {
+  if (row.deviceScope === 'SPECIFIC') return `${(row.deviceIds || []).length} 台定向`;
+  if (row.deviceScope !== 'ALL')
+    return row.deviceScope ? `未知范围（${row.deviceScope}）` : '未知范围';
+  return row.channel === 'MINI_PROGRAM' ? '全部场景' : '全部设备';
+}
 function statusLabel(s: string) {
   return displayLabel('ad_campaign_status', s, '未知');
 }

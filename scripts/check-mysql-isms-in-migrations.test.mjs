@@ -311,7 +311,40 @@ expect(
     `DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'g8') THEN\n    RAISE NOTICE 'x';\n  END IF;\nEND $$;\n`
   )
 );
+// G8b：PL/pgSQL 语句形 IF (SELECT …) <> 7 THEN（V670:101 实证误报形态）⇒ 绿
+// 顶层逗号为 0（IN 列表逗号在嵌套层），不是 MySQL 三元函数
+expect(
+  'PG：IF (SELECT count(*) …) <> 7 THEN 语句形',
+  false,
+  await inMigration(
+    `DO $$ BEGIN\n  IF (SELECT count(*) FROM ops_permission WHERE perm_code IN ('a','b')) <> 7 THEN\n    RAISE EXCEPTION 'x';\n  END IF;\nEND $$;\n`
+  )
+);
+// G8c：PL/pgSQL IF (x > 0) THEN ⇒ 绿
+expect(
+  'PG：IF (x > 0) THEN 语句形',
+  false,
+  await inMigration(
+    `DO $$ DECLARE x int := 1; BEGIN\n  IF (x > 0) THEN\n    RAISE NOTICE 'x';\n  END IF;\nEND $$;\n`
+  )
+);
+// G8d：IF NOT EXISTS (…) 明确再钉 ⇒ 绿
+expect(
+  'PG：IF NOT EXISTS (…) THEN',
+  false,
+  await inMigration(
+    `DO $$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'g8d') THEN\n    RAISE NOTICE 'x';\n  END IF;\nEND $$;\n`
+  )
+);
+// G8e：真 MySQL 三元 IF(a>b,1,0) 仍红（判据收窄不放宽）
+expect(
+  'MySQL：SELECT IF(a>b,1,0) 三元函数',
+  true,
+  await inMigration(`SELECT IF(a > b, 1, 0) FROM t12;\n`),
+  /MySQL 的 IF\(\) 函数/
+);
 // G9：regexp_replace / ~* 是 PG 的正则写法 ⇒ 绿（判据 \bREGEXP\b 不许误伤）
+
 expect(
   'PG：regexp_replace / ~*',
   false,
@@ -345,4 +378,4 @@ if (failures.length) {
   for (const f of failures) console.error(`- ${f}`);
   process.exit(1);
 }
-console.log(`\n${TAG} OK（28 个用例方向全对，且不残留临时文件）`);
+console.log(`\n${TAG} OK（32 个用例方向全对，且不残留临时文件）`);

@@ -58,8 +58,13 @@ export function payChannelOptions(
   ];
   // 双向过滤：微信端不出现支付宝渠道，支付宝端不出现微信支付分（避免给「扣不动款」的选项）。
   if (acc.payscoreEnabled && platform !== 'alipay') {
-    // 品牌词转义：本文件进支付宝包，字面量会被泄漏门禁/机审扫到（运行时文案不变）
-    opts.push({ key: 'WECHAT', label: '\u5fae\u4fe1免密' });
+    // 条件编译真排除：竞品品牌文案只进非支付宝产物（转义字面量已被泄漏门禁解码判红）；
+    // 支付宝端本分支已被 platform 守卫排除，中性兜底不冒充品牌。
+    let wechatLabel = '免密支付';
+    // #ifndef MP-ALIPAY
+    wechatLabel = '微信免密';
+    // #endif
+    opts.push({ key: 'WECHAT', label: wechatLabel });
   }
   if (acc.alipayAgreementEnabled && platform !== 'weixin') {
     opts.push({ key: 'ALIPAY', label: '支付宝免密' });

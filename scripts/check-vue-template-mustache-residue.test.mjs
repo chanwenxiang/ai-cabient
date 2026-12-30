@@ -108,7 +108,25 @@ assert(
   '默认锚点下单文件必须红（防扫描面缩水假绿）'
 );
 
-// 6) 真实仓面：三端 .vue + 支付宝壳 .axml 当前零残留且锚点达标
+// 5b) 语义补（2026-12-30）：v-pre 不得泄漏到兄弟节点、嵌套 template 内残留、注释未闭合
+assert(
+  vueProblems('<view v-pre>{{ literal }}</view><view>尾巴 }}</view>').some((p) =>
+    /孤立 \}\}/.test(p)
+  ),
+  'v-pre 兄弟节点残留必须红'
+);
+assert(
+  vueProblems('<template v-if="ok"><view>尾巴 }}</view></template>').some((p) =>
+    /孤立 \}\}/.test(p)
+  ),
+  '嵌套 template 内残留必须红'
+);
+assert(
+  vueProblems('<!-- 未闭合注释 <view>{{ a }}</view>').some((p) => /注释未闭合/.test(p)),
+  'HTML 注释未闭合必须红'
+);
+
+// 6) 真实仓面：三端 .vue 当前零残留且锚点达标
 function walk(dir, ext, out = []) {
   for (const name of readdirSync(dir).sort()) {
     const full = join(dir, name);

@@ -1055,6 +1055,8 @@ export interface OpsWorkbench {
   devicesOnSale?: number;
   devicesSalesLocked?: number;
   pendingUnpaidOrders?: number;
+  /** 待处理商户维修申请数；null = 无维修工单查看权限未统计，勿当 0 */
+  pendingMerchantRepairRequests?: number | null;
   actionItems?: Array<{
     type: string;
     severity?: string;
@@ -1150,6 +1152,8 @@ export interface DeviceFaultReportRequest {
   description?: string;
   /** C-12：结构化联系电话（与 description 分离，便于脱敏与查询）。 */
   contactPhone?: string;
+  /** V672 幂等键：同键同载荷回放原单 */
+  idempotencyKey?: string;
 }
 
 export interface SubmitFeedbackRequest {
@@ -1267,6 +1271,13 @@ export interface DisputeTicketDto {
   consumerReviewDetail?: string;
   /** 后端派生：识别参考 vs 实扣差额说明 */
   amountDiffNote?: string;
+  /**
+   * 消费者撤回口径（仅 OPEN 有值）：true=已付清撤回不动钱；false=未付清撤回按确认账单扣款；
+   * null/缺失=当前不可自助撤回，前端不展示撤回入口。
+   */
+  billPaid?: boolean | null;
+  /** 未付撤回将扣金额（分）；已付为 0。实扣可因会员/优惠抵扣更低，以账单为准。 */
+  withdrawChargeAmountCents?: number | null;
 }
 
 export interface SessionCartRequest {

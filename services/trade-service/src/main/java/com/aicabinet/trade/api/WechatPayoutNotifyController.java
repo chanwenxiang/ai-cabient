@@ -2,6 +2,7 @@ package com.aicabinet.trade.api;
 
 import com.aicabinet.trade.payment.WeChatPayNotifyService;
 import com.aicabinet.trade.service.AdminAuditService;
+import com.aicabinet.trade.service.LineWithdrawService;
 import com.aicabinet.trade.service.MerchantWithdrawService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
@@ -39,13 +40,16 @@ public class WechatPayoutNotifyController {
     private final WeChatPayNotifyService notifyService;
     private final AdminAuditService auditService;
     private final MerchantWithdrawService merchantWithdrawService;
+    private final LineWithdrawService lineWithdrawService;
 
     public WechatPayoutNotifyController(WeChatPayNotifyService notifyService,
                                         AdminAuditService auditService,
-                                        MerchantWithdrawService merchantWithdrawService) {
+                                        MerchantWithdrawService merchantWithdrawService,
+                                        LineWithdrawService lineWithdrawService) {
         this.notifyService = notifyService;
         this.auditService = auditService;
         this.merchantWithdrawService = merchantWithdrawService;
+        this.lineWithdrawService = lineWithdrawService;
     }
 
     /** 免确认授权结果通知：授权单长期有效，是「用户同意我们代打款」的唯一凭证 ⇒ 必须留痕。 */
@@ -94,14 +98,25 @@ public class WechatPayoutNotifyController {
             @RequestHeader(value = "Wechatpay-Serial", required = false) String serial,
             @RequestHeader(value = "Wechatpay-Public-Key-Id", required = false) String publicKeyId) {
         String keyId = serial == null || serial.isBlank() ? publicKeyId : serial;
-        JsonNode data = notifyService.parseAndVerify(body, timestamp, nonce, signature, keyId);
+        // 出款回调 mchid 必须存在且匹配，缺失不放行。
+        JsonNode data = notifyService.parseAndVerify(body, timestamp, nonce, signature, keyId, true);
         String outBillNo = data.path("out_bill_no").asText(null);
         String state = data.path("state").asText(null);
         String transferBillNo = data.path("transfer_bill_no").asText(null);
+        Long transferAmountCents = data.hasNonNull("transfer_amount")
+                ? data.path("transfer_amount").asLong() : null;
+        String openid = data.path("openid").asText(null);
         log.info("wechat transfer notify: outBillNo={}, state={}, transferBillNo={}",
                 outBillNo, state, transferBillNo);
         try {
-            merchantWithdrawService.handleTransferNotify(outBillNo, state, transferBillNo);
+            // 线长单幂等键 LW 前缀、商户单 MW 前缀：按前缀路由，互不串单。
+            if (outBillNo != null && outBillNo.startsWith("LW")) {
+                lineWithdrawService.handleTransferNotify(outBillNo, state, transferBillNo,
+                        transferAmountCents, openid);
+            } else {
+                merchantWithdrawService.handleTransferNotify(outBillNo, state, transferBillNo,
+                        transferAmountCents, openid);
+            }
         } catch (RuntimeException e) {
             // 🔴 验签阶段已消耗 nonce；落账/查库失败如果不归还，微信的重投会被判「重放」而丢弃
             //    ⇒ 这笔到账永远补不上（只能靠定时查单兜，且商户侧一直是待确认）。

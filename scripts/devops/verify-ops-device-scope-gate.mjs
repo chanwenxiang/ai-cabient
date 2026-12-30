@@ -14,6 +14,9 @@
  *   S6 新增运营端点：deviceId 走 @RequestParam 且不校验   → 红（R4）
  *
  * 零残留：全程只写 os.tmpdir() 沙箱；真实仓三个源文件 md5 前后断言一致。
+ * 2026-12-30 gate-root-env-ban：沙箱按仓内相对结构整树复制 java 源码与
+ * 基线，门禁本体复制进沙箱 scripts/ 后 spawn 副本；不用环境变量改扫描根，
+ * 扫描面下限锚点在沙箱内同样真跑（整树复制使计数与真仓同口径）。
  * 沙箱清理失败只告警（Windows safe-delete 垫片会拦批量删，不能让它把夹具判成假红）。
  */
 import { spawnSync } from 'node:child_process';
@@ -80,13 +83,11 @@ copyTree('services/trade-service/src/main/java');
 // 不复制过来会让「请求体形态」在沙箱里恒无候选（S9/S10 会验出一片假绿）。
 copyTree('services/common/common-core/src/main/java');
 writeFileSync(put(REL_BASELINE), readFileSync(join(ROOT, REL_BASELINE)));
+writeFileSync(put(REL_GATE), readFileSync(join(ROOT, REL_GATE)));
 
-const gatePath = join(ROOT, REL_GATE);
+const gatePath = join(sandbox, REL_GATE);
 const runGate = () => {
-  const r = spawnSync(process.execPath, [gatePath], {
-    encoding: 'utf8',
-    env: { ...process.env, GATE_ROOT: sandbox, GATE_SKIP_SANITY: '1' }
-  });
+  const r = spawnSync(process.execPath, [gatePath], { encoding: 'utf8' });
   return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
 };
 
@@ -303,6 +304,31 @@ step('S10', '把报损的设备侧范围闸退回（N-06 回退）→ R5 红', (
   );
   return 'R5 命中（N-06 回退）';
 });
+
+step(
+  'S11',
+  '2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT/GATE_SKIP_SANITY 不得改根/跳锚洗白',
+  () => {
+    const r = spawnSync(process.execPath, [gatePath], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GATE_ROOT: join(sandbox, '__decoy_missing__'),
+        GATE_SKIP_SANITY: '1'
+      }
+    });
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    assert(
+      r.status === 1,
+      `旧 env 改根/跳锚不得洗白（期望 exit 1，实得 ${r.status}）：${out.trim()}`
+    );
+    assert(
+      /OpsReplenishmentController#writeOff/.test(out),
+      `旧 env 下仍须命中 R5 判据：${out.trim()}`
+    );
+    return 'R5 命中（旧 env 无效）';
+  }
+);
 
 // ── 零残留 ──
 const after = watched.map(md5);

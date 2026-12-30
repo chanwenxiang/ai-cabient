@@ -176,7 +176,12 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
     let listener:
       | ((event: { resolve: (value: { event: string; buttonId?: string }) => void }) => void)
       | undefined;
-    g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+    // 落盘须真存：persistPrivacyConsent 写后回读校验，get 恒 '' 的桩会让 accept 返回 false
+    const store = new Map<string, string>();
+    g.uni = {
+      getStorageSync: (k: string) => store.get(k) ?? '',
+      setStorageSync: (k: string, v: string) => store.set(k, v)
+    };
     g.my = {
       getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
         o.success?.({ needAuthorization: true }),
@@ -193,6 +198,7 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
     listener?.({ resolve: (v) => resolved.push(`b|${v.event}|${v.buttonId}`) });
     await expect(mod.acceptPrivacyConsent()).resolves.toBe(true);
     expect(resolved).toEqual(['a|agree|privacy-accept', 'b|agree|privacy-accept']);
+    expect(store.get('aicabinet_privacy_consent_v1')).toBe('1');
   });
 
   it('拒绝后新触发的隐私事件立即 disagree，不排队挂死', async () => {
@@ -212,6 +218,83 @@ describe('privacy-consent mp 门禁（官方 getPrivacySetting）', () => {
     const resolved: string[] = [];
     listener?.({ resolve: (v) => resolved.push(v.event) });
     expect(resolved).toEqual(['disagree']);
+  });
+
+  it('官方同意按钮确认：放行挂起事件并落本地标记，不再 require 二次模拟', async () => {
+    const mod = await freshPrivacyModule();
+    let listener:
+      | ((event: { resolve: (value: { event: string; buttonId?: string }) => void }) => void)
+      | undefined;
+    const store = new Map<string, string>();
+    g.uni = {
+      getStorageSync: (k: string) => store.get(k) ?? '',
+      setStorageSync: (k: string, v: string) => store.set(k, v)
+    };
+    const requirePrivacyAuthorize = vi.fn();
+    g.my = {
+      getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+        o.success?.({ needAuthorization: true }),
+      onNeedPrivacyAuthorization: (cb: typeof listener) => {
+        listener = cb;
+        return { off: vi.fn() };
+      },
+      requirePrivacyAuthorize
+    };
+    expect(mod.installAlipayPrivacyListener()).toBe(true);
+    const resolved: string[] = [];
+    listener?.({ resolve: (v) => resolved.push(`${v.event}|${v.buttonId}`) });
+    expect(mod.confirmPrivacyConsentFromAgreeButton()).toBe(true);
+    expect(resolved).toEqual(['agree|privacy-accept']);
+    expect(store.get('aicabinet_privacy_consent_v1')).toBe('1');
+    expect(requirePrivacyAuthorize).not.toHaveBeenCalled();
+  });
+
+  it('本地落盘抛错时 confirm 返回 false 不抛，accept 返回 false 不抛', async () => {
+    const mod = await freshPrivacyModule();
+    g.window = undefined;
+    g.my = undefined;
+    g.wx = undefined;
+    g.uni = {
+      getStorageSync: () => '',
+      setStorageSync: () => {
+        throw new Error('storage full');
+      }
+    };
+    expect(mod.confirmPrivacyConsentFromAgreeButton()).toBe(false);
+    await expect(mod.acceptPrivacyConsent()).resolves.toBe(false);
+  });
+
+  it('requirePrivacyAuthorize 无回调时 8s 超时返回 false（不再 60s 无反馈）', async () => {
+    const mod = await freshPrivacyModule();
+    vi.useFakeTimers();
+    try {
+      g.window = undefined;
+      g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+      g.my = {
+        getPrivacySetting: (o: { success?: (res: { needAuthorization: boolean }) => void }) =>
+          o.success?.({ needAuthorization: true }),
+        onNeedPrivacyAuthorization: () => ({ off: vi.fn() }),
+        requirePrivacyAuthorize: () => {}
+      };
+      const pending = mod.acceptPrivacyConsent();
+      await vi.advanceTimersByTimeAsync(mod.PRIVACY_AUTHORIZE_TIMEOUT_MS);
+      await expect(pending).resolves.toBe(false);
+      expect(mod.PRIVACY_AUTHORIZE_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('支付宝 getPrivacySetting 失败时按本地同意键兜底弹/不弹', async () => {
+    const mod = await freshPrivacyModule();
+    g.window = undefined;
+    g.my = {
+      getPrivacySetting: (o: { fail?: () => void }) => o.fail?.()
+    };
+    g.uni = { getStorageSync: () => '', setStorageSync: vi.fn() };
+    await expect(mod.shouldShowMpPrivacyConsent()).resolves.toBe(true);
+    g.uni = { getStorageSync: () => '1', setStorageSync: vi.fn() };
+    await expect(mod.shouldShowMpPrivacyConsent()).resolves.toBe(false);
   });
 
   it('老基础库无 getPrivacySetting 时按本地同意键弹首屏窗', async () => {

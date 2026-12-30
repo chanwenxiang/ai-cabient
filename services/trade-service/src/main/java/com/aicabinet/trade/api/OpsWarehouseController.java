@@ -118,6 +118,22 @@ public class OpsWarehouseController {
         return ApiResponse.ok(updated);
     }
 
+    /** 盘盈加行：账外实物补录（零库存仓盘盈入口，见 WarehouseStocktakeService）。 */
+    @RequiresPermissions("ops:warehouse:edit")
+    @PostMapping("/warehouse/stocktakes/{stocktakeId}/surplus-lines")
+    public ApiResponse<StocktakeLineDto> addStocktakeSurplusLine(
+            HttpServletRequest request,
+            @PathVariable Long stocktakeId,
+            @RequestBody WarehouseStocktakeService.SurplusLineRequest body) {
+        Long operatorId = operatorId(request);
+        StocktakeLineDto added = warehouseStocktakeService.addSurplusLine(
+                operatorId, stocktakeId, body);
+        auditService.appendLog(operatorId, "STOCKTAKE_SURPLUS_LINE_ADD", BIZ_STOCKTAKE,
+                String.valueOf(stocktakeId),
+                "行=" + (added == null ? "无返回" : added.lineId()));
+        return ApiResponse.ok(added);
+    }
+
     @RequiresPermissions("ops:warehouse:edit")
     @PostMapping("/warehouse/stocktakes/{stocktakeId}/complete")
     public ApiResponse<StocktakeDto> completeStocktake(
@@ -345,6 +361,22 @@ public class OpsWarehouseController {
         return ApiResponse.ok(created);
     }
 
+    /** 入库调整单列表（历史单据查询；此前只有详情/审批无列表）。 */
+    @RequiresPermissions(value = {"ops:warehouse:list", "ops:replenishment:list"},
+            logical = RequiresPermissions.Logical.OR)
+    @GetMapping("/warehouse/inbound-adjustments")
+    public ApiResponse<PageResult<WarehouseInboundApprovalDto>> warehouseInboundAdjustments(
+            HttpServletRequest request,
+            @RequestParam(required = false) String warehouseId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String kind,
+            @RequestParam(name = "q", required = false) String q,
+            @RequestParam(name = "page", defaultValue = "0") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ApiResponse.ok(warehouseAdminService.listWarehouseInboundAdjustments(
+                operatorId(request), warehouseId, status, kind, q, page, size));
+    }
+
     /** 入库审批前只读明细（盲批闭合）：前端拉不到明细则取消审批。 */
     @RequiresPermissions(value = {"ops:warehouse:edit", "ops:approval:list"},
             logical = RequiresPermissions.Logical.OR)
@@ -482,22 +514,23 @@ public class OpsWarehouseController {
             HttpServletRequest request,
             @RequestParam(required = false) String warehouseId,
             @RequestParam(name = "q", required = false) String q,
+            @RequestParam(required = false) String status,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
-        Long operatorId = operatorId(request);
+        Long operatorId = operatorId(request); 
         // 2026-12-12：范围账号的「全部仓库」= 我管的全部仓库（范围下推，Mapper IN），不是全平台；
         // 指名仓号仍必须在范围内（越权 403，判据仍是 requireWarehouseInScope 单一真源）。
         // 旧口径「空仓号即 403」会让财务/补货员在页面上什么都看不到，与业务不符。
         String wh = warehouseId == null ? "" : warehouseId.trim();
         java.util.Collection<String> scope = warehouseAdminService.pushdownWarehouseIds(operatorId);
         if (scope == null) {
-            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh.isEmpty() ? null : wh, q, page, size));
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh.isEmpty() ? null : wh, q, status, page, size));
         }
         if (!wh.isEmpty()) {
             warehouseAdminService.requireWarehouseInScope(operatorId, wh);
-            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh, q, page, size));
+            return ApiResponse.ok(monthlyCloseSheetService.listSheets(wh, q, status, page, size));
         }
-        return ApiResponse.ok(monthlyCloseSheetService.listSheetsInScope(scope, q, page, size));
+        return ApiResponse.ok(monthlyCloseSheetService.listSheetsInScope(scope, q, status, page, size));
     }
 
     @RequiresPermissions("ops:warehouse:list")

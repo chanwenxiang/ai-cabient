@@ -141,7 +141,9 @@ export function seriesOption(opts: {
               }
             }
           : { type: 'line' },
-      valueFormatter: (v) => fmtValue(Number(v))
+      // null=缺日/无数据，Number(null)=0 会把缺失伪装成 0
+      valueFormatter: (v) =>
+        v == null || v === '' || !Number.isFinite(Number(v)) ? '无数据' : fmtValue(Number(v))
     },
     xAxis: opts.horizontal ? valueAxis : categoryAxis,
     yAxis: opts.horizontal
@@ -247,6 +249,7 @@ export const DONUT_PALETTE = ['#2dd4bf', '#38bdf8', '#a78bfa', '#fbbf24', '#f472
 
 /** 设备可用性折线图事件序列色板（集中调色板源，避免视图内新增裸色值）。 */
 export const DEVICE_KPI_EVENT_COLORS = {
+  offlineDevices: '#ef4444',
   offlineEvents: '#f59e0b',
   autoLockCount: '#60a5fa'
 } as const;

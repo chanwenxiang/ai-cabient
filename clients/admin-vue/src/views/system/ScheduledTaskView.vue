@@ -367,6 +367,11 @@ function onRowAction({ key, row }: { key: string; row: ScheduledTaskRow }) {
 
 async function batchToggle(enabled: boolean) {
   if (batchLoading.value) return;
+  // pickSelected 空选返回整页：不拦空选，「批量启用」无勾选会把整页全启用
+  if (!crud.hasSelection) {
+    ElMessage.warning('请先勾选任务');
+    return;
+  }
   const targets = crud.pickSelected(crud.displayItems);
   if (!targets.length) {
     ElMessage.warning('请先勾选任务');
@@ -410,6 +415,10 @@ async function batchToggle(enabled: boolean) {
 
 async function batchRun() {
   if (batchLoading.value) return;
+  if (!crud.hasSelection) {
+    ElMessage.warning('请先勾选已启用且已绑定 runner 的任务');
+    return;
+  }
   const selected = crud.pickSelected(crud.displayItems);
   const targets = selected.filter((r) => r.registryBound && r.enabled);
   const skippedCount = selected.length - targets.length;

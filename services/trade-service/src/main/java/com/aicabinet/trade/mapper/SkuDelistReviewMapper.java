@@ -35,10 +35,22 @@ public interface SkuDelistReviewMapper extends BaseTradeMapper<SkuDelistReview> 
      * SQL 层过滤保证 total/分页正确（与 SkuDelistReviewService.list 的内存过滤口径一致）。
      */
     default Page<SkuDelistReview> searchPage(int page, int size) {
+        return searchPage(page, size, null, null);
+    }
+
+    /** status/keyword 服务端真筛选（工作台待评审计数与下钻同口径）；keyword 匹配 SKU 编号/名称。 */
+    default Page<SkuDelistReview> searchPage(int page, int size, String status, String keyword) {
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        String kwSql = kw == null ? null : kw.replace("'", "''")
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         return selectPage(new Page<>(page + 1L, size),
                 Wrappers.<SkuDelistReview>lambdaQuery()
                         .notExists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND UPPER(c.status) IN ('INACTIVE', 'DISABLED')")
                         .exists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND COALESCE(c.is_deleted, false) = false")
+                        .eq(status != null && !status.isBlank(),
+                                SkuDelistReview::getReviewStatus, status)
+                        .and(kw != null, w -> w.like(SkuDelistReview::getSkuId, kw)
+                                .or().exists("SELECT 1 FROM sku_catalog c WHERE c.sku_id = sku_delist_review.sku_id AND c.name LIKE '%" + kwSql + "%'"))
                         .orderByDesc(SkuDelistReview::getUpdatedAt));
     }
 }

@@ -271,7 +271,7 @@ jobs:
       # 防绕过自测：解析器全靠正则/文本扫描，漏一条 record 或误判列表都会让门禁恒绿，
       # 故在临时 fixture 里把红/绿/豁免/锚点四个方向都跑一遍再清干净。
       - name: ConfigurationProperties binding self-test
-        run: node scripts/config-properties-binding.test.mjs
+        run: node scripts/check-config-properties-binding.test.mjs
 
       # DevMock 范围门禁（lessons #25）：mock 路由只许活在 /api/v2/dev/ 下，且必须由
       # aicabinet.security.mock-enabled=true 装配；生产启动校验仍须拒绝该开关。

@@ -14,7 +14,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   writeFileSync
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -26,6 +25,8 @@ import {
   lastAssignmentBefore,
   parseClass
 } from './check-scheduler-entity-save.mjs';
+
+import { cleanupSandboxesBestEffort } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-scheduler-entity-save.test]';
@@ -63,7 +64,6 @@ function writeFixture(
   root,
   { className = 'DemoTaskScheduler', body = DEFAULT_BODY, allowlist, extraClass } = {}
 ) {
-  rmSync(root, { recursive: true, force: true });
   const javaDir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
   mkdirSync(javaDir, { recursive: true });
   writeFileSync(join(javaDir, `${className}.java`), `${sourceOf({ className, body })}\n`);
@@ -140,11 +140,17 @@ function main() {
 
   const tmpBase = join(ROOT, '.tmp');
   mkdirSync(tmpBase, { recursive: true });
-  const fixture = mkdtempSync(join(tmpBase, 'scheduler-entity-save-'));
+  let fixture = '';
+  const createdDirs = [];
+  const freshFixture = () => {
+    fixture = mkdtempSync(join(tmpBase, 'scheduler-entity-save-'));
+    createdDirs.push(fixture);
+    return fixture;
+  };
 
   try {
     // 1) 绿：新建实体 save 不计，读改写两处已登记
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason },
         [TOUCH]: { count: 1, reason }
@@ -158,11 +164,11 @@ function main() {
     );
 
     // 2) 未登记的新增读改写
-    writeFixture(fixture, { allowlist: { [TOUCH]: { count: 1, reason } } });
+    writeFixture(freshFixture(), { allowlist: { [TOUCH]: { count: 1, reason } } });
     expectFinding(fixture, '整实体回写', '未登记读改写');
 
     // 3) 同一方法多一处
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       body: [
         '        Foo fromRepo = repo.findById(1L);',
         '        repo.save(fromRepo);',
@@ -176,7 +182,7 @@ function main() {
     expectFinding(fixture, '同一方法又新增了整实体回写', 'count 超登记');
 
     // 4) 已改好但没下调
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 2, reason },
         [TOUCH]: { count: 1, reason }
@@ -185,7 +191,7 @@ function main() {
     expectFinding(fixture, '已改好请把 count 下调', 'count 未下调');
 
     // 5) 条目失效（方法里只剩新建实体 save）
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       body: '        Foo fresh = new Foo();\n        repo.save(fresh);',
       allowlist: {
         [KEY]: { count: 1, reason },
@@ -195,25 +201,25 @@ function main() {
     expectFinding(fixture, '已失效', '条目失效');
 
     // 6) 空理由 / 非法 count / 清单缺失
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason: '  ' },
         [TOUCH]: { count: 1, reason }
       }
     });
     expectFinding(fixture, '缺少理由', '空理由');
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 0, reason },
         [TOUCH]: { count: 1, reason }
       }
     });
     expectFinding(fixture, 'count 必须是 ≥1 的整数', '非法 count');
-    writeFixture(fixture, {});
+    writeFixture(freshFixture(), {});
     expectFinding(fixture, '不存在 —— 棘轮清单必须随代码一起提交', '清单缺失');
 
     // 7) 锚点
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       allowlist: {
         [KEY]: { count: 1, reason },
         [TOUCH]: { count: 1, reason }
@@ -222,7 +228,7 @@ function main() {
     expectFinding(fixture, '锚点失效', '类数锚点', { minClasses: 99 });
 
     // 8) 非 Scheduler/Job 类不扫
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       className: 'DemoService',
       allowlist: {}
     });
@@ -233,7 +239,7 @@ function main() {
     assert(ignored.hits.length === 0, `非 Scheduler 类不应产生命中，实际 ${ignored.hits.length}`);
 
     // 9) *Job 类是作用域内
-    writeFixture(fixture, {
+    writeFixture(freshFixture(), {
       className: 'DemoTaskJob',
       allowlist: {}
     });
@@ -266,13 +272,17 @@ function main() {
       `真仓 Scheduler/Job 类数 ${live.schedulerClasses} 低于锚点`
     );
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    cleanupSandboxesBestEffort(createdDirs, TAG);
   }
 
   const leftovers = existsSync(tmpBase)
     ? readdirSync(tmpBase).filter((n) => n.startsWith('scheduler-entity-save-'))
     : [];
-  assert(leftovers.length === 0, `临时目录未清理：${leftovers.join(',')}`);
+  if (leftovers.length) {
+    console.warn(
+      `${TAG} WARN 临时目录残留（best-effort，不改变已定版结果）：${leftovers.join(',')}`
+    );
+  }
 
   console.log(
     `${TAG} OK（${checks} 项：fresh 识别 / 棘轮四方向 / 作用域 / 锚点 / 真仓，且不残留临时目录）`

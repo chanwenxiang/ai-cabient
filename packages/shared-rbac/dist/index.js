@@ -15,18 +15,24 @@ export const OPS_ADMIN_PERM = 'ops:admin';
 /**
  * 若依风格：精确码，或分段通配（a:b:c ← a:b:* / a:*）。
  * @param granted 用户已授权权限码列表
- * @param code 待校验权限码；空/缺省视为「无约束」通过（菜单项未声明 perm）
+ * @param code 待校验权限码；空/空白/缺省一律 **fail-closed 返回 false**
+ *   （2026-12-30 高危 22：原「空码=无约束通过」让任何漏声明 perm 的按钮/路由
+ *   对所有人放行，且 ops:admin 对空白码也短路 true。菜单项未声明 perm 的
+ *   「无约束」语义必须由调用方显式判空，见 matchPermissionOrUnconstrained。）
  */
 export function matchPermission(granted, code) {
-    if (!code)
-        return true;
+    const normalized = String(code || '').trim();
+    if (!normalized)
+        return false;
+    code = normalized;
     const perms = granted || [];
+    // 中危 51：未知域 fail-closed——写错的权限码不得被超管短路或精确命中放行
+    const realm = permissionRealm(code);
+    if (!realm)
+        return false;
     // B-13：ops:admin 仅短路运营域，禁止跨域放行 merchant:*
     if (perms.includes(OPS_ADMIN_PERM)) {
-        const realm = permissionRealm(code);
-        if (realm === PERMISSION_REALMS.merchant)
-            return false;
-        return true;
+        return realm === PERMISSION_REALMS.ops;
     }
     if (perms.includes(code))
         return true;
@@ -37,6 +43,16 @@ export function matchPermission(granted, code) {
             return true;
     }
     return false;
+}
+/**
+ * 菜单/路由「未声明 perm = 无约束」的显式 opt-in 形态。
+ * 只有确实表示无约束的调用方（如菜单可见性）可用；按钮/写操作鉴权禁止用本函数，
+ * 漏声明 perm 必须 fail-closed（matchPermission）。
+ */
+export function matchPermissionOrUnconstrained(granted, code) {
+    if (!String(code || '').trim())
+        return true;
+    return matchPermission(granted, code);
 }
 /** 权限码所属域；无法识别则 null */
 export function permissionRealm(code) {
@@ -59,7 +75,8 @@ const FIELD_PREFIXES = [
     'merchant:temp:',
     'merchant:replenishment:',
     'merchant:alerts:',
-    'merchant:inventory:'
+    'merchant:inventory:',
+    'merchant:repair:'
 ];
 const BIZ_PREFIXES = [
     'merchant:orders:',

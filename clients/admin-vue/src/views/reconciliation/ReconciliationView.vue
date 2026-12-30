@@ -257,6 +257,9 @@
             <el-descriptions-item label="完成时间">
               {{ formatDateTime(detail.summary?.completedAt) }}
             </el-descriptions-item>
+            <el-descriptions-item v-if="detail.summary?.errorMessage" label="失败原因">
+              <span class="recon-error-text">{{ detail.summary.errorMessage }}</span>
+            </el-descriptions-item>
           </el-descriptions>
           <el-checkbox v-model="detailUnmatchedOnly" style="margin-top: 12px"
             >明细只看未匹配</el-checkbox
@@ -740,6 +743,10 @@ onActivated(() => {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
   font-size: var(--admin-font-size-sm);
+}
+.recon-error-text {
+  color: var(--el-color-danger);
+  word-break: break-all;
 }
 .recon-cell small {
   color: var(--el-text-color-secondary);

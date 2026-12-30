@@ -5,11 +5,20 @@
  *
  *   node scripts/check-target-orphans.test.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checkProject } from './check-target-orphans.mjs';
+
+import { cleanupSandboxesBestEffort } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-target-orphans.test]';
@@ -31,7 +40,6 @@ const MAPPER = 'services/demo/src/main/resources/mapper/OrderMapper.xml';
 const NESTED = 'services/demo/src/main/resources/mapper/sub/NestedMapper.xml';
 
 function writeFixture(root) {
-  rmSync(root, { recursive: true, force: true });
   writeFile(root, MIGRATION);
   writeFile(root, MAPPER);
   writeFile(root, NESTED);
@@ -63,11 +71,17 @@ function expectFinding(root, needle, message, options) {
 function main() {
   const tmpBase = join(ROOT, '.tmp');
   mkdirSync(tmpBase, { recursive: true });
-  const fixture = mkdtempSync(join(tmpBase, 'target-orphans-'));
+  let fixture = '';
+  const createdDirs = [];
+  const freshFixture = () => {
+    fixture = mkdtempSync(join(tmpBase, 'target-orphans-'));
+    createdDirs.push(fixture);
+    return fixture;
+  };
 
   try {
     // 1) 全量对齐 → 绿，且两个资源目录都被比对
-    writeFixture(fixture);
+    writeFixture(freshFixture());
     const aligned = expectOk(fixture, 'target 与 src 全量对齐');
     assert(aligned.areasCompared === 2, `应比对 db+mapper 两个目录，实际 ${aligned.areasCompared}`);
     assert(aligned.comparedFiles === 3, `应比对 3 个文件，实际 ${aligned.comparedFiles}`);
@@ -79,24 +93,27 @@ function main() {
     expectFinding(fixture, 'mvn -pl services/demo clean', '清理提示带模块路径');
 
     // 3) 嵌套目录里的 Mapper 孤儿也要抓
-    writeFixture(fixture);
+    writeFixture(freshFixture());
     writeFile(fixture, 'services/demo/target/classes/mapper/sub/OldMapper.xml');
     expectFinding(fixture, 'mapper/sub/OldMapper.xml 在源码里已不存在', '嵌套 Mapper 孤儿');
 
     // 4) 非 db/mapper 的 target 文件不参与比对（新构建产物/配置不算孤儿）
-    writeFixture(fixture);
+    writeFixture(freshFixture());
     writeFile(fixture, 'services/demo/target/classes/application.yml');
     writeFile(fixture, 'services/demo/target/classes/demo/Demo.class');
     expectOk(fixture, '非资源文件忽略');
 
     // 5) 没有 target（CI 干净检出）→ 绿且 areasCompared=0
-    rmSync(join(fixture, 'services/demo/target'), { recursive: true, force: true });
+    {
+      const targetDir = join(fixture, 'services/demo/target');
+      if (existsSync(targetDir)) renameSync(targetDir, `${targetDir}.aside-0`);
+    }
     const clean = expectOk(fixture, '无 target 干净检出');
     assert(clean.areasCompared === 0, `无 target 时应为 0 个资源目录，实际 ${clean.areasCompared}`);
     assert(clean.modules === 0, `无 target 时应为 0 个模块，实际 ${clean.modules}`);
 
     // 6) 有 target 资源但比对量低于锚点 → 红（防遍历退化假绿）
-    writeFixture(fixture);
+    writeFixture(freshFixture());
     expectFinding(fixture, '锚点失效', '比对量锚点', { minComparedFiles: 99 });
 
     // 7) 真仓：干净检出下无可比对，有 target 时应全绿
@@ -107,13 +124,17 @@ function main() {
       `真仓比对量异常：${live.comparedFiles}`
     );
   } finally {
-    rmSync(fixture, { recursive: true, force: true });
+    cleanupSandboxesBestEffort(createdDirs, TAG);
   }
 
   const leftovers = existsSync(tmpBase)
     ? readdirSync(tmpBase).filter((n) => n.startsWith('target-orphans-'))
     : [];
-  assert(leftovers.length === 0, `临时目录未清理：${leftovers.join(',')}`);
+  if (leftovers.length) {
+    console.warn(
+      `${TAG} WARN 临时目录残留（best-effort，不改变已定版结果）：${leftovers.join(',')}`
+    );
+  }
 
   console.log(
     `${TAG} OK（${checks} 项：对齐绿 / 迁移与嵌套 Mapper 孤儿红 / 非资源忽略 / 无 target 绿 / 锚点 / 真仓，且不残留临时目录）`

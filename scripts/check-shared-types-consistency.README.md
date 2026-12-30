@@ -21,8 +21,7 @@
  && pnpm check:shared-types-consistency
 ```
 
-即 part2 现尾部 `... && pnpm check:alipay-shell-hygiene` 改为
-`... && pnpm check:alipay-shell-hygiene && pnpm check:shared-types-consistency`。
+即 part2 尾部包含 `pnpm check:shared-types-consistency`（原壳门禁已随壳目录删除）。
 
 ## 注意事项
 

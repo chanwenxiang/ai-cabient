@@ -16,7 +16,15 @@
  * 自检：`node scripts/check-door-cabinet-slot-copy.mjs --selftest`（夹具在 .tmp 沙箱，绝不读真实树）。
  * 打印实测：`--print`。
  */
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 const ROOT = process.cwd();
@@ -144,14 +152,14 @@ export function scanRetired(scopeRoot = ROOT) {
 }
 
 function selfTest() {
-  const sandbox = join(ROOT, '.tmp', `slot-copy-selftest-${process.pid}`);
+  mkdirSync(join(ROOT, '.tmp'), { recursive: true });
+  const sandbox = mkdtempSync(join(ROOT, '.tmp', 'slot-copy-selftest-'));
   let failures = 0;
   const check = (name, cond, extra = '') => {
     console.log(`  [${cond ? 'ok' : 'RED'}] ${name}${extra ? ' —— ' + extra : ''}`);
     if (!cond) failures++;
   };
   try {
-    rmSync(sandbox, { recursive: true, force: true });
     for (const s of SCOPES) mkdirSync(join(sandbox, s), { recursive: true });
     for (const s of RETIRED_SCOPES) mkdirSync(join(sandbox, s), { recursive: true });
     // 1) 注释里的不计
@@ -216,7 +224,13 @@ function selfTest() {
   } catch (e) {
     check('自检未抛异常', false, String(e && e.message));
   } finally {
-    rmSync(sandbox, { recursive: true, force: true });
+    try {
+      rmSync(sandbox, { recursive: true, force: true });
+    } catch (e) {
+      console.warn(
+        `[check-door-cabinet-slot-copy] WARN 沙箱清理失败（best-effort，不改变已定版结果）：${sandbox}（${e?.message ?? e}）`
+      );
+    }
   }
   if (failures) {
     console.error(`[check-door-cabinet-slot-copy --selftest] FAIL ${failures} 项`);

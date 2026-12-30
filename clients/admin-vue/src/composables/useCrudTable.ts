@@ -65,6 +65,8 @@ export interface CrudTableController<T> {
   total: number;
   page: number;
   size: number;
+  /** 页面显式传了 pageSize：CrudTable 不得用路由记忆值覆盖（地基口径一致） */
+  sizeExplicit?: boolean;
   pageSizes: readonly number[];
   loading: boolean;
   hydrated: boolean;
@@ -132,6 +134,8 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
 
   const reserveSelection = !!options.reserveSelection;
   const selectingAll = ref(false);
+  // 筛选代际：search() 递增；全选途中筛选变更则整批作废，防新旧筛选混选
+  let filterGeneration = 0;
   const {
     selectedKeys,
     selectedRows,
@@ -176,7 +180,11 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
   /** 上一次**成功落地**的页码：加载失败时把分页器拉回它，杜绝「页码 3 + 第 2 页数据」的错位显示。 */
   let shownPage = 1;
 
-  async function load(opts?: { resetPage?: boolean; silent?: boolean }) {
+  /** 上次 fetchPage 是否返回全量数组（假分页收口切片）：local 排序切换时必须重查再切片，
+   *  否则只把本页切片倒序，跨页顺序断裂（第 1 页升序前 20 条倒过来冒充降序前 20 条）。 */
+  let lastFetchWasFullArray = false;
+
+  async function load(opts?: { resetPage?: boolean; silent?: boolean; clamped?: boolean }) {
     if (opts?.resetPage) page.value = 1;
     const silent = !!opts?.silent;
     // 非静默路径不参与「勾选复原」，顺手丢掉可能残留的旧快照，
@@ -201,7 +209,45 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
         sortDir: sortDir.value
       });
       if (!loadSeq.isCurrent(seq)) return;
-      const norm = normalizeListPage<T>(data);
+      let norm = normalizeListPage<T>(data);
+      // 假分页收口（高危13）：fetchPage 返回纯数组且长于本页 size ⇒ 它是全量集
+      // （PlatformFund/DeviceRental/SettlementBillAdjustments/Finance 等无分页接口），
+      // 不是一页。此前整集塞进 items、total=全量，翻到第 2 页仍显示全部行，分页器撒谎。
+      // 地基统一：先（local 排序时）对全量排序，再按当前页切片，total 报全量。
+      lastFetchWasFullArray = Array.isArray(data) && data.length > size.value;
+      if (lastFetchWasFullArray && Array.isArray(data)) {
+        let full =
+          options.sort?.mode === 'local'
+            ? sortByPrimaryKey(data, options.sort.prop as keyof T, sortDir.value)
+            : data;
+        // pinned 必须在切片前对全量生效，否则置顶行在别页时本页看不到、跨页重复
+        const pinned = options.sort?.mode === 'local' ? options.sort.pinned : undefined;
+        if (pinned) {
+          const top = full.filter(pinned);
+          if (top.length && top.length < full.length) {
+            full = [...top, ...full.filter((r) => !pinned(r))];
+          }
+        }
+        const start = (page.value - 1) * size.value;
+        norm = { items: full.slice(start, start + size.value), total: full.length };
+      }
+      // 页码越界收口：删除末行/筛选收窄后停在空尾页时，钳到末页重查一次，
+      // 不让运营对着「共 N 条 + 空表 + 第 9 页」猜。clamped 防 total 口径异常时死循环。
+      const maxPage = Math.max(1, Math.ceil(norm.total / size.value));
+      if (!opts?.clamped && page.value > maxPage) {
+        page.value = maxPage;
+        if (norm.total === 0) {
+          items.value = [];
+          total.value = 0;
+          shownPage = 1;
+          loadFailed.value = false;
+          staleData.value = false;
+          return;
+        }
+        await load({ silent, clamped: true });
+        return;
+      }
+      if (!loadSeq.isCurrent(seq)) return;
       items.value = norm.items;
       total.value = norm.total;
       shownPage = page.value;
@@ -215,6 +261,9 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
         staleData.value = true;
       } else {
         loadFailed.value = true;
+        // 非静默失败但屏幕上仍是旧数据：toast 消失后必须留常驻过期标记，
+        // 否则运营把旧行当最新（此前只有 silent 路径置 staleData）。
+        if (items.value.length) staleData.value = true;
         // 数据还是上一次成功的那页 ⇒ 页码必须跟着回去，否则分页器在撒谎
         page.value = shownPage;
         ElMessage.error(
@@ -235,13 +284,14 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     if (!sort || !payload.prop || payload.prop !== sort.prop) return;
     // 取消排序时回到默认方向
     sortDir.value = payload.order === 'descending' ? 'desc' : 'asc';
-    if (sort.mode === 'server') void load();
+    if (sort.mode === 'server' || lastFetchWasFullArray) void load();
   }
 
-  /** 升/降序切换按钮：server 模式翻转后重查，local 模式 displayItems 自动重排 */
+  /** 升/降序切换按钮：server 模式翻转后重查；local 模式 displayItems 自动重排，
+   *  但全量数组切片时必须重查（见 lastFetchWasFullArray） */
   function toggleSortDir() {
     sortDir.value = sortDir.value === 'desc' ? 'asc' : 'desc';
-    if (options.sort?.mode === 'server') void load();
+    if (options.sort?.mode === 'server' || lastFetchWasFullArray) void load();
   }
 
   function onSizeChange() {
@@ -279,20 +329,35 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
       return selectedKeys.value.length;
     }
     selectingAll.value = true;
+    const generation = filterGeneration;
+    const totalAtStart = total.value;
     try {
       const pageSize = ADMIN_LIST_PAGE_SIZES[ADMIN_LIST_PAGE_SIZES.length - 1];
       const rows: T[] = [];
-      for (let pageNo = 0; rows.length < total.value; pageNo += 1) {
+      for (let pageNo = 0; rows.length < totalAtStart; pageNo += 1) {
         const data = await options.fetchPage({
           page: pageNo,
           size: pageSize,
           sortProp: options.sort?.prop,
           sortDir: sortDir.value
         });
+        if (generation !== filterGeneration) {
+          ElMessage.warning('筛选已变更，本次全选已取消，请按新筛选重新全选');
+          return selectedKeys.value.length;
+        }
         const norm = normalizeListPage<T>(data);
         if (!norm.items.length) break;
+        // 全量数组接口（见 load 假分页收口）：一次即全集，再翻页只会重复拉同一集
+        if (Array.isArray(data) && data.length > pageSize) {
+          rows.push(...data);
+          break;
+        }
         rows.push(...norm.items);
         if (norm.items.length < pageSize) break;
+      }
+      if (generation !== filterGeneration) {
+        ElMessage.warning('筛选已变更，本次全选已取消，请按新筛选重新全选');
+        return selectedKeys.value.length;
       }
       selectRows(rows.slice(0, SELECT_ALL_MAX));
       // 当前页勾选态由 CrudTable watch selectedKeys 复原（EP reserve-selection 只认行实例）
@@ -319,6 +384,7 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     total,
     page,
     size,
+    sizeExplicit: options.pageSize != null,
     pageSizes: ADMIN_LIST_PAGE_SIZES,
     loading,
     hydrated,
@@ -341,6 +407,7 @@ export function useCrudTable<T>(options: CrudTableOptions<T>): CrudTableControll
     takeSelectionRestore,
     // 筛选变更 = 勾选语境失效，跨页模式也必须清（防拿旧筛选的已选做批量）
     search: () => {
+      filterGeneration += 1;
       clearSelection();
       return load({ resetPage: true });
     },

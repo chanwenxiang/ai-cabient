@@ -47,6 +47,20 @@ public class WeChatPayNotifyService {
                                    String nonce,
                                    String signature,
                                    String serial) {
+        return parseAndVerify(body, timestamp, nonce, signature, serial, false);
+    }
+
+    /**
+     * @param requireMchid 资金出款类回调（商家转账）必须为 true：mchid 缺失
+     *                     不得放行（缺失与串商户号同样不可信）；支付/退款等
+     *                     事件体裁不同的入口保持旧口径。
+     */
+    public JsonNode parseAndVerify(String body,
+                                   String timestamp,
+                                   String nonce,
+                                   String signature,
+                                   String serial,
+                                   boolean requireMchid) {
         if (!properties.isConfigured()) {
             throw new IllegalStateException(ApiMessages.WECHAT_PAY_NOT_CONFIGURED);
         }
@@ -67,7 +81,7 @@ public class WeChatPayNotifyService {
                     resource.path("ciphertext").asText("")
             );
             JsonNode decrypted = objectMapper.readTree(plain);
-            assertMchIdMatches(decrypted);
+            assertMchIdMatches(decrypted, requireMchid);
             return decrypted;
         } catch (Exception e) {
             // 只有验签、时效和 nonce 占位全部成功后才走到这里。解析/解密/商户号校验失败
@@ -80,17 +94,22 @@ public class WeChatPayNotifyService {
         }
     }
 
-    private void assertMchIdMatches(JsonNode decrypted) {
+    private void assertMchIdMatches(JsonNode decrypted, boolean requireMchid) {
         String expected = properties.mchId();
         if (expected == null || expected.isBlank()) {
+            if (requireMchid) {
+                throw new IllegalArgumentException(ApiMessages.INVALID_WECHAT_NOTIFY);
+            }
             return;
         }
         String mchid = textOrEmpty(decrypted, "mchid");
         if (mchid.isEmpty()) {
             mchid = textOrEmpty(decrypted.path("payer"), "mchid");
         }
-        // 解密资源里常见字段为 mchid；缺失时不硬拒（部分事件体裁不同），有值则必须匹配
-        if (!mchid.isEmpty() && !expected.trim().equals(mchid.trim())) {
+        // 解密资源里常见字段为 mchid；一般事件缺失不硬拒（体裁不同），
+        // requireMchid 的出款回调缺失即拒；有值则必须匹配。
+        if ((requireMchid && mchid.isEmpty())
+                || (!mchid.isEmpty() && !expected.trim().equals(mchid.trim()))) {
             log.warn("wechat notify mchid mismatch expected={} actual={}", expected, mchid);
             throw new IllegalArgumentException(ApiMessages.INVALID_WECHAT_NOTIFY);
         }

@@ -23,9 +23,10 @@ import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-merchant-me-gated-load]';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = process.env.MERCHANT_ME_GATE_ROOT
-  ? process.env.MERCHANT_ME_GATE_ROOT
-  : join(ROOT, 'clients', 'merchant-mp', 'src', 'pages');
+// 扫描面固定仓内路径（2026-12-30 gate-root-env-ban）：不接受环境变量
+// 改扫描根（CI 可被改指假树假绿）；负向验证把门禁复制进沙箱 scripts/
+// 并按仓内相对结构摆 pages 树后 spawn。
+const SRC = join(ROOT, 'clients', 'merchant-mp', 'src', 'pages');
 
 const DENY_RES = [
   /showError\(\s*['"]无[^'"]*权限/,
@@ -59,7 +60,7 @@ const files = walk(SRC).map((f) => ({
   rel: relative(ROOT, f).replace(/\\/g, '/')
 }));
 
-const MIN_FILES = Number(process.env.MERCHANT_ME_GATE_MIN_FILES || 20);
+const MIN_FILES = 20; // 扫描面锚点固定，不接受环境变量调低（假绿口子）
 if (files.length < MIN_FILES) {
   console.error(`${TAG} FAIL: 只扫到 ${files.length} 个页面文件，扫描根疑似错误（${SRC}）`);
   process.exit(1);

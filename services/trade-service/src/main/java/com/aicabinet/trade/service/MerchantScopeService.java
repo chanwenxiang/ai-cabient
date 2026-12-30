@@ -159,6 +159,42 @@ public class MerchantScopeService {
     }
 
     /**
+     * 商户范围内的柜机集合（绑定商户 + 下级闭包名下全部柜机），**不叠加**货柜收窄
+     * （DEVICE_IDS/ROUTE）与功能包裁剪。{@code null}=全局不限，空集=零商户范围。
+     *
+     * <p>用途：后台已明确指派给当前账号的待执行补货任务——指派本身是对该柜机的
+     * 作业授权，不能被货柜收窄偏好/单商户未开包静默吞掉（2026-12-29 验收：
+     * 后台 2 个待执行任务指派正确，商户小程序却显示暂无派发）。跨商户仍
+     * fail-closed：柜机所属商户不在 allowedMerchantIds 内一律不可见。</p>
+     */
+    @Transactional(readOnly = true)
+    public Set<String> merchantScopedDeviceIds(Long operatorId) {
+        if (self.isGlobalScope(operatorId)) {
+            return null;
+        }
+        Set<String> merchantIds = self.allowedMerchantIds(operatorId);
+        if (merchantIds.isEmpty()) {
+            return Set.of();
+        }
+        return deviceRepository.findByMerchantIdIn(merchantIds).stream()
+                .map(DeviceInfo::getDeviceId)
+                .collect(Collectors.toSet());
+    }
+
+    /** 柜机所属商户是否在当前账号商户范围内（不看货柜收窄/功能包，见上）。 */
+    @Transactional(readOnly = true)
+    public boolean isDeviceInMerchantScope(Long operatorId, String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            return false;
+        }
+        if (self.isGlobalScope(operatorId)) {
+            return true;
+        }
+        Set<String> scoped = self.merchantScopedDeviceIds(operatorId);
+        return scoped == null || scoped.contains(deviceId.trim());
+    }
+
+    /**
      * 列表取数的**范围下推集合**：{@code null} = 不限（全局账号），空集 = 范围内没有柜机。
      *
      * <p>契约与 {@code ReplenishmentTaskMapper#findWorkbenchTasks} 一类「已下推」查询一致：
@@ -323,6 +359,52 @@ public class MerchantScopeService {
         if (!inScope) {
             cabinetMetrics.recordMerchantScopeDenied("warehouse");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED);
+        }
+    }
+
+    /**
+     * 商户自助仓访问判据（中危17）：调拨收货等商户面动作不能只按本人柜机
+     * home_warehouse_id 推导——共享仓被多商户柜机共用时，各商户都能列单/
+     * 收货/登记损耗。口径：仓已配置归属商户（V658 merchant_id）时只认该商户
+     * 在本人范围内；未配置归属时须本人商户柜机独占该仓（仓内全部柜机均属
+     * 本人商户范围且至少一台本人柜机），共享仓一律拒绝商户自助、走运营收货。
+     */
+    @Transactional(readOnly = true)
+    public boolean canMerchantAccessWarehouse(Long userId, String warehouseId,
+                                              String warehouseMerchantId) {
+        String wh = warehouseId == null ? "" : warehouseId.trim();
+        if (wh.isEmpty() || userId == null) {
+            return false;
+        }
+        Set<String> allowedMerchants = self.allowedMerchantIds(userId);
+        if (allowedMerchants == null || allowedMerchants.isEmpty()) {
+            return false;
+        }
+        if (warehouseMerchantId != null && !warehouseMerchantId.isBlank()) {
+            return allowedMerchants.contains(warehouseMerchantId.trim());
+        }
+        boolean hasOwnDevice = false;
+        for (DeviceInfo device : deviceRepository.findAll()) {
+            if (device.getHomeWarehouseId() == null
+                    || !wh.equals(device.getHomeWarehouseId().trim())) {
+                continue;
+            }
+            if (device.getMerchantId() == null
+                    || !allowedMerchants.contains(device.getMerchantId().trim())) {
+                return false;
+            }
+            hasOwnDevice = true;
+        }
+        return hasOwnDevice;
+    }
+
+    @Transactional(readOnly = true)
+    public void requireMerchantWarehouseAccess(Long userId, String warehouseId,
+                                               String warehouseMerchantId) {
+        if (!self.canMerchantAccessWarehouse(userId, warehouseId, warehouseMerchantId)) {
+            cabinetMetrics.recordMerchantScopeDenied("warehouse");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "该仓库不在你的商户范围内或为多商户共享仓，调拨收货请联系运营处理");
         }
     }
 

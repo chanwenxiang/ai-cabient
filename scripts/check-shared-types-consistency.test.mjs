@@ -72,6 +72,24 @@ function green() {
   return m;
 }
 
+// DisputeTicketDto：regen 后 schema 已含 billPaid/withdrawChargeAmountCents，
+// 登记册 handOnly 由 [billPaid, withdrawChargeAmountCents] 缩回 []（schemaOnly 四字段不变）。
+const DISPUTE_HAND = ['disputeId', 'billPaid', 'withdrawChargeAmountCents'];
+const DISPUTE_SCHEMA_ONLY = ['messages', 'reopenedAt', 'sessionState', 'videoPreviewUrls'];
+const DISPUTE_OPTS = {
+  ...OPTS,
+  knownDrift: { ...OPTS.knownDrift, DisputeTicketDto: gate.KNOWN_DRIFT.DisputeTicketDto }
+};
+function withDisputeTicket(schemaFields = [...DISPUTE_HAND, ...DISPUTE_SCHEMA_ONLY]) {
+  const m = green();
+  m.handInterfaces.DisputeTicketDto = [...DISPUTE_HAND];
+  m.schemas.DisputeTicketDto = schemaFields;
+  m.indexExports.push('DisputeTicketDto');
+  m.dist.exports.push('DisputeTicketDto');
+  m.dist.interfaces.DisputeTicketDto = [...DISPUTE_HAND];
+  return m;
+}
+
 check('基线（已知漂移已登记）→ 绿', () => {
   assert.deepEqual(gate.evaluate(green(), OPTS), []);
 });
@@ -115,6 +133,42 @@ check('R1 登记册登记了已不存在的同名类型 → 红', () => {
   });
   assert.ok(
     errs.some((e) => e.includes('GhostDto') && e.includes('陈旧')),
+    errs.join('\n')
+  );
+});
+
+check('R1 DisputeTicketDto regen 后手写/生成对齐、handOnly 已缩回 [] → 绿', () => {
+  assert.deepEqual(gate.KNOWN_DRIFT.DisputeTicketDto.handOnly, []);
+  assert.deepEqual(gate.KNOWN_DRIFT.DisputeTicketDto.schemaOnly, DISPUTE_SCHEMA_ONLY);
+  assert.deepEqual(gate.evaluate(withDisputeTicket(), DISPUTE_OPTS), []);
+});
+
+check('R1 DisputeTicketDto 旧 spec 缺 billPaid 但 handOnly 已缩回 [] → 红', () => {
+  const schema = [...DISPUTE_HAND, ...DISPUTE_SCHEMA_ONLY].filter((f) => f !== 'billPaid');
+  const errs = gate.evaluate(withDisputeTicket(schema), DISPUTE_OPTS);
+  assert.equal(errs.length, 1, errs.join('\n'));
+  assert.ok(
+    errs[0].startsWith('R1 DisputeTicketDto') && errs[0].includes('billPaid'),
+    errs.join('\n')
+  );
+});
+
+check('R1 DisputeTicketDto schema 已对齐但登记册仍留 handOnly → 红（陈旧）', () => {
+  const errs = gate.evaluate(withDisputeTicket(), {
+    ...DISPUTE_OPTS,
+    knownDrift: {
+      ...DISPUTE_OPTS.knownDrift,
+      DisputeTicketDto: {
+        handOnly: ['billPaid', 'withdrawChargeAmountCents'],
+        schemaOnly: DISPUTE_SCHEMA_ONLY
+      }
+    }
+  });
+  assert.equal(errs.length, 1, errs.join('\n'));
+  assert.ok(
+    errs[0].startsWith('R1 DisputeTicketDto') &&
+      errs[0].includes('billPaid') &&
+      errs[0].includes('withdrawChargeAmountCents'),
     errs.join('\n')
   );
 });
@@ -242,6 +296,47 @@ check('解析器：注释里的假字段/假导出不算数，CRLF 归一', () =
     'export interface Foo {\r\n  /** ghostField: string */\r\n  realField?: string;\r\n}\r\n' +
     '// export interface Bar { x: string }\r\n';
   assert.deepEqual(gate.parseInterfaces(text, '  '), { Foo: ['realField'] });
+});
+
+check('中危64：dist 签名类型/可选性漂移 → 红；签名解析', () => {
+  const sig = gate.parseInterfaceSignatures(
+    'export interface Foo {\n  amountCents: number;\n  note?: string;\n}\n',
+    '  '
+  );
+  assert.deepEqual(sig, { Foo: { amountCents: ':number', note: '?:string' } });
+  const m = green();
+  m.handSignatures = { OrderReadModel: { amountCents: ':number' } };
+  m.dist.signatures = { OrderReadModel: { amountCents: '?:string' } };
+  const errs = gate.evaluate(m, OPTS);
+  assert.ok(
+    errs.some((e) => e.includes('字段签名')),
+    errs.join('\n')
+  );
+});
+
+check('R5：对象类型单行 src 与多行 dist 归一等价；真漂移仍红', () => {
+  // src 手写单行对象类型 vs tsc dist 多行展开（SessionCartRequest.items 实证形态）
+  const srcSig = gate.parseInterfaceSignatures(
+    'export interface SessionCartRequest {\n  items: { skuId: string; qty: number }[];\n}\n',
+    '  '
+  );
+  const distSig = gate.parseInterfaceSignatures(
+    'export interface SessionCartRequest {\n    items: {\n        skuId: string;\n        qty: number;\n    }[];\n}\n',
+    '    '
+  );
+  assert.deepEqual(srcSig, distSig, '单行/多行对象类型应归一等价，不误报签名漂移');
+  // 对象内字段类型真变化必须红（归一只去排版，不丢类型 token）
+  const driftSig = gate.parseInterfaceSignatures(
+    'export interface SessionCartRequest {\n    items: {\n        skuId: string;\n        qty: string;\n    }[];\n}\n',
+    '    '
+  );
+  assert.notDeepEqual(srcSig, driftSig, 'qty number→string 必须判签名不一致');
+  // 对象内字段增删必须红
+  const missingSig = gate.parseInterfaceSignatures(
+    'export interface SessionCartRequest {\n    items: {\n        skuId: string;\n    }[];\n}\n',
+    '    '
+  );
+  assert.notDeepEqual(srcSig, missingSig, '对象内字段缺失必须判签名不一致');
 });
 
 console.log(`${TAG} OK：${passed} 项断言全过`);

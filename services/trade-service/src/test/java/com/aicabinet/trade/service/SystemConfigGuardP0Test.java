@@ -394,4 +394,55 @@ class SystemConfigGuardP0Test {
         verify(changeRepository).expirePending(eq(7L), any());
         verify(changeRepository).insert(any(SystemConfigChangeRequest.class));
     }
+
+    // ── 告警升级链防误开跨项校验（2026-12-30） ──────────────────────────
+
+    @Test
+    void escalationMissing_offAllowsIncomplete_onNamesEveryMissingItem() {
+        assertTrue(SystemConfigService.escalationMissingRequirements(
+                "false", "", "", "", "").isEmpty());
+        java.util.List<String> missing = SystemConfigService.escalationMissingRequirements(
+                "true", "", "[]", "", "");
+        assertEquals(3, missing.size());
+        assertTrue(missing.toString().contains("escalation_phone_webhook"));
+        assertTrue(missing.toString().contains("oncall_roster"));
+        assertTrue(missing.toString().contains("escalation_types"));
+    }
+
+    @Test
+    void escalationMissing_completeChainOrSuperPhoneFallback_passes() {
+        assertTrue(SystemConfigService.escalationMissingRequirements(
+                "true", "DISPUTE_SLA_OVERDUE", "[]", "13800000000",
+                "https://example.invalid/hook").isEmpty());
+        assertTrue(SystemConfigService.escalationMissingRequirements(
+                "true", "DISPUTE_SLA_OVERDUE",
+                "[{\"name\":\"张三\",\"phone\":\"13800000000\"}]", "",
+                "https://example.invalid/hook").isEmpty());
+    }
+
+    @Test
+    void escalationEnable_incomplete_rejected400BeforeReviewAndNotSaved() {
+        existingRow(SystemConfigService.OPS_ALERT_ESCALATION_ENABLED, "false");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(
+                        SystemConfigService.OPS_ALERT_ESCALATION_ENABLED, "true", "d", 9L));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("escalation_phone_webhook"));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void escalationClearTypesWhileEnabled_rejected400() {
+        existingRow(SystemConfigService.OPS_ALERT_ESCALATION_ENABLED, "true");
+        existingRow(SystemConfigService.OPS_ALERT_ESCALATION_TYPES, "DISPUTE_SLA_OVERDUE");
+        existingRow(SystemConfigService.OPS_ALERT_SUPER_ADMIN_PHONE, "13800000000");
+        existingRow(SystemConfigService.OPS_ALERT_ESCALATION_PHONE_WEBHOOK,
+                "https://example.invalid/hook");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.upsert(
+                        SystemConfigService.OPS_ALERT_ESCALATION_TYPES, "", "d", 9L));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(String.valueOf(ex.getReason()).contains("escalation_types"));
+        verify(repository, never()).save(any());
+    }
 }

@@ -125,6 +125,67 @@ public class RecallExperimentService {
                 couponIds.size(), batchId);
     }
 
+    /** 召回批次列表（此前只有按 batchId 查汇总，无从知道有哪些批次）。keyword 匹配批次号/券定义号。 */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<Map<String, Object>> listBatches(
+            String keyword, int page, int size) {
+        int p = Math.max(page, 0);
+        int s = Math.min(Math.max(size, 1), 100);
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        String where = kw == null ? "" : " WHERE CAST(batch_id AS TEXT) LIKE ?"
+                + " OR CAST(coupon_def_id AS TEXT) LIKE ?";
+        Object[] countArgs = kw == null ? new Object[0]
+                : new Object[]{"%" + kw + "%", "%" + kw + "%"};
+        Long total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM recall_batch" + where, Long.class, countArgs);
+        Object[] args = kw == null ? new Object[]{s, p * s}
+                : new Object[]{"%" + kw + "%", "%" + kw + "%", s, p * s};
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT batch_id, coupon_def_id, dormant_days, target_count, treatment_count,"
+                        + " control_count, cooldown_skipped_count, issued_count, created_at"
+                        + " FROM recall_batch" + where
+                        + " ORDER BY batch_id DESC LIMIT ? OFFSET ?", args);
+        return new com.aicabinet.common.dto.PageResult<>(rows, p, s, total == null ? 0L : total);
+    }
+
+    /** 召回目标明细（治疗/对照/冷却逐人行；keyword 匹配 user_id，status/group 非法值 400）。 */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<Map<String, Object>> listTargets(
+            long batchId, String status, String groupType, String keyword, int page, int size) {
+        String st = status == null || status.isBlank() ? null : status.trim().toUpperCase();
+        if (st != null && !List.of("ISSUED", "CONTROL_HELD", "SKIPPED_COOLDOWN").contains(st)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
+        String gt = groupType == null || groupType.isBlank() ? null : groupType.trim().toUpperCase();
+        if (gt != null && !List.of("TREATMENT", "CONTROL").contains(gt)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "非法 groupType：" + gt);
+        }
+        batchSummary(batchId);
+        int p = Math.max(page, 0);
+        int s = Math.min(Math.max(size, 1), 100);
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        StringBuilder where = new StringBuilder(" WHERE batch_id = ?");
+        List<Object> params = new ArrayList<>(List.of(batchId));
+        if (st != null) { where.append(" AND status = ?"); params.add(st); }
+        if (gt != null) { where.append(" AND group_type = ?"); params.add(gt); }
+        if (kw != null) {
+            where.append(" AND CAST(user_id AS TEXT) LIKE ?");
+            params.add("%" + kw + "%");
+        }
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM recall_target" + where,
+                Long.class, params.toArray());
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(s);
+        pageParams.add(p * s);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT batch_id, user_id, group_type, status, coupon_id, notified_at, created_at"
+                        + " FROM recall_target" + where
+                        + " ORDER BY user_id LIMIT ? OFFSET ?", pageParams.toArray());
+        return new com.aicabinet.common.dto.PageResult<>(rows, p, s, total == null ? 0L : total);
+    }
+
     /** 批次汇总（治疗/对照人数、发券、冷却跳过）供效果对照读面。 */
     @Transactional(readOnly = true)
     public Map<String, Object> batchSummary(long batchId) {

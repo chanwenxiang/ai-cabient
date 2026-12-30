@@ -268,18 +268,25 @@
         支付宝支付未开通时余额尚无可原路退回的充值腿 ⇒ 展示说明（开通后可用/走客服），
         不给注定被服务端拒的表单；开通后（及微信端）展示申请表单。
       -->
-      <view v-if="configLoaded && refundMode === 'notice'" class="refund-entry">
+      <!-- 消息定位退余额申请时即使本端未开通申请，也必须能看到已有申请记录，只藏表单 -->
+      <view
+        v-if="configLoaded && refundMode === 'notice' && !locateRefundRequestNo"
+        class="refund-entry"
+      >
         <text class="refund-title">申请退余额</text>
         <text class="refund-hint">{{ BALANCE_REFUND_UNAVAILABLE_HINT }}</text>
       </view>
-      <view v-else-if="!isMpAlipay || alipayPayLive" class="refund-entry">
+      <view v-else-if="!isMpAlipay || alipayPayLive || locateRefundRequestNo" class="refund-entry">
         <text class="refund-title">申请退余额</text>
         <!-- A7：后端按可退充值腿逐笔分配（跨渠道），文案不得承诺只退本端渠道 -->
-        <text class="refund-hint"
+        <text v-if="refundMode === 'notice'" class="refund-hint">{{
+          BALANCE_REFUND_UNAVAILABLE_HINT
+        }}</text>
+        <text v-else class="refund-hint"
           >仅可退回仍对应本人充值的可用余额；审核通过后按原充值渠道逐笔原路退回（可能退回原充值账户），一般
           1–7 个工作日到账。</text
         >
-        <view class="refund-row">
+        <view v-if="refundMode !== 'notice'" class="refund-row">
           <input
             class="refund-input"
             type="digit"
@@ -308,8 +315,23 @@
         >
           退余额申请加载失败，暂无法确认申请记录，点击重试
         </text>
+        <text
+          v-if="locateRefundRequestNo && locateRefundScanned && !locateRefundFound"
+          class="list-caption"
+          >未找到该笔退余额申请，可能已超出记录范围</text
+        >
         <view v-if="refundRequests.length" class="refund-list">
-          <view v-for="r in visibleRefundRequests" :key="r.requestId" class="refund-item">
+          <view
+            v-for="r in visibleRefundRequests"
+            :key="r.requestId"
+            :id="r.requestNo === locateRefundRequestNo ? 'locate-balance-refund' : undefined"
+            class="refund-item"
+            :style="
+              r.requestNo === locateRefundRequestNo
+                ? 'outline:3rpx solid var(--brand);outline-offset:-3rpx;border-radius:16rpx'
+                : ''
+            "
+          >
             <view>
               <text class="refund-amt">{{ fmtMoney(r.amountCents) }}</text>
               <text class="refund-meta"
@@ -317,9 +339,10 @@
                 }}{{ r.requestNo ? ` · ${displayBizNo(r.requestNo)}` : '' }}</text
               >
               <text v-if="r.reason" class="refund-remark">申请原因：{{ r.reason }}</text>
-              <text v-if="r.reviewRemark || r.failReason" class="refund-remark">{{
-                r.reviewRemark || r.failReason
-              }}</text>
+              <text v-if="r.reviewRemark" class="refund-remark"
+                >审核说明：{{ r.reviewRemark }}</text
+              >
+              <text v-if="r.failReason" class="refund-remark">失败原因：{{ r.failReason }}</text>
             </view>
             <view class="refund-right">
               <text class="refund-time">{{ formatRefundTime(r.createdAt) }}</text>
@@ -434,6 +457,11 @@ let intentDefaultApplied = false;
 let amountTouchedByUser = false;
 
 const locateOrderId = ref('');
+/** 退余额消息定位（bizType=BALANCE_REFUND、bizId=requestNo）：高亮滚动到该笔申请。 */
+const locateRefundRequestNo = ref('');
+const locateRefundFound = ref(false);
+const locateRefundScanned = ref(false);
+let locateRefundScanDone = false;
 const locateFound = ref(false);
 const locateScanned = ref(false);
 /** 定位逐页扫描只做一次（成功后）：否则每次回页/充值后刷新都重扫 10 页并滚动抢位。 */
@@ -443,6 +471,9 @@ onLoad((options) => {
   rechargeIntent.value = parseRechargeIntent(options as Record<string, string | undefined>);
   locateOrderId.value = String(
     (options as Record<string, string | undefined> | undefined)?.orderId || ''
+  ).trim();
+  locateRefundRequestNo.value = String(
+    (options as Record<string, string | undefined> | undefined)?.refundRequestNo || ''
   ).trim();
 });
 const customAmountYuan = ref('');
@@ -496,7 +527,15 @@ watch(refundAmountCents, () => {
 const refundRequests = ref<BalanceRefundRequestDto[]>([]);
 /** 2026-12-10 §22 轻微：接口无分页，前端只展示最近 50 条并明示（与券列表同做法） */
 const REFUND_LIST_CAP = 50;
-const visibleRefundRequests = computed(() => refundRequests.value.slice(0, REFUND_LIST_CAP));
+const visibleRefundRequests = computed(() => {
+  const rows = refundRequests.value.slice(0, REFUND_LIST_CAP);
+  // 定位的退余额申请即使排在最近 50 条之外也必须可见，否则消息点进来找不到那一笔
+  const located = locateRefundRequestNo.value
+    ? refundRequests.value.find((r) => r.requestNo === locateRefundRequestNo.value)
+    : undefined;
+  if (located && !rows.some((r) => r.requestId === located.requestId)) rows.push(located);
+  return rows;
+});
 // 上限由后端下发；0/非法值由后端回落默认，前端使用同一正数上限口径。
 const rechargeMaxCents = ref(500_000);
 const refundMaxCents = ref(500_000);
@@ -542,9 +581,12 @@ onShow(async () => {
     const base = rechargeIntent.value
       ? buildRechargeUrl(rechargeIntent.value)
       : '/pages/recharge/recharge';
-    const target = locateOrderId.value
+    let target = locateOrderId.value
       ? `${base}${base.includes('?') ? '&' : '?'}orderId=${encodeURIComponent(locateOrderId.value)}`
       : base;
+    if (locateRefundRequestNo.value) {
+      target = `${target}${target.includes('?') ? '&' : '?'}refundRequestNo=${encodeURIComponent(locateRefundRequestNo.value)}`;
+    }
     uni.navigateTo({
       url: '/pages/login/login?redirect=' + encodeURIComponent(target)
     });
@@ -617,6 +659,13 @@ async function loadRefundRequests(seq = pageSeq) {
     if (seq !== pageSeq) return;
     refundRequests.value = list;
     refundLoadFailed.value = false;
+    if (locateRefundRequestNo.value && !locateRefundScanDone) {
+      locateRefundFound.value = list.some((r) => r.requestNo === locateRefundRequestNo.value);
+      locateRefundScanned.value = true;
+      // 低危：未命中不锁死，下次刷新/登录回跳后重扫（记录可能刚生成）
+      locateRefundScanDone = locateRefundFound.value;
+      if (locateRefundFound.value) scrollToLocateAnchor('locate-balance-refund');
+    }
   } catch {
     if (seq !== pageSeq) return;
     refundLoadFailed.value = true;
@@ -892,7 +941,7 @@ async function loadRecords(seq = pageSeq) {
         if (rows.length < 20) break;
       }
       locateScanned.value = true;
-      locateScanDone = true;
+      locateScanDone = locateFound.value;
       if (locateFound.value) scrollToLocateAnchor('locate-recharge');
     }
   } catch {

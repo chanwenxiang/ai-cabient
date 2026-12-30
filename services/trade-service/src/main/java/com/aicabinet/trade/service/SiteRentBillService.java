@@ -77,6 +77,14 @@ public class SiteRentBillService {
     @Transactional(readOnly = true)
     public PageResult<SiteRentBillDto> list(Long operatorId, String billMonth, String status,
                                             Long contractId, String keyword, int page, int size) {
+        return list(operatorId, billMonth, status, contractId, keyword, false, page, size);
+    }
+
+    /** overdue=逾期口径：UNPAID 且账期早于当前月（Asia/Shanghai；无到期日字段，工作台计数同口径）。 */
+    @Transactional(readOnly = true)
+    public PageResult<SiteRentBillDto> list(Long operatorId, String billMonth, String status,
+                                            Long contractId, String keyword, boolean overdue,
+                                            int page, int size) {
         permissionService.requirePermission(operatorId, "ops:org:list");
         // 非法账期/状态旧版静默返回空表（假「没账单」）；显式 400
         String month = billMonth == null || billMonth.isBlank() ? null
@@ -90,8 +98,10 @@ public class SiteRentBillService {
         // P1-27：范围下推到 SQL（null=全局不限 / 空集=一台都看不见 / 非空=限定设备）。
         // 原实现不带范围 ⇒ 任何持 ops:org:list 的受限运营都能读到全部合同租金账单（含金额、收款账户掩码）。
         var deviceIds = merchantScopeService.allowedDeviceIds(operatorId);
+        String overdueBeforeMonth = overdue
+                ? YearMonth.now(java.time.ZoneId.of("Asia/Shanghai")).toString() : null;
         var result = billMapper.searchPage(month, st == null ? null : st.toUpperCase(), contractId,
-                deviceIds, keyword, p, s);
+                deviceIds, keyword, overdueBeforeMonth, p, s); 
         return new PageResult<>(result.getRecords().stream().map(this::toDto).toList(), p, s, result.getTotal());
     }
 

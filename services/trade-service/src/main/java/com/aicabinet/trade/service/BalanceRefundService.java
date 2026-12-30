@@ -268,7 +268,9 @@ public class BalanceRefundService {
             // 第10轮批次3：带金额发起审批——V636 首节点 min_amount_cents=50001，
             // ≤¥500 直达财务复核单节点、>¥500 双节点（引擎另按当日累计防拆单算
             // effective_amount）。此前不传金额恒按最严双节点，放宽拍板从未生效。
-            approvalWorkflowService.start(
+            // startRequired：定义缺失/停用/无节点时整笔回滚（含冻结），不留无人能审、
+            // 无超时扫描的冻结悬挂单（start() 静默不建实例）。
+            approvalWorkflowService.startRequired(
                     BIZ_BALANCE_REFUND,
                     String.valueOf(req.getRequestId()),
                     userId,
@@ -435,6 +437,7 @@ public class BalanceRefundService {
         requestMapper.updateById(req);
         auditService.appendLog(operatorId, "BALANCE_REFUND_REJECT", BIZ_BALANCE_REFUND,
                 String.valueOf(req.getRequestId()), "驳回 " + req.getRequestNo());
+        notifyRejectedAfterCommit(req);
         return toDto(req);
     }
 
@@ -559,9 +562,16 @@ public class BalanceRefundService {
                 PaymentService.ChannelRefundResult result = paymentService.refundRechargeChannelPartial(
                         alloc.getRechargeOrderId(), alloc.getAmountCents(),
                         "余额退款申请 " + req.getRequestNo(), alloc.getOutRefundNo());
-                if (result == null || "SUCCESS".equalsIgnoreCase(result.status())) {
+                if (result != null && "SUCCESS".equalsIgnoreCase(result.status())) {
                     succeeded.add(alloc);
-                } else if ("PROCESSING".equalsIgnoreCase(result.status())) {
+                } else if (result == null || "PROCESSING".equalsIgnoreCase(result.status())) {
+                    // 渠道结果 null = 结果未知，绝不当成功结案（会把未退的钱标 REFUNDED）；
+                    // 按在途保持扣款，交查单/对账收口（confirmChannelSliceSuccess/failChannelSlice）。
+                    if (result == null) {
+                        log.warn("balance refund channel result null, keep slice processing "
+                                + "request={} rechargeOrder={} outRefundNo={}",
+                                req.getRequestNo(), alloc.getRechargeOrderId(), alloc.getOutRefundNo());
+                    }
                     processing.add(alloc);
                 } else {
                     failure = new IllegalStateException("渠道退款未确认 status=" + result.status());
@@ -829,6 +839,26 @@ public class BalanceRefundService {
             scheduleBenefitFreeze(req);
             return req;
         }
+        // 状态守卫：只有已扣款在途（PROCESSING）/部分成功（PARTIAL）可结案成功；
+        // PENDING/REJECTED/FAILED/WITHDRAWN 直达此处会把未退/已驳回单复活成 REFUNDED。
+        if (!STATUS_PROCESSING.equals(req.getStatus())
+                && !STATUS_PARTIAL.equals(req.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "退款申请当前状态不可标记成功（" + req.getStatus() + "）");
+        }
+        // 金额守卫：成功+在途切片合计须覆盖申请额（runChannelSlices 成功切片尚未落
+        // SUCCEEDED、以 PROCESSING 计；续退/查单结案时以 SUCCEEDED 计），不足即数据不一致。
+        List<BalanceRefundAllocation> slices = allocationMapper.findByRequestId(requestId);
+        long coveredCents = slices == null ? 0L : slices.stream()
+                .filter(a -> SLICE_SUCCEEDED.equals(a.getStatus())
+                        || SLICE_PROCESSING.equals(a.getStatus()))
+                .mapToLong(a -> Math.max(0, a.getAmountCents()))
+                .sum();
+        if (coveredCents < req.getAmountCents()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "退款切片金额不足以结案（切片合计 " + coveredCents
+                            + " 分 < 申请 " + req.getAmountCents() + " 分），请人工核对");
+        }
         req.setStatus(STATUS_REFUNDED);
         req.setRefundedAt(Instant.now());
         req.setFailReason(null);
@@ -881,6 +911,50 @@ public class BalanceRefundService {
                             });
         } else {
             action.run();
+        }
+    }
+
+    /**
+     * 退余额驳回站内信（2026-12-30 残留闭环）：此前只有退款成功通知，驳回后
+     * 冻结已释放但消费者无感知。bizType=BALANCE_REFUND、bizId=requestNo
+     * （与成功通知同口径，消息中心落充值页定位该笔申请）；金额整数分格式化
+     * 不走浮点。通知在驳回事务提交后发，失败不阻断驳回（充值页可见审核说明）。
+     */
+    private void notifyRejectedAfterCommit(BalanceRefundRequest req) {
+        if (notificationService == null || req.getUserId() == null) {
+            return;
+        }
+        Long notifyUserId = req.getUserId();
+        String requestNo = req.getRequestNo();
+        int amountCents = req.getAmountCents();
+        String remark = req.getReviewRemark();
+        String amount = "¥" + (amountCents / 100) + "."
+                + String.format("%02d", Math.abs(amountCents % 100));
+        String body = "您的退余额申请 " + requestNo + "（" + amount + "）已被驳回，冻结金额已释放"
+                + (remark == null || remark.isBlank() ? "。" : "：" + remark.trim() + "。");
+        Runnable notify = () -> {
+            try {
+                notificationService.notifyConsumerDirectInApp(notifyUserId,
+                        "balance_refund_rejected", "退余额申请已驳回", body,
+                        "BALANCE_REFUND", requestNo,
+                        "balance-refund-rejected:" + requestNo);
+            } catch (RuntimeException e) {
+                log.warn("balance refund reject notify failed request={} err={}",
+                        requestNo, e.getMessage());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    notify.run();
+                                }
+                            });
+        } else {
+            notify.run();
         }
     }
 

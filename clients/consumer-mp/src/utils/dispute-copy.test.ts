@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { consumerDisputeReviewCopy, disputeAmountDiffNote } from './dispute-copy';
+import {
+  consumerDisputeReviewCopy,
+  disputeAmountDiffNote,
+  disputeWithdrawCopy
+} from './dispute-copy';
 
 /**
  * Phase 2.1（2026-11-03）C 端降噪钉测：后端 reason 会拼「｜设备原文：…」运维尾巴，
@@ -144,5 +148,44 @@ describe('dispute-copy · 已结案文案与金额求和（§17 观察）', () =
     expect(note).toContain('¥1.00');
     expect(note).not.toContain('NaN');
     expect(note).not.toContain('—');
+  });
+});
+
+describe('disputeWithdrawCopy · 撤回二次确认（已付/未付）', () => {
+  it('已付：撤回不动钱，文案明示不再扣款或退款', () => {
+    const copy = disputeWithdrawCopy({
+      status: 'OPEN',
+      billPaid: true,
+      withdrawChargeAmountCents: 0
+    });
+    expect(copy?.canWithdraw).toBe(true);
+    expect(copy?.paid).toBe(true);
+    expect(copy?.content).toContain('不会再扣款或退款');
+    expect(copy?.confirmText).toBe('确认撤回');
+  });
+
+  it('未付：确认框明示扣款金额与结案后果', () => {
+    const copy = disputeWithdrawCopy({
+      status: 'OPEN',
+      billPaid: false,
+      withdrawChargeAmountCents: 1234
+    });
+    expect(copy?.canWithdraw).toBe(true);
+    expect(copy?.paid).toBe(false);
+    expect(copy?.chargeAmountCents).toBe(1234);
+    expect(copy?.content).toContain('尚未付款');
+    expect(copy?.content).toContain('¥12.34');
+    expect(copy?.content).toContain('争议随即结案');
+    expect(copy?.confirmText).toBe('确认撤回并扣款');
+  });
+
+  it('billPaid 缺失/金额未知不给入口；非 OPEN 不展示撤回区', () => {
+    expect(disputeWithdrawCopy({ status: 'OPEN' })?.canWithdraw).toBe(false);
+    expect(
+      disputeWithdrawCopy({ status: 'OPEN', billPaid: false, withdrawChargeAmountCents: 0 })
+        ?.canWithdraw
+    ).toBe(false);
+    expect(disputeWithdrawCopy({ status: 'RESOLVED', billPaid: true })).toBeNull();
+    expect(disputeWithdrawCopy(null)).toBeNull();
   });
 });

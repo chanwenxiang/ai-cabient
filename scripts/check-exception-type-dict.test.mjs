@@ -16,15 +16,23 @@
  *
  * 子进程一律走 scripts/lib/async-spawn.mjs（check-gate-runtime-hygiene 禁止 spawnSync）。
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const GATE = join(ROOT, 'scripts', 'check-exception-type-dict.mjs');
-const SANDBOX = join(ROOT, '.tmp', 'exception-dict-selftest');
-const SVC = join(SANDBOX, 'services/trade-service/src/main/java/com/aicabinet/trade/service');
+const TAG = '[check-exception-type-dict.test]';
+let SANDBOX = '';
+let GATE = '';
+let SVC = '';
+// 2026-12-30 gate-root-env-ban：门禁扫描根固定脚本相对仓根，夹具把门禁
+// 本体复制进沙箱 scripts/ 后 spawn 副本（副本仓根即沙箱），不传环境变量。
+// writeTree 每次用 mkdtempSync 建全新沙箱（准备阶段不 rmSync，避免批量护栏），
+// 复制动作放在 runGate 内每次执行。
+const GATE_SRC = join(ROOT, 'scripts', 'check-exception-type-dict.mjs');
+const createdDirs = [];
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -43,7 +51,10 @@ function writeTree({
   titleDrift = null,
   withTitleTs = true
 }) {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('exception-dict-selftest', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
+  GATE = join(SANDBOX, 'scripts', 'check-exception-type-dict.mjs');
+  SVC = join(SANDBOX, 'services/trade-service/src/main/java/com/aicabinet/trade/service');
   mkdirSync(SVC, { recursive: true });
   if (withBootstrap) {
     const pairs = dictEntries.map(([t, label]) => `                "${t}", "${label}"`).join(',\n');
@@ -152,10 +163,9 @@ ${reportTypes
 }
 
 async function runGate() {
-  const r = await runAsync(process.execPath, [GATE], {
-    cwd: ROOT,
-    env: { ...process.env, EXCEPTION_DICT_ROOT: SANDBOX }
-  });
+  mkdirSync(join(SANDBOX, 'scripts'), { recursive: true });
+  copyFileSync(GATE_SRC, GATE);
+  const r = await runAsync(process.execPath, [GATE], { cwd: ROOT });
   return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
 }
 
@@ -251,8 +261,27 @@ try {
     r.status === 1 && r.out.includes('exception-title.ts'),
     `rc=${r.status} ${r.out}`
   );
+  // ⑧ 2026-12-30 gate-root-env-ban 负向：旧 EXCEPTION_DICT_ROOT 指空树不得改扫描根
+  writeTree({
+    dictEntries: [['TYPE_OK', '正常类型']],
+    reportTypes: ['TYPE_OK']
+  });
+  mkdirSync(join(SANDBOX, 'scripts'), { recursive: true });
+  copyFileSync(GATE_SRC, GATE);
+  const envR = await runAsync(process.execPath, [GATE], {
+    cwd: ROOT,
+    env: { ...process.env, EXCEPTION_DICT_ROOT: join(SANDBOX, '__decoy_missing__') }
+  });
+  if (envR.status !== 0) {
+    throw new Error(`旧 EXCEPTION_DICT_ROOT 负向失败（应仍按沙箱仓根判绿）：rc=${envR.status}`);
+  }
+  check(
+    '⑧ 旧 EXCEPTION_DICT_ROOT 改根无效（仍按沙箱仓根判绿）',
+    envR.status === 0,
+    `rc=${envR.status}`
+  );
 } finally {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 if (failed) {

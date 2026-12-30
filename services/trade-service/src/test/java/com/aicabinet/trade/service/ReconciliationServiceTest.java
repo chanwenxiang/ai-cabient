@@ -68,6 +68,54 @@ class ReconciliationServiceTest {
                 org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
     }
 
+    /** 2026-12-30：FAILED 批次详情须透传 errorMessage，运营不用翻审计。 */
+    @Test
+    void getDetail_failedBatch_exposesErrorMessage() {
+        PaymentReconciliation recon = new PaymentReconciliation();
+        recon.setReconId(9L);
+        recon.setReconDate(LocalDate.of(2026, 12, 28));
+        recon.setChannel("ALIPAY");
+        recon.setStatus("FAILED");
+        recon.setDetail("{\"error\":\"failed to unzip alipay bill [httpStatus=200;contentType=application/zip]\"}");
+        when(reconRepository.findById(9L)).thenReturn(Optional.of(recon));
+        when(billLineRepository.findByReconId(9L)).thenReturn(List.of());
+
+        var detail = service.getDetail(1L, 9L);
+
+        assertNotNull(detail.summary().errorMessage());
+        assertTrue(detail.summary().errorMessage().contains("failed to unzip alipay bill"));
+        assertTrue(detail.summary().errorMessage().contains("httpStatus=200"));
+    }
+
+    /** 重跑失败：状态/金额不动，失败原因合并进 detail.error 供详情页展示。 */
+    @Test
+    void recordFailedRun_existingBatch_mergesErrorKeepsStatus() throws Exception {
+        PaymentReconciliation existing = new PaymentReconciliation();
+        existing.setReconId(9L);
+        existing.setReconDate(LocalDate.of(2026, 12, 28));
+        existing.setChannel("ALIPAY");
+        existing.setStatus("MATCHED");
+        existing.setDetail("{\"platformLineCount\":3}");
+        LocalDate date = LocalDate.of(2026, 12, 28);
+        when(reconRepository.findByReconDateAndChannel(date, "ALIPAY"))
+                .thenReturn(Optional.of(existing));
+        when(reconRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        ReconciliationServiceSupport support = new ReconciliationServiceSupport(
+                billLineRepository, paymentOperationRepository, rechargeRepository,
+                billProviderRegistry, new ObjectMapper(), cabinetMetrics, distributedLockService);
+        ReconciliationService withAlert = new ReconciliationService(reconRepository, support,
+                null, mock(OpsAlertDispatcher.class), systemConfigService, auditService,
+                channelFeeLedgerService);
+
+        withAlert.recordFailedRun(date, "ALIPAY", "failed to unzip alipay bill [httpStatus=200]");
+
+        assertEquals("MATCHED", existing.getStatus());
+        var detail = new ObjectMapper().readTree(existing.getDetail());
+        assertEquals(3, detail.get("platformLineCount").asInt());
+        assertTrue(detail.get("error").asText().contains("failed to unzip"));
+        verify(reconRepository).save(existing);
+    }
+
     @Test
     void runDaily_matchedWhenPlatformEqualsLedger() {        LocalDate date = LocalDate.of(2024, 6, 1);
         ZoneId zone = ZoneId.systemDefault();

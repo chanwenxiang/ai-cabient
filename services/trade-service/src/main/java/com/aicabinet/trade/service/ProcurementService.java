@@ -57,6 +57,28 @@ public class ProcurementService {
         this.supplierCredentialService = supplierCredentialService;
     }
 
+    /** 中危21 仓数据范围（setter 可选注入，手工构造零改动；未注入时写入口 fail-closed）。 */
+    private MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMerchantScopeService(MerchantScopeService merchantScopeService) {
+        this.merchantScopeService = merchantScopeService;
+    }
+
+    /**
+     * 中危21：采购退货/作废/取消/收货此前只有 ops:procurement:edit 权限闸，
+     * 无仓数据范围——范围受限运营可操作任意仓单据。统一过
+     * MerchantScopeService.requireWarehouseAccess（全局不限，非全局按可见
+     * 柜机 home_warehouse 推导，范围外 403）。
+     */
+    private void requireWarehouseInScope(Long operatorId, String warehouseId) {
+        if (merchantScopeService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "商户范围服务未装配");
+        }
+        merchantScopeService.requireWarehouseAccess(operatorId, warehouseId);
+    }
+
     public ProcurementService(PermissionService permissionService,
                               SupplierMapper supplierRepository,
                               PurchaseOrderMapper purchaseOrderRepository,
@@ -251,10 +273,15 @@ public class ProcurementService {
     public PurchaseOrderDto createSatellitePurchaseOrder(Long operatorId, CreatePurchaseOrderRequest request) {
         // M7：写操作对齐补货写权限（此前仅仓管归属 + 控制器 view，只读角色可下单）。
         permissionService.requirePermission(operatorId, "merchant:replenishment:request");
-        Warehouse mine = requireOperatorManagedWarehouse(operatorId);
-        if (request.warehouseId() != null && !request.warehouseId().isBlank()
-                && !mine.getWarehouseId().equals(request.warehouseId().trim())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_MISMATCH);
+        List<Warehouse> managed = requireOperatorManagedWarehouses(operatorId);
+        Warehouse mine = managed.get(0);
+        if (request.warehouseId() != null && !request.warehouseId().isBlank()) {
+            String requested = request.warehouseId().trim();
+            mine = managed.stream()
+                    .filter(w -> requested.equals(w.getWarehouseId()))
+                    .findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_MISMATCH));
         }
         // R2-B14：商户端把 refNo 当**客户端幂等键**（`MP-<时间戳>-<随机>`，见 purchase.vue）。
         // 小程序 20s 超时但单其实已建时，重试必须回放同一张单，而不是再生成一张 CREATED
@@ -320,15 +347,16 @@ public class ProcurementService {
     public PurchaseOrderDto receiveSatellitePurchaseOrder(
             Long operatorId, Long purchaseOrderId, ReceivePurchaseOrderRequest request) {
         permissionService.requirePermission(operatorId, "merchant:replenishment:request");
-        Warehouse mine = requireOperatorManagedWarehouse(operatorId);
+        requireOperatorManagedWarehouses(operatorId);
         return runWithPurchaseOrderLock(purchaseOrderId, () -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
-            if (!mine.getWarehouseId().equals(order.getWarehouseId())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_MISMATCH);
+            if (!isOperatorManagedWarehouse(operatorId, order.getWarehouseId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "只能收货本人负责分仓的采购单，该单收货仓不在您的负责范围内");
             }
             ReceivePurchaseOrderRequest forced = new ReceivePurchaseOrderRequest(
-                    request.lines(), request.notes(), mine.getWarehouseId());
+                    request.lines(), request.notes(), order.getWarehouseId());
             return doReceivePurchaseOrder(operatorId, purchaseOrderId, forced);
         });
     }
@@ -357,9 +385,18 @@ public class ProcurementService {
 
     @Transactional(readOnly = true)
     public List<PurchaseOrderDto> listSatellitePurchaseOrders(Long operatorId) {
-        Warehouse mine = requireOperatorManagedWarehouse(operatorId);
-        List<PurchaseOrder> records = purchaseOrderRepository
-                .searchPage(null, mine.getWarehouseId(), false, false, 0, 50).getRecords();
+        List<Warehouse> managed = requireOperatorManagedWarehouses(operatorId);
+        // 本人负责的全部仓合并（每仓取最近 50，合并后按创建时间倒序截 50，
+        // 与前端「仅显示最近 50 单」口径一致）；单仓账号行为不变。
+        List<PurchaseOrder> records = managed.stream()
+                .flatMap(w -> purchaseOrderRepository
+                        .searchPage(null, w.getWarehouseId(), false, false, 0, 50)
+                        .getRecords().stream())
+                .sorted(java.util.Comparator.comparing(
+                        PurchaseOrder::getCreatedAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .limit(50)
+                .toList();
         // 2026-12-27 采购单 sweep：与运营分页列表同口径回填审批待办视图——
         // 此前 map(this::toPurchaseDto) 传 view=null，节点/待处理人永远为空，
         // 小程序待审核单只剩「待审核」三个字，提交人不知道卡在谁手里。
@@ -413,17 +450,17 @@ public class ProcurementService {
     @Transactional
     public void ensurePurchaseOrderApproved(Long operatorId, Long purchaseOrderId) {
         runWithPurchaseOrderLock(purchaseOrderId, () -> {
-            for (int i = 0; i < 4; i++) {
-                PurchaseOrder order = purchaseOrderRepository.findById(purchaseOrderId).orElse(null);
-                if (order == null || !PENDING_APPROVAL.equals(order.getStatus())) {
-                    break;
-                }
+            // 状态以每轮 doReviewPurchaseOrder 返回 DTO 为准，不在循环内逐轮重查同一单（N+1 形态）。
+            PurchaseOrder order = purchaseOrderRepository.findById(purchaseOrderId).orElse(null);
+            String status = order == null ? null : order.getStatus();
+            for (int i = 0; i < 4 && PENDING_APPROVAL.equals(status); i++) {
                 Long actorId = approvalWorkflowService.findAnyPendingAssignee(
                         BIZ_PURCHASE_ORDER, String.valueOf(purchaseOrderId));
                 if (actorId == null) {
                     actorId = operatorId;
                 }
-                doReviewPurchaseOrder(actorId, purchaseOrderId, true, "auto flow", false);
+                status = doReviewPurchaseOrder(actorId, purchaseOrderId, true, "auto flow", false)
+                        .status();
             }
             return null;
         });
@@ -489,6 +526,7 @@ public class ProcurementService {
         return runWithPurchaseOrderLock(purchaseOrderId, () -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+            requireWarehouseInScope(operatorId, order.getWarehouseId());
             String fromStatus = order.getStatus();
             if (CANCELLED.equals(fromStatus)) {
                 return toPurchaseDto(order);
@@ -541,12 +579,13 @@ public class ProcurementService {
     @Transactional
     public PurchaseOrderDto withdrawSatellitePurchaseOrder(Long operatorId, Long purchaseOrderId) {
         permissionService.requirePermission(operatorId, "merchant:replenishment:request");
-        Warehouse mine = requireOperatorManagedWarehouse(operatorId);
+        requireOperatorManagedWarehouses(operatorId);
         return runWithPurchaseOrderLock(purchaseOrderId, () -> {
             PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
-            if (!mine.getWarehouseId().equals(order.getWarehouseId())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_MISMATCH);
+            if (!isOperatorManagedWarehouse(operatorId, order.getWarehouseId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "只能撤回本人负责分仓的采购单，该单收货仓不在您的负责范围内");
             }
             if (!operatorId.equals(order.getOperatorId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能撤回自己提交的采购单");
@@ -608,19 +647,46 @@ public class ProcurementService {
         return new PageResult<>(items, p, s, result.getTotal());
     }
 
+    /**
+     * 采购退货（退回供应商）：仓库存出库留痕（PURCHASE_RETURN 流水）+
+     * 供应商应付同步冲减（RETURN 流水）+ 审计，同事务原子完成。
+     * V668 幂等：带 idempotencyKey 时同键同载荷回放原单（不二次扣仓/冲减），
+     * 同键异载荷或原单已作废 409；无键兼容旧客户端走旧行为。
+     */
     @Transactional
     public PurchaseReturnDto createPurchaseReturn(Long operatorId, CreatePurchaseReturnRequest request) {
         requireWarehouseWrite(operatorId);
         if (request.lines() == null || request.lines().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "return lines required");
         }
+        String idempotencyKey = trimToNull(request.idempotencyKey());
+        if (idempotencyKey != null && idempotencyKey.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "idempotencyKey 不能超过 64 个字符");
+        }
         return runWithPurchaseOrderLock(request.purchaseOrderId(),
-                () -> doCreatePurchaseReturn(operatorId, request));
+                () -> doCreatePurchaseReturn(operatorId, request, idempotencyKey));
     }
 
-    private PurchaseReturnDto doCreatePurchaseReturn(Long operatorId, CreatePurchaseReturnRequest request) {
+    private PurchaseReturnDto doCreatePurchaseReturn(Long operatorId, CreatePurchaseReturnRequest request,
+                                                     String idempotencyKey) {
+        // V668 回放判定在状态/已付款闸之前：原单已完成时即使采购单此后已付清/退完，
+        // 原样重试也应回放原单而不是 409（重试方无法区分「已成功」与「被拒绝」）。
+        String payloadFingerprint = idempotencyKey == null ? null
+                : purchaseReturnFingerprint(request);
+        String legacyFingerprint = idempotencyKey == null ? null
+                : legacyPurchaseReturnFingerprint(operatorId, request);
+        if (idempotencyKey != null) {
+            var replay = purchaseReturnRepository.findByIdempotencyKey(idempotencyKey);
+            if (replay.isPresent()) {
+                // 中危21：回放前先过仓范围，范围外运营不得凭幂等键回放他人退货单。
+                requireWarehouseInScope(operatorId, replay.get().getWarehouseId());
+                return replayPurchaseReturn(replay.get(), payloadFingerprint, legacyFingerprint);
+            }
+        }
         PurchaseOrder order = purchaseOrderRepository.findByIdForUpdate(request.purchaseOrderId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+        requireWarehouseInScope(operatorId, order.getWarehouseId());
         if (!"RECEIVED".equals(order.getStatus()) && !PARTIAL_RECEIVED.equals(order.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "purchase order has no receivable stock to return");
         }
@@ -652,9 +718,25 @@ public class ProcurementService {
                 java.util.Set.of("SUPPLIER", "LOGISTICS", "MERCHANT", "NONE", "UNDETERMINED"),
                 "退货责任方"));
         ret.setDefectiveFlag(request.defective());
+        ret.setIdempotencyKey(idempotencyKey);
+        ret.setPayloadFingerprint(payloadFingerprint);
         ret.setOperatorId(operatorId);
         ret.setCreatedAt(Instant.now());
-        ret = purchaseReturnRepository.save(ret);
+        if (idempotencyKey != null) {
+            // 凭证先行：退货单行即幂等凭证，扣仓/冲减失败整事务回滚不留假凭证。
+            // 跨采购单同键并发（采购单锁互不覆盖）由部分唯一索引兜底：
+            // ON CONFLICT DO NOTHING 返回 0 后回查核对指纹，禁 DuplicateKey 同事务回查。
+            if (purchaseReturnRepository.insertIfAbsent(ret) == 0) {
+                PurchaseReturn concurrentExisting = purchaseReturnRepository
+                        .findByIdempotencyKey(idempotencyKey)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "采购退货幂等键并发冲突，请重试"));
+                requireWarehouseInScope(operatorId, concurrentExisting.getWarehouseId());
+                return replayPurchaseReturn(concurrentExisting, payloadFingerprint, legacyFingerprint);
+            }
+        } else {
+            ret = purchaseReturnRepository.save(ret);
+        }
         long returnedValueCents = 0L;
 
         for (CreatePurchaseReturnRequest.PurchaseReturnLineRequest lineReq : request.lines()) {
@@ -669,7 +751,7 @@ public class ProcurementService {
             // CB-061：退货数量以「件」为单位，扣仓需换算为「支」。
             int packQty = poLine.getPackQty() > 0 ? poLine.getPackQty() : 1;
             int returnCases = lineReq.quantity();
-            int returnPieces = returnCases * packQty;
+            int returnPieces = multiplyExactQty(returnCases, packQty);
 
             int returnable = poLine.getReceivedQty() - poLine.getReturnedQty();
             if (returnCases > returnable) {
@@ -677,9 +759,16 @@ public class ProcurementService {
                         "return qty exceeds returnable for sku=" + poLine.getSkuId()
                                 + " returnable=" + returnable);
             }
-            returnPurchaseStockByAllocation(order, poLine, returnPieces, lineReq.sourceAllocationId(),
+            PurchaseReceiveAllocation allocation = returnPurchaseStockByAllocation(
+                    order, poLine, returnPieces, lineReq.sourceAllocationId(),
                     lineReq.sourceBinId(), operatorId, String.valueOf(ret.getReturnId()));
-            returnedValueCents += (long) returnCases * poLine.getUnitCostCents();
+            // 应付冲减额=退货件数×采购行单价（整数分），与收货累加同口径；溢出 fail-closed。
+            try {
+                returnedValueCents = Math.addExact(returnedValueCents,
+                        Math.multiplyExact((long) returnCases, (long) poLine.getUnitCostCents()));
+            } catch (ArithmeticException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退货金额超出可处理范围");
+            }
             poLine.setReturnedQty(poLine.getReturnedQty() + returnCases);
             purchaseOrderLineRepository.save(poLine);
 
@@ -687,7 +776,9 @@ public class ProcurementService {
             retLine.setReturnId(ret.getReturnId());
             retLine.setPurchaseLineId(poLine.getLineId());
             retLine.setSkuId(poLine.getSkuId());
-            retLine.setBatchNo(poLine.getBatchNo());
+            // 批次以实际扣仓的来源分配为准（采购行批次与分配批次可不一致，
+            // 此前记采购行批次会让退货留痕与仓库流水对不上批）。
+            retLine.setBatchNo(allocation.getBatchNo());
             retLine.setQuantity(lineReq.quantity());
             retLine.setSourceAllocationId(lineReq.sourceAllocationId());
             retLine.setSourceBinId(lineReq.sourceBinId());
@@ -720,6 +811,8 @@ public class ProcurementService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
             PurchaseReturn ret = purchaseReturnRepository.findById(returnId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "采购退货单不存在"));
+            requireWarehouseInScope(operatorId, ret.getWarehouseId());
+            requireWarehouseInScope(operatorId, order.getWarehouseId());
             if ("VOIDED".equals(ret.getStatus())) {
                 return toPurchaseReturnDto(ret);
             }
@@ -740,7 +833,7 @@ public class ProcurementService {
                                 "采购退货行对应的采购行不存在，禁止作废"));
                 int packQty = poLine.getPackQty() > 0 ? poLine.getPackQty() : 1;
                 int returnCases = retLine.getQuantity();
-                int returnPieces = returnCases * packQty;
+                int returnPieces = multiplyExactQty(returnCases, packQty);
                 if (poLine.getReturnedQty() < returnCases) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "采购行已退量小于本退货单数量，台账不一致，禁止作废");
@@ -756,6 +849,7 @@ public class ProcurementService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "分配台账已退量小于本退货单数量，台账不一致，禁止作废");
                 }
+                requireWarehouseInScope(operatorId, allocation.getWarehouseId());
                 warehouseService.restorePurchaseReturnStock(allocation.getWarehouseId(),
                         allocation.getSkuId(), allocation.getBatchNo(), returnPieces,
                         retLine.getSourceBinId(), operatorId, "PURCHASE_RETURN_VOID",
@@ -777,7 +871,8 @@ public class ProcurementService {
         });
     }
 
-    private void returnPurchaseStockByAllocation(PurchaseOrder order, PurchaseOrderLine poLine,
+    private PurchaseReceiveAllocation returnPurchaseStockByAllocation(
+            PurchaseOrder order, PurchaseOrderLine poLine,
                                                  int returnPieces, Long sourceAllocationId, Long sourceBinId,
                                                  Long operatorId, String returnId) {
         List<PurchaseReceiveAllocation> allocations =
@@ -801,10 +896,75 @@ public class ProcurementService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "return qty exceeds unreturned received stock for sku=" + poLine.getSkuId());
         }
+        requireWarehouseInScope(operatorId, allocation.getWarehouseId());
         warehouseService.returnPurchaseStock(allocation.getWarehouseId(), allocation.getSkuId(),
                 allocation.getBatchNo(), returnPieces, sourceBinId, operatorId, "PURCHASE_RETURN", returnId);
         allocation.setReturnedQty(allocation.getReturnedQty() + returnPieces);
         purchaseReceiveAllocationMapper.save(allocation);
+        return allocation;
+    }
+
+    /** V668 回放核对：同键异载荷 409；原单已作废 409（防把作废单当成功回放）；同载荷回放原单。 */
+    private PurchaseReturnDto replayPurchaseReturn(PurchaseReturn existing, String payloadFingerprint,
+                                                   String legacyFingerprint) {
+        if (payloadFingerprint == null
+                || (!payloadFingerprint.equals(existing.getPayloadFingerprint())
+                && !java.util.Objects.equals(legacyFingerprint, existing.getPayloadFingerprint()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "采购退货幂等键已用于不同退货内容（退货单 " + existing.getReturnId()
+                            + "），请更换 idempotencyKey 重新提交");
+        }
+        if ("VOIDED".equals(existing.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该 idempotencyKey 对应的采购退货单已作废（退货单 " + existing.getReturnId()
+                            + "），请更换 idempotencyKey 重新提交");
+        }
+        return toPurchaseReturnDto(existing);
+    }
+
+    /**
+     * V668 载荷指纹：操作人+采购单+备注/归因+逐行意图字段（排序后），SHA-256 hex。
+     * 金额不入指纹——冲减额由采购行单价服务端快照决定，不是客户端意图。
+     */
+    private static String purchaseReturnFingerprint(CreatePurchaseReturnRequest request) {
+        return purchaseReturnFingerprint(request, null);
+    }
+
+    /** 旧指纹（含 operatorId）仅供存量幂等键回放兼容，新单不再写入。 */
+    private static String legacyPurchaseReturnFingerprint(Long operatorId,
+                                                          CreatePurchaseReturnRequest request) {
+        return purchaseReturnFingerprint(request, operatorId);
+    }
+
+    private static String purchaseReturnFingerprint(CreatePurchaseReturnRequest request, Long operatorId) {
+        java.util.List<String> lines = request.lines().stream()
+                .map(l -> l.purchaseLineId() + "\u0001" + l.sourceAllocationId()
+                        + "\u0001" + l.sourceBinId() + "\u0001" + l.quantity())
+                .sorted()
+                .toList();
+        // 指纹不含 operatorId：换人重试同一幂等键应回放原单而非 409（操作人另落 operator_id 列）。
+        String canonical = (operatorId == null ? "" : operatorId + "\u0002") + request.purchaseOrderId()
+                + "\u0002" + trimToNull(request.notes())
+                + "\u0002" + upperOrNull(request.reasonCategory())
+                + "\u0002" + upperOrNull(request.responsibleParty()) 
+                + "\u0002" + request.defective()
+                + "\u0002" + String.join("\u0003", lines);
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /** 件→支换算溢出守卫：超大件数乘 packQty 回绕成小量/负量会错扣库存，fail-closed。 */
+    private static int multiplyExactQty(int cases, int packQty) {
+        try {
+            return Math.multiplyExact(cases, packQty);
+        } catch (ArithmeticException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退货数量超出可处理范围");
+        }
     }
 
     /** 收货/退货共用：分配台账必须与订单行件→支总量及已退总量精确一致。 */
@@ -836,6 +996,14 @@ public class ProcurementService {
     public PurchaseOrderDto receivePurchaseOrder(Long operatorId, Long purchaseOrderId,
                                                  ReceivePurchaseOrderRequest request) {
         requireWarehouseWrite(operatorId);
+        // 中危21 同族：运营收货过仓范围（卫星仓收货走负责人仓校验，不经此闸）。
+        PurchaseOrder snapshot = purchaseOrderRepository.findById(purchaseOrderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PURCHASE_ORDER_NOT_FOUND));
+        requireWarehouseInScope(operatorId, snapshot.getWarehouseId());
+        if (request != null && request.receiveWarehouseId() != null
+                && !request.receiveWarehouseId().isBlank()) {
+            requireWarehouseInScope(operatorId, request.receiveWarehouseId().trim());
+        }
         return runWithPurchaseOrderLock(purchaseOrderId,
                 () -> doReceivePurchaseOrder(operatorId, purchaseOrderId, request));
     }
@@ -1276,6 +1444,12 @@ public class ProcurementService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /** 归因枚举落库口径为大写（validateEnumOrNull），指纹同口径归一防大小写误判异载荷。 */
+    private static String upperOrNull(String value) {
+        String trimmed = trimToNull(value);
+        return trimmed == null ? null : trimmed.toUpperCase();
+    } 
+
     /** 归因字段可空（未分类）但不可任意值：脏枚举会污染退货原因/责任方统计且前端无标签。 */
     private static String validateEnumOrNull(String value, java.util.Set<String> allowed, String label) {
         String trimmed = trimToNull(value);
@@ -1346,10 +1520,52 @@ public class ProcurementService {
                         HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_REQUIRED));
     }
 
+    /**
+     * 本人负责的全部启用分仓（warehouse_manager 集合）。此前卫星采购只认按仓号
+     * 排序的第一仓：负责人同时管多仓时，其余仓的采购单在商户端不可见、不可
+     * 收货（后台建的待收货单只剩撤回/无收货入口，2026-12-29 验收）。列表/收货/
+     * 撤回一律按「单据仓 ∈ 本人负责仓集合」判定，集合外 fail-closed。
+     */
+    private List<Warehouse> operatorManagedWarehouses(Long operatorId) {
+        List<Warehouse> warehouses = warehouseRepository.findActiveByManagerUserId(operatorId);
+        if (warehouses != null && !warehouses.isEmpty()) {
+            return warehouses;
+        }
+        return warehouseRepository.findFirstActiveByManagerUserId(operatorId)
+                .map(List::of)
+                .orElseGet(List::of);
+    }
+
+    private List<Warehouse> requireOperatorManagedWarehouses(Long operatorId) {
+        List<Warehouse> warehouses = operatorManagedWarehouses(operatorId);
+        if (warehouses.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, ApiMessages.SATELLITE_WAREHOUSE_REQUIRED);
+        }
+        return warehouses;
+    }
+
+    private boolean isOperatorManagedWarehouse(Long operatorId, String warehouseId) {
+        if (warehouseId == null || warehouseId.isBlank()) {
+            return false;
+        }
+        return operatorManagedWarehouses(operatorId).stream()
+                .anyMatch(w -> warehouseId.trim().equals(w.getWarehouseId()));
+    }
+
     private List<PurchaseOrderLineDto> fillSatelliteLineCosts(List<PurchaseOrderLineDto> lines) {
         if (lines == null) {
             return List.of();
         }
+        // 目录价批量点查（禁逐行 findById N+1）；报错仍按行序判定，口径不变。
+        java.util.Map<String, SkuCatalog> skuById = lines.isEmpty() ? java.util.Map.of()
+                : skuCatalogRepository.findBySkuIds(
+                        lines.stream()
+                                .map(l -> l.skuId() == null ? null : l.skuId().trim())
+                                .filter(id -> id != null && !id.isEmpty())
+                                .distinct().toList())
+                .stream().collect(java.util.stream.Collectors.toMap(
+                        SkuCatalog::getSkuId, s -> s, (first, duplicate) -> first));
         return lines.stream().map(line -> {
             if (line.skuId() == null || line.skuId().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "商品未指定，无法下单");
@@ -1359,9 +1575,11 @@ public class ProcurementService {
             // 供应商应付（receivedValueCents → recordReceive）与成本口径。
             // packQty 同理不信客户端：件装数决定收货件→支换算与每支成本，客户端传小
             // 会少入库存、传大则凭空抬高库存；一律取服务端 SKU 快照落订单行。
-            SkuCatalog sku = skuCatalogRepository.findById(line.skuId().trim())
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.BAD_REQUEST, "商品未维护采购价，无法下单"));
+            SkuCatalog sku = skuById.get(line.skuId().trim());
+            if (sku == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "商品未维护采购价，无法下单");
+            }
             int cost = catalogUnitCost(sku);
             return new PurchaseOrderLineDto(
                     line.lineId(),

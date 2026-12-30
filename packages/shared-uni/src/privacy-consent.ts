@@ -12,7 +12,25 @@ export function isH5PrivacyRuntime(): boolean {
   );
 }
 
+/**
+ * 中危 55：平台已同意但本地落盘失败时，进程内记住已同意，避免弹窗/门禁
+ * 与平台状态不一致把用户困住；不伪装已持久化（下次进入可能再提示）。
+ */
+let sessionPrivacyConsent = false;
+let privacyConsentPersisted = false;
+
 export function hasPrivacyConsent(): boolean {
+  if (sessionPrivacyConsent) return true;
+  try {
+    return uni.getStorageSync(PRIVACY_CONSENT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** 本地同意标记是否已落盘（false=仅进程内同意，下次进入可能再提示）。 */
+export function isPrivacyConsentPersisted(): boolean {
+  if (privacyConsentPersisted) return true;
   try {
     return uni.getStorageSync(PRIVACY_CONSENT_KEY) === '1';
   } catch {
@@ -51,6 +69,7 @@ function resolvePendingAlipayAgree() {
 export function declinePrivacyConsent(): void {
   // 置拒绝标志：此后监听器收到的新隐私事件立即 disagree，不能只排空当前队列
   privacyDeclined = true;
+  sessionPrivacyConsent = false;
   const events = pendingAlipayEvents;
   pendingAlipayEvents = [];
   for (const event of events) {
@@ -91,6 +110,33 @@ export function installAlipayPrivacyListener(): boolean {
     alipayListenerInstalled = false;
   }
   return alipayListenerInstalled;
+}
+
+/** requirePrivacyAuthorize 无回调超时：旧值 60s 让用户点多次无任何反馈（2026-12-30 实测）。 */
+export const PRIVACY_AUTHORIZE_TIMEOUT_MS = 8_000;
+
+function persistPrivacyConsent(): boolean {
+  try {
+    uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
+    const ok =
+      typeof uni.getStorageSync !== 'function' || uni.getStorageSync(PRIVACY_CONSENT_KEY) === '1';
+    if (ok) privacyConsentPersisted = true;
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 官方同意按钮（open-type=agreePrivacyAuthorization）的 agree 事件回调里调用：
+ * 平台已同步同意，只需放行挂起事件 + 落本地标记，不再 requirePrivacyAuthorize 二次模拟。
+ * 返回本地标记是否落盘成功（失败时平台侧同意仍有效，调用方提示但不应困住用户）。
+ */
+export function confirmPrivacyConsentFromAgreeButton(): boolean {
+  privacyDeclined = false;
+  sessionPrivacyConsent = true;
+  resolvePendingAlipayAgree();
+  return persistPrivacyConsent();
 }
 
 export function acceptPrivacyConsent(): Promise<boolean> {
@@ -134,7 +180,7 @@ function doAcceptPrivacyConsent(): Promise<boolean> {
         }
         resolve(ok);
       };
-      const timer = setTimeout(() => finish(false), 60_000);
+      const timer = setTimeout(() => finish(false), PRIVACY_AUTHORIZE_TIMEOUT_MS);
       try {
         if (!globalListenerReady) {
           subscription = alipay.onNeedPrivacyAuthorization?.(listener);
@@ -149,15 +195,18 @@ function doAcceptPrivacyConsent(): Promise<boolean> {
         finish(false);
       }
     }).then((ok) => {
-      if (ok) uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
-      return ok;
+      if (!ok) return false;
+      // 平台已同意：落盘失败只影响下次提示，不得报未完成困住用户（中危 55）
+      sessionPrivacyConsent = true;
+      persistPrivacyConsent();
+      return true;
     });
   }
-  uni.setStorageSync(PRIVACY_CONSENT_KEY, '1');
-  privacyDeclined = false;
+  const persisted = persistPrivacyConsent();
+  if (persisted) privacyDeclined = false;
   // 无 requirePrivacyAuthorize 的兜底路径也要放行已挂起的事件，否则同意了仍挂死。
-  resolvePendingAlipayAgree();
-  return Promise.resolve(true);
+  if (persisted) resolvePendingAlipayAgree();
+  return Promise.resolve(persisted);
 }
 
 /** H5 且未同意时需要弹出首屏隐私窗。 */
@@ -252,15 +301,17 @@ export function shouldShowMpPrivacyConsent(): Promise<boolean> {
     // 否则常驻监听排队的隐私事件永远等不到用户决定。
     return Promise.resolve(!hasPrivacyConsent());
   }
-  if (typeof alipayGetSetting === 'function') {
+  if (typeof alipayGetSetting === 'function' && isAlipayMpRuntime()) {
     return new Promise<boolean>((resolve) => {
       try {
         alipayGetSetting({
           success: (res) => resolve(res?.needAuthorization === true),
-          fail: () => resolve(false)
+          // 支付宝查询失败不能直接不弹：常驻监听已把隐私事件排队，不弹就无人 resolve；
+          // 按本地同意键兜底（已同意不打扰，未同意弹官方同意按钮）。微信端仍走下方官方弹窗兜底。
+          fail: () => resolve(!hasPrivacyConsent())
         });
       } catch {
-        resolve(false);
+        resolve(!hasPrivacyConsent());
       }
     });
   }

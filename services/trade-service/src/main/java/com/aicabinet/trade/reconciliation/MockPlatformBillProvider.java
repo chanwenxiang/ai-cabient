@@ -74,6 +74,16 @@ public class MockPlatformBillProvider implements PlatformBillProvider {
 
     @Override
     public List<PlatformBillLine> fetchDailyBill(LocalDate date) {
+        return fetchDailyBill(date, "MOCK");
+    }
+
+    /**
+     * 按渠道过滤的 mock 账单：WECHAT/ALIPAY 只给本渠道行，MOCK 给全网关聚合。
+     * 此前任意渠道都返回聚合账单，微信/支付宝两边各记一份全量（双渠道重复）。
+     */
+    public List<PlatformBillLine> fetchDailyBill(LocalDate date, String channel) {
+        String ch = channel == null || channel.isBlank() ? "MOCK" : channel.trim().toUpperCase(Locale.ROOT);
+        boolean aggregate = "MOCK".equals(ch);
         if (!properties.mockEnabled()) {
             return List.of();
         }
@@ -84,6 +94,10 @@ public class MockPlatformBillProvider implements PlatformBillProvider {
 
         for (CabinetOrder order : orderRepository.findByCreatedAtBetween(start, end)) {
             if (!isGatewayBillableOrder(order)) {
+                continue;
+            }
+            if (!aggregate && !ch.equalsIgnoreCase(
+                    order.getPayChannel() == null ? "" : order.getPayChannel().trim())) {
                 continue;
             }
             lines.add(new PlatformBillLine(
@@ -98,6 +112,10 @@ public class MockPlatformBillProvider implements PlatformBillProvider {
             ));
         }
         for (RechargeOrder recharge : rechargeRepository.findPaidBetween(start, end)) {
+            if (!aggregate && !ch.equalsIgnoreCase(
+                    recharge.getChannel() == null ? "" : recharge.getChannel().trim())) {
+                continue;
+            }
             lines.add(new PlatformBillLine(
                     "WX-MOCK-RCH-" + recharge.getOrderId(),
                     recharge.getOrderId(),
@@ -111,6 +129,10 @@ public class MockPlatformBillProvider implements PlatformBillProvider {
         }
         // 通道退款（负向）与 ledger 中 WECHAT/ALIPAY RECHARGE_REFUND/REFUND 对齐
         for (PaymentOperation refund : findGatewayRefunds(start, end)) {
+            if (!aggregate && !ch.equalsIgnoreCase(
+                    refund.getChannel() == null ? "" : refund.getChannel().trim())) {
+                continue;
+            }
             String merchantOrderNo = firstNonBlank(refund.getOrderId(),
                     rechargeOrderIdFromIdempotency(refund.getIdempotencyKey()));
             lines.add(new PlatformBillLine(

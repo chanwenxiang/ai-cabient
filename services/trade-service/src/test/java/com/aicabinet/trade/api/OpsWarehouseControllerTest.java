@@ -186,15 +186,15 @@ class OpsWarehouseControllerTest {
     void closeSheets_scopedOperatorWithoutWarehouseId_pushesDownScope() {
         // 2026-12-12 改判：范围账号的「全部仓库」= 我管的全部仓库（范围下推），不再是 403。
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
-        when(monthlyCloseSheetService.listSheetsInScope(any(), any(), anyInt(), anyInt()))
+        when(monthlyCloseSheetService.listSheetsInScope(any(), any(), any(), anyInt(), anyInt()))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
         var scope = mock(com.aicabinet.trade.service.MerchantScopeService.class);
         when(scope.isGlobalScope(9L)).thenReturn(false);
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
-        assertEquals(0, controllerWithScope(scope).closeSheets(request, null, null, 0, 20).code());
-        verify(monthlyCloseSheetService).listSheetsInScope(java.util.Set.of("WH-MINE"), null, 0, 20);
-        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), anyInt(), anyInt());
+        assertEquals(0, controllerWithScope(scope).closeSheets(request, null, null, null, 0, 20).code());
+        verify(monthlyCloseSheetService).listSheetsInScope(java.util.Set.of("WH-MINE"), null, null, 0, 20);
+        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), any(), anyInt(), anyInt());
     }
 
     @Test
@@ -205,24 +205,24 @@ class OpsWarehouseControllerTest {
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> controllerWithScope(scope).closeSheets(request, "WH-OTHER", null, 0, 20));
+                () -> controllerWithScope(scope).closeSheets(request, "WH-OTHER", null, null, 0, 20));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), anyInt(), anyInt());
-        verify(monthlyCloseSheetService, never()).listSheetsInScope(any(), any(), anyInt(), anyInt());
+        verify(monthlyCloseSheetService, never()).listSheets(any(), any(), any(), anyInt(), anyInt());
+        verify(monthlyCloseSheetService, never()).listSheetsInScope(any(), any(), any(), anyInt(), anyInt());
     }
 
     @Test
     void closeSheets_allowsInScopeWarehouse() {
         when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(9L);
-        when(monthlyCloseSheetService.listSheets("WH-MINE", null, 0, 20))
+        when(monthlyCloseSheetService.listSheets("WH-MINE", null, null, 0, 20))
                 .thenReturn(new PageResult<>(List.of(), 0, 20, 0));
         var scope = mock(com.aicabinet.trade.service.MerchantScopeService.class);
         when(scope.isGlobalScope(9L)).thenReturn(false);
         when(scope.allowedDevices(9L)).thenReturn(devicesOf("WH-MINE"));
 
-        assertEquals(0, controllerWithScope(scope).closeSheets(request, "WH-MINE", null, 0, 20).code());
-        verify(monthlyCloseSheetService).listSheets("WH-MINE", null, 0, 20);
+        assertEquals(0, controllerWithScope(scope).closeSheets(request, "WH-MINE", null, null, 0, 20).code());
+        verify(monthlyCloseSheetService).listSheets("WH-MINE", null, null, 0, 20);
     }
 
     private OpsWarehouseController controllerWithScope(com.aicabinet.trade.service.MerchantScopeService scope) {

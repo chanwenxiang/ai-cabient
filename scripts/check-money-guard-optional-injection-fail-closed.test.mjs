@@ -161,9 +161,74 @@ write(
 assert.deepEqual(gate.evaluate(BOX), [], '清理类 != null 包裹误红');
 write(CS, csMoney);
 
+// R2 或短路 fail-open：guard == null || guard.check()（2026-12-30 语义补）
+write(
+  CS,
+  csMoney.replace(
+    `    if (csMoneyGuardService == null) {
+      throw new IllegalStateException("guard missing");
+    }
+    csMoneyGuardService.requireCsMoneyAllowed(operatorId);`,
+    `    boolean ok = csMoneyGuardService == null || csMoneyGuardService.check(operatorId);`
+  )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R2')),
+  'R2 或短路 fail-open 未判红'
+);
+write(CS, csMoney);
+
+// R2 缺失 return true 放行
+write(
+  CS,
+  csMoney.replace(
+    `  void refund(long operatorId) {
+    if (csMoneyGuardService == null) {
+      throw new IllegalStateException("guard missing");
+    }
+    csMoneyGuardService.requireCsMoneyAllowed(operatorId);
+  }`,
+    `  boolean refund(long operatorId) {
+    if (csMoneyGuardService == null) return true;
+    return csMoneyGuardService.check(operatorId);
+  }`
+  )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R2')),
+  'R2 缺失 return true 未判红'
+);
+write(CS, csMoney);
+
+// R2 else return true 不是拦截
+write(
+  CS,
+  csMoney.replace(
+    `  void refund(long operatorId) {
+    if (csMoneyGuardService == null) {
+      throw new IllegalStateException("guard missing");
+    }
+    csMoneyGuardService.requireCsMoneyAllowed(operatorId);
+  }`,
+    `  boolean refund(long operatorId) {
+    if (csMoneyGuardService != null) {
+      return csMoneyGuardService.check(operatorId);
+    } else {
+      return true;
+    }
+  }`
+  )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('R2')),
+  'R2 else return true 未判红'
+);
+write(CS, csMoney);
+assert.deepEqual(gate.evaluate(BOX), [], '语义补例恢复后应绿');
+
 // 空扫描面 fail-closed
 assert.ok(gate.evaluate(join(BOX, 'no-such-root')).length > 0, '空扫描面未判红');
 
 console.log(
-  '[check-money-guard-optional-injection-fail-closed.test] OK：9 项断言全过（R1/R2 三形态/R3/注释假锚/空面）'
+  '[check-money-guard-optional-injection-fail-closed.test] OK：13 项断言全过（R1/R2 六形态/R3/注释假锚/空面）'
 );

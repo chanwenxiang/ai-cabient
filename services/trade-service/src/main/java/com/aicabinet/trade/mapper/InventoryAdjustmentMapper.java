@@ -49,6 +49,35 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
                 .findFirst();
     }
 
+    /** V669 商户报损幂等回放：同提交人同幂等键的既有调整行。 */
+    default List<InventoryAdjustment> findBySubmitterIdAndIdempotencyKey(
+            Long submitterId, String idempotencyKey) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getSubmitterId, submitterId)
+                .eq(InventoryAdjustment::getIdempotencyKey, idempotencyKey)
+                .orderByAsc(InventoryAdjustment::getAdjustmentId));
+    }
+
+    /**
+     * V669 无幂等键旧客户端短窗防重：同提交人同柜同 SKU 同盘亏量同原因分类、
+     * 窗口内已有报损行（双击第二下合并回放，不二次扣库存）。
+     */
+    default Optional<InventoryAdjustment> findRecentLossBySubmitterDeviceSku(
+            Long submitterId, String deviceId, String skuId, int delta,
+            String reasonCategory, Instant since) {
+        return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()
+                .eq(InventoryAdjustment::getSubmitterId, submitterId)
+                .eq(InventoryAdjustment::getDeviceId, deviceId)
+                .eq(InventoryAdjustment::getSkuId, skuId)
+                .eq(InventoryAdjustment::getDelta, delta)
+                .eq(InventoryAdjustment::getReasonCategory, reasonCategory)
+                .ge(InventoryAdjustment::getCreatedAt, since)
+                .orderByDesc(InventoryAdjustment::getAdjustmentId)
+                .last("LIMIT 1"))
+                .stream()
+                .findFirst();
+    }
+
     /** E-02：某柜全部待审批盘盈行（按 SKU 挂到设备详情库存行，供商户端展示待审批单号/状态）。 */
     default List<InventoryAdjustment> findPendingByDeviceId(String deviceId) {
         return selectList(Wrappers.<InventoryAdjustment>lambdaQuery()

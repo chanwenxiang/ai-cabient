@@ -159,10 +159,11 @@ class OpsReplenishmentScopePushdownTest {
     @Test
     @DisplayName("路线规划：批量柜号逐台过闸，越权一台即整体拒绝（不静默裁剪）")
     void planRoute_deniesWhenAnyDeviceOutOfScope() {
-        // lenient：本用例先以 DEV-OK 调用同一个桩（严格模式下会被判成「桩参数不匹配」）
+        // 批量入口走 requireDeviceAccess（非空柜号与 requireDeviceFilter 同判据，
+        // 空值不跳过、直接拒）；lenient：先以 DEV-OK 调用同一个桩。
         org.mockito.Mockito.lenient()
                 .doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, ApiMessages.PERMISSION_DENIED))
-                .when(merchantScopeService).requireDeviceFilter(OPERATOR, "DEV-OTHER");
+                .when(merchantScopeService).requireDeviceAccess(OPERATOR, "DEV-OTHER");
         var body = new com.aicabinet.common.dto.PlanRouteRequest(
                 "路线A", 100000009L, null, List.of("DEV-OK", "DEV-OTHER"), 1.0, 2.0);
 
@@ -171,7 +172,7 @@ class OpsReplenishmentScopePushdownTest {
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         // 范围内的那台也要被检查过（顺序：先 OK 后 OTHER），且整条路线一条都不落库
-        verify(merchantScopeService).requireDeviceFilter(OPERATOR, "DEV-OK");
+        verify(merchantScopeService).requireDeviceAccess(OPERATOR, "DEV-OK");
         verifyNoInteractions(replenishmentService);
     }
 

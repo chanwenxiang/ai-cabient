@@ -57,13 +57,18 @@ const PRODUCER_RES = [
   { name: 'cat', re: /(?:^|[\s;&(])cat\s/ },
   { name: 'docker logs', re: /\bdocker\s+(?:logs|compose\b[^|]*\blogs)\b/ },
   { name: 'journalctl', re: /\bjournalctl\b/ },
-  { name: 'grep -r 递归', re: /\bgrep\s+-[A-Za-z]*[rR]/ }
+  { name: 'grep -r 递归', re: /\bgrep\s+-[A-Za-z]*[rR]/ },
+  { name: 'find 大输出', re: /(?:^|[\s;&(])find\s/ }
 ];
 
 function isEarlyExitConsumer(segment) {
   const s = segment.trim();
   // grep -q / -qi / -qE / --quiet（-c 是全量读完，不算早退）
   if (/\bgrep\s+(?:-[A-Za-z]*q[A-Za-z]*|--quiet)\b/.test(s)) return 'grep -q';
+  // grep -m N / --max-count=N 命中够数即早退，同 grep -q
+  if (/\bgrep\s+(?:-[A-Za-z]*m\s*\d|--max-count(?:=|\s+)\d)/.test(s)) return 'grep -m';
+  // awk '…{exit}' 首行即退，同 head
+  if (/\bawk\b[^|]*\bexit\b/.test(s)) return 'awk exit';
   if (/(?:^|[\s;&(])head(?:\s|$)/.test(s)) return 'head';
   // sed -n '1,30p' 全量读完放行；脚本里带 q 命令（'1,30q' / '/re/q'）才早退
   const sed = s.match(/\bsed\s+(?:-[A-Za-z]*n[A-Za-z]*\s+)?(['"])(.*?)\1/);

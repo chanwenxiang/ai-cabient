@@ -170,6 +170,18 @@ export function bpsText(v: unknown, digits = 2, empty = EMPTY_STAT): string {
   return `${(n / 100).toFixed(digits)}%`;
 }
 
+/** bps → 百分数数值（表单回填单源，禁止各页 `(bps / 100)` 内联换算丢精度口径）。 */
+export function bpsToPercentNumber(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n / 100 : 0;
+}
+
+/** 百分数数值 → 整数 bps（表单写回单源，与 bpsToPercentNumber 互逆到 1bp）。 */
+export function percentToBps(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+}
+
 /**
  * 金额分 → 元（数值，图表/数值型表单回填用；空/非法按 0）。
  * 行内改价输入框不要用它（浮点元值会露长尾），走 {@link centsToYuanInput} 字符串草稿。

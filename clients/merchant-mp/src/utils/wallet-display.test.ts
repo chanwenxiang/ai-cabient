@@ -78,12 +78,13 @@ describe('walletLedgerRemark', () => {
   });
 });
 
-describe('批次2 提现撤回', () => {
-  it('仅商户钱包待审核可撤回', () => {
+describe('提现撤回', () => {
+  it('商户/线长钱包待审核均可撤回，其余状态不可', () => {
     expect(canWithdrawMerchantWithdraw('merchant', 'PENDING_REVIEW')).toBe(true);
+    expect(canWithdrawMerchantWithdraw('line', 'PENDING_REVIEW')).toBe(true);
     for (const s of ['APPROVED', 'PAYING', 'PAID', 'REJECTED', 'CANCELLED', '', null]) {
       expect(canWithdrawMerchantWithdraw('merchant', s)).toBe(false);
+      expect(canWithdrawMerchantWithdraw('line', s)).toBe(false);
     }
-    expect(canWithdrawMerchantWithdraw('line', 'PENDING_REVIEW')).toBe(false);
   });
 });

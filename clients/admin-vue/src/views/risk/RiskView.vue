@@ -35,6 +35,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="eventsCrud"
+              pref-key="events"
               row-key="eventId"
               selectable
               :empty-text="eventKeyword.trim() ? '无匹配风险事件，请调整关键词' : '暂无风险事件'"
@@ -186,6 +187,7 @@
           <div class="table-scroll-inner">
             <CrudTable
               :table="blacklistCrud"
+              pref-key="blacklist"
               row-key="userId"
               selectable
               :empty-text="
@@ -392,6 +394,8 @@ function resetBlacklistFilters(): void {
 // 🔴 不得预置 'events'：深链 ?tab=blacklist 首查只拉黑名单，loaded 却声称事件已拉，
 // 切回风险事件时 onTabChange 跳过加载 ⇒ 永久空表（只能 F5）。两 tab 都以实际拉取成功为准。
 const loaded = ref(new Set<string>());
+const appliedEventKeyword = ref('');
+const appliedBlacklistKeyword = ref('');
 const addDialog = ref(false);
 // H08：不再预填 userId=1（误触会把无关用户拉黑）；必填校验交给 el-form rules
 const addFormRef = ref<FormInstance>();
@@ -417,7 +421,8 @@ const eventsCrud = useCrudTable<RiskEventRow>({
   autoLoad: false,
   fetchPage: async (params) => {
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    if (eventKeyword.value.trim()) q.set('keyword', eventKeyword.value.trim());
+    appliedEventKeyword.value = eventKeyword.value.trim();
+    if (appliedEventKeyword.value) q.set('keyword', appliedEventKeyword.value);
     const data = await api.request<PageResult<RiskEventRow> | RiskEventRow[]>(
       AdminEndpoints.riskEventsList(q),
       'GET'
@@ -439,7 +444,8 @@ const blacklistCrud = useCrudTable<BlacklistRow>({
       return { items: [], total: 0 };
     }
     const q = new URLSearchParams({ page: String(params.page), size: String(params.size) });
-    if (blacklistKeyword.value.trim()) q.set('keyword', blacklistKeyword.value.trim());
+    appliedBlacklistKeyword.value = blacklistKeyword.value.trim();
+    if (appliedBlacklistKeyword.value) q.set('keyword', appliedBlacklistKeyword.value);
     const data = await api.request<PageResult<BlacklistRow>>(
       AdminEndpoints.riskBlacklistList(q),
       'GET'
@@ -462,6 +468,7 @@ const exportButtonLabel = computed(() =>
 // 两种导出共用同一列集（risk-admin-guards 常量，后端 OpsCsvExportService 同序）。
 const { onExport: exportEvents } = useListCsv({
   filePrefix: '风险事件',
+  scope: () => ({ total: eventsCrud.total, selected: eventsCrud.hasSelection }),
   headers: RISK_EVENT_EXPORT_HEADERS,
   toRows: () =>
     eventsCrud.pickSelected(eventsCrud.items).map((row) =>
@@ -476,6 +483,7 @@ const { onExport: exportEvents } = useListCsv({
 
 const { onExport: exportBlacklist } = useListCsv({
   filePrefix: '黑名单',
+  scope: () => ({ total: blacklistCrud.total, selected: blacklistCrud.hasSelection }),
   headers: RISK_BLACKLIST_EXPORT_HEADERS,
   toRows: () =>
     blacklistCrud
@@ -494,8 +502,12 @@ async function onExport() {
     return;
   }
   try {
+    const appliedKeyword = isBlacklist ? appliedBlacklistKeyword.value : appliedEventKeyword.value;
+    const exportUrl =
+      (isBlacklist ? AdminEndpoints.riskBlacklistExport : AdminEndpoints.riskEventsExport) +
+      (appliedKeyword ? `?keyword=${encodeURIComponent(appliedKeyword)}` : '');
     const result = await downloadAuthFile(
-      isBlacklist ? AdminEndpoints.riskBlacklistExport : AdminEndpoints.riskEventsExport,
+      exportUrl,
       csvFileName(isBlacklist ? '黑名单' : '风险事件')
     );
     if (result.truncated) {

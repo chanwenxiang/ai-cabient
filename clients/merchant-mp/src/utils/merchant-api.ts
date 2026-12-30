@@ -6,7 +6,7 @@ import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { withQuery } from '@aicabinet/shared-uni/query';
 import { clearPreferredDeviceId } from '@/utils/preferred-device';
-import { getOrgFilter, setOrgFilter } from '@/utils/org-filter';
+import { getOrgFilter, resolveExportMerchantId, setOrgFilter } from '@/utils/org-filter';
 import {
   mpRequest,
   createMpApiError,
@@ -550,14 +550,15 @@ export { softFallback } from '@/utils/soft-fallback';
  *  接口层审计（2026-10-20）H3：401 对齐 JSON 层——静默刷新后重试一次，仍失败才登出。 */
 function uploadMerchantAuthedFile(
   url: string,
-  filePath: string
+  filePath: string,
+  formData?: Record<string, string>
 ): Promise<import('@aicabinet/shared-types').FileAttachmentDto> {
-  return uploadMerchantAuthedFileOnce(url, filePath).catch(async (e) => {
+  return uploadMerchantAuthedFileOnce(url, filePath, formData).catch(async (e) => {
     if (e instanceof Error && e.message === 'UPLOAD_AUTH_EXPIRED') {
       const ok = await refreshTokenSilently(mpApiSession).catch(() => false);
       if (ok) {
         // R2-B11：重试仍 401（如账号被禁）也不让哨兵码漏到页面；对齐 uploadJiangyiCapturePhoto
-        return uploadMerchantAuthedFileOnce(url, filePath).catch((retryErr) => {
+        return uploadMerchantAuthedFileOnce(url, filePath, formData).catch((retryErr) => {
           if (retryErr instanceof Error && retryErr.message === 'UPLOAD_AUTH_EXPIRED') {
             throw handleUnauthorized();
           }
@@ -572,7 +573,8 @@ function uploadMerchantAuthedFile(
 
 function uploadMerchantAuthedFileOnce(
   url: string,
-  filePath: string
+  filePath: string,
+  formData?: Record<string, string>
 ): Promise<import('@aicabinet/shared-types').FileAttachmentDto> {
   return new Promise((resolve, reject) => {
     if (!isMerchantLoggedIn()) {
@@ -591,6 +593,7 @@ function uploadMerchantAuthedFileOnce(
       url,
       filePath,
       name: 'file',
+      formData,
       header,
       // #ifdef H5
       withCredentials: true,
@@ -647,6 +650,33 @@ export function uploadStocktakeEvidenceFile(
     merchantAbsUrl(MerchantEndpoints.warehouseStocktakeEvidence(stocktakeId)),
     filePath
   );
+}
+
+/** 营业执照照片上传（资质提交前置）：返回站内私有媒体 url，回填资质提交。 */
+export function uploadBusinessLicenseFile(
+  merchantId: string,
+  filePath: string
+): Promise<import('@aicabinet/shared-types').FileAttachmentDto> {
+  return uploadMerchantAuthedFile(
+    merchantAbsUrl(MerchantEndpoints.qualificationBusinessLicense),
+    filePath,
+    { merchantId }
+  );
+}
+
+/**
+ * 营业执照照片预览本地路径：站内私有媒体须带 Bearer 下载（image 标签不能），
+ * 外链直用。失败返回 ''，展示层回退「已上传」文案。
+ */
+export async function downloadBusinessLicenseFile(url?: string | null): Promise<string> {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  if (isAbsoluteHttpUrl(value)) return value;
+  try {
+    return await downloadAuthedFile(merchantAbsUrl(value));
+  } catch {
+    return '';
+  }
 }
 
 /** Auth-aware download for evidence stream URLs (image tags cannot send Bearer). */
@@ -969,6 +999,29 @@ export const merchantApi = {
       'POST',
       { password }
     ),
+  /** owner 转让：仅商户管理员可转给同商户在职成员，转让者降为店员（后端校验兜底） */
+  transferTeamOwnership: (userId: number) =>
+    request<import('@aicabinet/shared-types').MerchantUserDto>(
+      MerchantEndpoints.teamUserTransferOwnership(userId),
+      'POST'
+    ),
+  /** 账户状态（资质/退出/进件）自助只读，范围为绑定商户集 */
+  accountStatus: () => request<MerchantAccountStatus>(MerchantEndpoints.accountStatus),
+  /** 商户意见反馈：提交（idempotencyKey 防连点重复落单）/ 我的列表 / 撤回 / 满意度评价 */
+  submitFeedback: (body: {
+    feedbackType: string;
+    content: string;
+    contactInfo?: string;
+    idempotencyKey?: string;
+  }) => request<MerchantFeedbackRow>(MerchantEndpoints.feedback, 'POST', body),
+  myFeedback: () => request<MerchantFeedbackRow[]>(MerchantEndpoints.feedbackMine),
+  withdrawFeedback: (feedbackId: number) =>
+    request<MerchantFeedbackRow>(MerchantEndpoints.feedbackWithdraw(feedbackId), 'POST'),
+  rateFeedback: (feedbackId: number, rating: number, comment?: string) =>
+    request<MerchantFeedbackRow>(MerchantEndpoints.feedbackRating(feedbackId), 'POST', {
+      rating,
+      comment: comment || undefined
+    }),
   notifyPrefs: () =>
     request<import('@aicabinet/shared-types').OpenApiMerchantNotifyPrefDto>(
       MerchantEndpoints.notifyPrefs
@@ -1140,6 +1193,70 @@ export const merchantApi = {
   /** 批次2 提现撤回：仅待审核可撤，冻结金额释放回可用余额 */
   walletWithdrawWithdraw: (requestId: number | string) =>
     request(MerchantEndpoints.walletWithdrawWithdraw(requestId), 'POST'),
+  /** 线长提现撤回：仅待审核可撤（与商户同构） */
+  lineWalletWithdrawWithdraw: (requestId: number | string) =>
+    request(MerchantEndpoints.lineWalletWithdrawWithdraw(requestId), 'POST'),
+  /** 租赁押金商户只读 + 事件 */
+  rentalDeposits: () => request<MerchantRentalDeposit[]>(MerchantEndpoints.rentalDeposits),
+  rentalDepositEvents: (depositId: number | string) =>
+    request<MerchantRentalDepositEvent[]>(MerchantEndpoints.rentalDepositEvents(depositId)),
+  /** 报损/临期下架发起（责任方待认定，走分级审批） */
+  deviceWriteOff: (
+    deviceId: string,
+    body: {
+      skuId: string;
+      quantity: number;
+      batchNo?: string;
+      reasonCode: string;
+      note?: string;
+      /** V671/V672 幂等键：同键同载荷回放原单防重复扣库存 */
+      idempotencyKey?: string;
+    }
+  ) =>
+    request<{ docNo: string; pendingApproval: boolean; totalCostCents: number }>(
+      MerchantEndpoints.deviceWriteOff(deviceId),
+      'POST',
+      body
+    ),
+  /** 调拨单（调入仓在本人范围）+ 逐行收货 */
+  warehouseTransfers: (status?: string) =>
+    request<MerchantWarehouseTransfer[]>(
+      withQuery(MerchantEndpoints.warehouseTransfers, { status })
+    ),
+  warehouseTransferReceive: (
+    transferId: number | string,
+    lines: Array<{
+      lineId: number;
+      receivedQty: number;
+      lossQty: number;
+      returnedQty: number;
+      lossReason?: string;
+    }>
+  ) =>
+    request<MerchantWarehouseTransfer>(
+      MerchantEndpoints.warehouseTransferReceive(transferId),
+      'POST',
+      { lines }
+    ),
+  /** 线长推广任务本人只读 */
+  linePromoTasks: (status?: string) =>
+    request<{ items: MerchantLinePromoTask[]; total: number }>(
+      withQuery(MerchantEndpoints.linePromoTasks, { status, page: 0, size: 50 })
+    ),
+  /** 资质提交/重提（落 PENDING 待运营审核） */
+  qualificationSubmit: (body: {
+    merchantId: string;
+    legalPerson: string;
+    businessLicenseUrl: string;
+  }) => request<MerchantAccountStatusRow>(MerchantEndpoints.qualificationSubmit, 'POST', body),
+  /** 进件自助建单/重提（强制提交审批，仅登记） */
+  onboardingSubmit: (body: {
+    merchantId: string;
+    channel: string;
+    externalMchId?: string;
+    externalRef?: string;
+    note?: string;
+  }) => request(MerchantEndpoints.onboardingSubmit, 'POST', body),
   dailySettlements: (from: string, to: string) =>
     request<import('@aicabinet/shared-types').MerchantDailySettlement[]>(
       MerchantEndpoints.settlementsDaily(from, to)
@@ -1153,6 +1270,21 @@ export const merchantApi = {
     request<import('@aicabinet/shared-types').MerchantSettlementBillDto[]>(
       withQuery(MerchantEndpoints.settlementsMonthlyBills, { from, to })
     ),
+  /** 商户管理员确认月结单：回传页面商户分成合计（分）二次确认，幂等 */
+  confirmSettlementBill: (billNo: string, expectedMerchantCents: number) =>
+    request<{ billNo: string; status: string; confirmedAt?: string | null }>(
+      MerchantEndpoints.settlementBillConfirm(billNo),
+      'POST',
+      { expectedMerchantCents }
+    ),
+  /** 商户管理员提出结算异议：进争议队列不自动改账，重复提出返回同一处理单 */
+  objectSettlementBill: (billNo: string, reason: string) =>
+    request<{
+      billNo: string;
+      status: string;
+      exceptionId?: string | null;
+      alreadyOpen: boolean;
+    }>(MerchantEndpoints.settlementBillObjection(billNo), 'POST', { reason }),
   /** 商户账单（图4 对照，2026-10-15）：销售报表口径，month=yyyy-MM，deviceId 空=全部设备 */
   monthlyBill: (month: string, deviceId?: string) =>
     request<import('@aicabinet/shared-types').MerchantMonthlyBill>(
@@ -1162,23 +1294,39 @@ export const merchantApi = {
     request<
       import('@aicabinet/shared-types').PageResult<import('@aicabinet/shared-types').RevenueSplit>
     >(withQuery(MerchantEndpoints.revenueSplits, { page, size, status, from, to })),
-  // 导出与列表同组织范围：merchantId 缺省取组织上下文（getOrgFilter），
-  // 后端与绑定集取交集；此前除订单外导出恒为全部绑定商户（2026-12-29 审查）。
+  // 导出与列表同范围（高危 20，判据见 org-filter.resolveExportMerchantId）：
+  // 订单列表带 merchantId、柜机列表按组织过滤 ⇒ 导出缺省跟随组织（'org'）；
+  // 结算/分账列表后端不接受 merchantId、恒全量 ⇒ 导出缺省不得按组织收窄（'all'），
+  // 否则看着全量列表导出却只有所选组织。显式传 merchantId 一律尊重。
   exportSettlementsUrl: (from: string, to: string, merchantId?: string) =>
     merchantAbsUrl(
-      MerchantEndpoints.settlementsExport(from, to, merchantId ?? (getOrgFilter() || undefined))
+      MerchantEndpoints.settlementsExport(
+        from,
+        to,
+        resolveExportMerchantId('all', merchantId, getOrgFilter())
+      )
     ),
   exportOrdersUrl: (deviceId?: string, merchantId?: string) =>
     merchantAbsUrl(
-      MerchantEndpoints.ordersExport(deviceId, merchantId ?? (getOrgFilter() || undefined))
+      MerchantEndpoints.ordersExport(
+        deviceId,
+        resolveExportMerchantId('org', merchantId, getOrgFilter())
+      )
     ),
   exportSplitsUrl: (status?: string, from?: string, to?: string, merchantId?: string) =>
     merchantAbsUrl(
-      MerchantEndpoints.splitsExport(status, from, to, merchantId ?? (getOrgFilter() || undefined))
+      MerchantEndpoints.splitsExport(
+        status,
+        from,
+        to,
+        resolveExportMerchantId('all', merchantId, getOrgFilter())
+      )
     ),
   exportDeviceReportsUrl: (merchantId?: string) =>
     merchantAbsUrl(
-      MerchantEndpoints.deviceReportsExport(merchantId ?? (getOrgFilter() || undefined))
+      MerchantEndpoints.deviceReportsExport(
+        resolveExportMerchantId('org', merchantId, getOrgFilter())
+      )
     ),
   // 2026-12-09：带 deviceId——导出与页面当前货柜保持一致（此前恒为全部柜）
   exportSalesReportsUrl: (
@@ -1194,7 +1342,8 @@ export const merchantApi = {
         fromDate,
         toDate,
         deviceId,
-        merchantId: merchantId ?? (getOrgFilter() || undefined)
+        // 经营分析/销售报表列表恒全量（后端不接受 merchantId），导出同口径不按组织收窄
+        merchantId: resolveExportMerchantId('all', merchantId, getOrgFilter())
       })
     ),
   replenishmentSuggestions: (deviceId: string) =>
@@ -1440,6 +1589,24 @@ export const merchantApi = {
         import('@aicabinet/shared-types').OpenApiMerchantDisputeSummaryDto
       >
     >(withQuery(MerchantEndpoints.disputes, { page, size, status })),
+  /** 维修申请：提交报修工单（merchant:repair:request） */
+  createRepairRequest: (body: MerchantRepairCreateBody) =>
+    request<MerchantRepairTicket>(MerchantEndpoints.repairRequests, 'POST', body),
+  /** 维修申请列表：status 筛选 + merchantId 组织收窄（服务端分页，total 与列表同口径） */
+  repairRequests: (status?: string, merchantId?: string, page = 0, size = 50) =>
+    request<import('@aicabinet/shared-types').PageResult<MerchantRepairTicket>>(
+      withQuery(MerchantEndpoints.repairRequests, {
+        status: status || undefined,
+        merchantId: merchantId || undefined,
+        page,
+        size
+      })
+    ),
+  /** 维修申请取消：仅商户自报 OPEN、创建人或商户管理员可取消（merchant:repair:request） */
+  cancelRepairRequest: (ticketId: string, reason: string) =>
+    request<MerchantRepairTicket>(MerchantEndpoints.repairRequestCancel(ticketId), 'POST', {
+      reason
+    }),
   orders: (
     opts: {
       deviceId?: string;
@@ -1706,6 +1873,154 @@ export interface DeviceFaultOrderItem {
   reportedAt: string;
 }
 
+/**
+ * 商户维修工单（提交/列表/取消共用行）。本地 interface 先行，
+ * OpenAPI 生成类型就绪后可换 OpenApi 别名（同 DeviceFaultOrderItem 先例）。
+ * 字段全可选容错：后端未下发/为空时页面走兜底文案，不崩。
+ */
+export interface MerchantRepairTicket {
+  /** 后端 Long 数字；容错 string 以防生成类型切换时页面崩。 */
+  ticketId: string | number;
+  deviceId?: string | null;
+  deviceName?: string | null;
+  merchantId?: string | null;
+  merchantName?: string | null;
+  title?: string | null;
+  faultType?: string | null;
+  status?: string | null;
+  assignee?: string | null;
+  priority?: string | null;
+  remark?: string | null;
+  createdBy?: string | number | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  closedAt?: string | null;
+  source?: string | null;
+  /** 后端按查看人下发：创建人本人或商户管理员且商户自报 OPEN 时 true（取消限创建人） */
+  canCancel?: boolean | null;
+}
+
+/** 账户状态自助只读行（资质/退出，本地 interface 先行，同 MerchantRepairTicket 先例）。 */
+export interface MerchantAccountStatusRow {
+  merchantId: string;
+  merchantName?: string | null;
+  merchantStatus?: string | null;
+  qualificationStatus?: string | null;
+  qualificationRejectReason?: string | null;
+  qualificationGraceUntil?: string | null;
+  exitStatus?: string | null;
+  exitObservationEndsAt?: string | null;
+  legalPerson?: string | null;
+  businessLicenseUrl?: string | null;
+}
+
+export interface MerchantRentalDeposit {
+  depositId: number;
+  deviceId: string;
+  merchantId: string;
+  amountCents?: number | null;
+  balanceCents?: number | null;
+  status?: string | null;
+  chargeMode?: string | null;
+  monthlyRefundCents?: number | null;
+  refundStartMonth?: number | null;
+  expireRewardCents?: number | null;
+  contractYears?: number | null;
+  settledAt?: string | null;
+  createdAt?: string | null;
+}
+
+export interface MerchantRentalDepositEvent {
+  eventId: number;
+  eventType?: string | null;
+  amountCents?: number | null;
+  reason?: string | null;
+  createdAt?: string | null;
+}
+
+export interface MerchantWarehouseTransferLine {
+  lineId: number;
+  skuId: string;
+  batchNo?: string | null;
+  expiryDate?: string | null;
+  quantity: number;
+  receivedQty: number;
+  lossQty: number;
+  returnedQty: number;
+  inTransitQty: number;
+}
+
+export interface MerchantWarehouseTransfer {
+  transferId: number;
+  transferNo?: string | null;
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  status: string;
+  notes?: string | null;
+  shippedAt?: string | null;
+  receivedAt?: string | null;
+  createdAt?: string | null;
+  lines: MerchantWarehouseTransferLine[];
+}
+
+export interface MerchantLinePromoTask {
+  taskId: number;
+  managerId: number;
+  title: string;
+  routeCode?: string | null;
+  targetQty: number;
+  doneQty: number;
+  bountyCents: number;
+  status: string;
+  dueDate?: string | null;
+  updatedAt?: string | null;
+}
+
+/** 支付进件状态自助只读行（渠道/状态/驳回原因）。 */
+export interface MerchantOnboardingStatusRow {
+  merchantId: string;
+  merchantName?: string | null;
+  channel?: string | null;
+  status?: string | null;
+  rejectReason?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface MerchantAccountStatus {
+  merchants: MerchantAccountStatusRow[];
+  onboarding: MerchantOnboardingStatusRow[];
+}
+
+/** 商户意见反馈行（通用反馈链 UserFeedbackDto 的商户端子集）。 */
+export interface MerchantFeedbackRow {
+  feedbackId: number;
+  feedbackType?: string | null;
+  content?: string | null;
+  status?: string | null;
+  reply?: string | null;
+  handledAt?: string | null;
+  createdAt?: string | null;
+  messages?: Array<{
+    messageId?: number | null;
+    authorType?: string | null;
+    body?: string | null;
+    createdAt?: string | null;
+  }> | null;
+  satisfactionRating?: number | null;
+  satisfactionComment?: string | null;
+}
+
+/** 维修申请提交 body（remark 空时省略，不发空串）。 */
+export interface MerchantRepairCreateBody {
+  deviceId: string;
+  title: string;
+  faultType: string;
+  priority: string;
+  remark?: string;
+  /** V672 幂等键：同键同载荷回放原单 */
+  idempotencyKey?: string;
+}
+
 export function canEditPricing(me: import('@aicabinet/shared-types').MerchantMe | null) {
   if (!me?.merchants?.length) return false;
   return me.merchants.some((m) => m.allowMerchantPricingEdit);
@@ -1866,6 +2181,16 @@ export function fetchWithdrawConfirmTicket(
 ): Promise<WithdrawConfirmTicket> {
   return request<WithdrawConfirmTicket>(
     MerchantEndpoints.walletWithdrawConfirmTicket(requestId),
+    'GET'
+  );
+}
+
+/** 线长提现确认收款票据（与商户同构，mchId/appId 服务端下发）。 */
+export function fetchLineWithdrawConfirmTicket(
+  requestId: number | string
+): Promise<WithdrawConfirmTicket> {
+  return request<WithdrawConfirmTicket>(
+    MerchantEndpoints.lineWalletWithdrawConfirmTicket(requestId),
     'GET'
   );
 }

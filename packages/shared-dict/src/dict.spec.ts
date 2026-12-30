@@ -15,7 +15,10 @@ import {
   auditTargetLabel,
   formatConsistencyMessage,
   formatConsistencyTableName,
-  formatConsistencyValue
+  formatConsistencyValue,
+  actorDisplayName,
+  displayLabel,
+  isPinnedLabelDict
 } from './index.ts';
 
 function assert(cond: unknown, msg: string) {
@@ -120,5 +123,33 @@ eq(
   '提现已打款但资金池无出款流水',
   '资金池出款类型中文'
 );
+
+// 中危：渠道标签钉死 baseline，运行时覆盖不得改渠道事实
+assert(isPinnedLabelDict('pay_channel'), 'pay_channel 钉死');
+setDictOverrides({
+  pay_channel: { WECHAT: '支付宝', ALIPAY: '微信' },
+  verify_channel: { WECHAT: '短信' }
+});
+eq(dictLabel('pay_channel', 'WECHAT'), '微信', '渠道覆盖不生效 WECHAT');
+eq(dictLabel('pay_channel', 'ALIPAY'), '支付宝', '渠道覆盖不生效 ALIPAY');
+eq(displayLabel('pay_channel', 'PAYSCORE'), '微信支付分', '支付分 baseline');
+eq(dictLabel('verify_channel', 'WECHAT'), '微信', '验证渠道覆盖不生效');
+assert(
+  dictOptions('pay_channel').every((o) => o.label !== '支付宝' || o.value === 'ALIPAY'),
+  '渠道下拉不被覆盖改名'
+);
+clearDictOverrides();
+
+// 中危：操作人无姓名回退脱敏手机号，绝不全号
+eq(actorDisplayName({ phone: '13812341234' }), '138****1234', '操作人手机号脱敏');
+eq(actorDisplayName({ name: '13812341234' }), '138****1234', '姓名是手机号也脱敏');
+eq(actorDisplayName({ name: '张三', phone: '13812341234' }), '张三', '有姓名用姓名');
+eq(actorDisplayName({ name: '张三13812341234' }), '张三138****1234', '姓名嵌手机号脱敏');
+assert(isPinnedLabelDict('platform_bill_trade_type'), '账单 trade_type 渠道钉死');
+setDictOverrides({ platform_bill_trade_type: { WECHAT: '支付宝支付' } });
+eq(dictLabel('platform_bill_trade_type', 'WECHAT'), '微信支付', '账单渠道覆盖不生效');
+clearDictOverrides();
+eq(actorDisplayName({}), '系统', '无信息系统');
+eq(actorDisplayName({ userId: 9 }), '账号 9', '账号兜底');
 
 console.log('shared-dict dict.spec: 全部通过');

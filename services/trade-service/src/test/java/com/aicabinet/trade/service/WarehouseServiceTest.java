@@ -272,6 +272,19 @@ class WarehouseServiceTest {
         verify(movementRepository, never()).save(any());
     }
 
+    /** 中危：整单状态白名单——未知状态拣货/发运/取消一律冲突，不流转不扣仓。 */
+    @Test
+    void outbound_unknownStatus_pickShipCancelAllConflict() {
+        WarehouseOutbound outbound = outbound(15L, "SOME_NEW_STATE");
+        when(outboundRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(outbound));
+        assertThrows(ResponseStatusException.class, () -> warehouseService.markPicked(15L));
+        assertThrows(ResponseStatusException.class, () -> warehouseService.shipOutbound(1L, 15L));
+        assertThrows(ResponseStatusException.class,
+                () -> warehouseService.cancelUnreceivedOutbound(15L, 1L));
+        assertEquals("SOME_NEW_STATE", outbound.getStatus());
+        verify(movementRepository, never()).save(any());
+    }
+
     @Test
     void handoverReceipt_receivedNotDowngraded_cancelledNotRevived_partialMonotonic() {
         WarehouseOutbound outbound = outbound(14L, "SHIPPED");
@@ -462,7 +475,10 @@ class WarehouseServiceTest {
     }
 
     @Test
-    void tryCreateOutboundFromLines_allocatesBinStockBeforeUnassignedRemainder() {
+    void tryCreateOutboundFromLines_capsAllocationAtBinStockWhenBinRowsExist() {
+        // 新口径：该批次已有货位库存时，分配量封顶到货位可用量（4），余量 2
+        // 不再落 binId=null 行——无货位行发运时会被「必须分配货位」拦死、单据卡死；
+        // 不足部分走下一批次，无下一批次即半满足（由调用方显性化），不静默凑满。
         stubOutboundSave(506L);
         WarehouseInventory lot = inventoryLot("SKU-1", "B1", 10);
         WarehouseBinStock binRow = binStock(7L, "SKU-1", "B1", 4);
@@ -471,19 +487,19 @@ class WarehouseServiceTest {
         when(inventoryRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(
                 TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(Optional.of(lot));
         when(outboundLineRepository.sumAllocatedQty(TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(0);
+        when(outboundLineRepository.sumAllocatedQtyByBin(7L, "SKU-1", "B1")).thenReturn(0);
         when(binStockRepository.findByWarehouseIdAndSkuIdAndBatchNoForUpdate(
                 TEST_WAREHOUSE_ID, "SKU-1", "B1")).thenReturn(List.of(binRow));
 
-        warehouseService.tryCreateOutboundFromLines(
+        Long outboundId = warehouseService.tryCreateOutboundFromLines(
                 6L, null, 100L, Map.of("SKU-1", 6), TEST_WAREHOUSE_ID);
 
+        assertEquals(506L, outboundId);
         ArgumentCaptor<WarehouseOutboundLine> captor = ArgumentCaptor.forClass(WarehouseOutboundLine.class);
-        verify(outboundLineRepository, times(2)).save(captor.capture());
+        verify(outboundLineRepository, times(1)).save(captor.capture());
         List<WarehouseOutboundLine> lines = captor.getAllValues();
         assertEquals(7L, lines.get(0).getBinId());
         assertEquals(4, lines.get(0).getQuantity());
-        assertNull(lines.get(1).getBinId());
-        assertEquals(2, lines.get(1).getQuantity());
     }
 
     @Test

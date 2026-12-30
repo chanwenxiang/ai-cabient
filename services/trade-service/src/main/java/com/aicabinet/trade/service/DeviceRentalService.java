@@ -569,6 +569,48 @@ public class DeviceRentalService {
         return depositMapper.findScoped(merchantScopeService.pushdownDeviceIds(operatorId, null));
     }
 
+    /** 商户自助押金视图（不下发运营备注/倒扣开关等内部字段）。 */
+    public record MerchantDepositView(Long depositId, String deviceId, String merchantId,
+                                      Long amountCents, Long balanceCents, String status,
+                                      String chargeMode, Long monthlyRefundCents,
+                                      Integer refundStartMonth, Long expireRewardCents,
+                                      Integer contractYears, Instant settledAt, Instant createdAt) {}
+
+    public record MerchantDepositEventView(Long eventId, String eventType, Long amountCents,
+                                           String reason, Instant createdAt) {}
+
+    /** 商户本人押金列表：范围恒为绑定商户集（allowedMerchantIds），空集 fail-closed 返回空。 */
+    @Transactional(readOnly = true)
+    public List<MerchantDepositView> myDeposits(Long userId) {
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
+        if (allowed == null || allowed.isEmpty()) {
+            return List.of();
+        }
+        return listDeposits(userId).stream()
+                .filter(d -> d.getMerchantId() != null && allowed.contains(d.getMerchantId()))
+                .map(d -> new MerchantDepositView(d.getDepositId(), d.getDeviceId(), d.getMerchantId(),
+                        d.getAmountCents(), d.getBalanceCents(), d.getStatus(), d.getChargeMode(),
+                        d.getMonthlyRefundCents(), d.getRefundStartMonth(), d.getExpireRewardCents(),
+                        d.getContractYears(), d.getSettledAt(), d.getCreatedAt()))
+                .toList();
+    }
+
+    /** 商户本人押金事件：先验押金归属绑定商户集，再取事件（不下发 operatorId）。 */
+    @Transactional(readOnly = true)
+    public List<MerchantDepositEventView> myDepositEvents(Long userId, Long depositId) {
+        java.util.Set<String> allowed = merchantScopeService.allowedMerchantIds(userId);
+        DeviceRentalDeposit deposit = depositId == null ? null : depositMapper.selectById(depositId);
+        if (deposit == null || allowed == null || deposit.getMerchantId() == null
+                || !allowed.contains(deposit.getMerchantId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "押金不存在");
+        }
+        merchantScopeService.requireDeviceAccess(userId, deposit.getDeviceId());
+        return depositEventMapper.findByDepositOrderByCreatedDesc(depositId).stream()
+                .map(e -> new MerchantDepositEventView(e.getEventId(), e.getEventType(),
+                        e.getAmountCents(), e.getReason(), e.getCreatedAt()))
+                .toList();
+    }
+
     // ── 月租账单 ──────────────────────────────────────────────────────────
 
     public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
@@ -576,9 +618,23 @@ public class DeviceRentalService {
         return listBills(operatorId, billMonth, status, deviceId, null, page, size);
     }
 
+    /** 逾期判据单源：UNPAID 且账期 ≤（今日-宽限天数-1）所在月，锁柜与工作台计数/下钻共用。 */
+    String overdueBeforeMonth() {
+        LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Shanghai"));
+        int graceDays = Math.max(0, systemConfigService.getInt(CFG_OVERDUE_LOCK_DAYS, 15));
+        return YearMonth.from(today.minusDays(graceDays + 1L)).toString();
+    }
+
     @Transactional(readOnly = true)
     public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
                                                   String deviceId, String keyword, int page, int size) {
+        return listBills(operatorId, billMonth, status, deviceId, keyword, false, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<DeviceRentalBill> listBills(Long operatorId, String billMonth, String status,
+                                                  String deviceId, String keyword, boolean overdue,
+                                                  int page, int size) {
         permissionService.requirePermission(operatorId, "ops:fund:list");
         if (status != null && !status.isBlank()
                 && !Set.of(CabinetConstants.FEE_BILL_STATUS_UNPAID,
@@ -597,7 +653,8 @@ public class DeviceRentalService {
         int s = monthResolver.clampPageSize(size);
         // R23X C43 同族：月租账单此前只按 deviceId 过滤、operatorId 只用于鉴权 ⇒ 域受限账号翻全平台
         var result = billMapper.searchPage(blankToNull(billMonth), blankToNull(status),
-                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword, p, s);
+                merchantScopeService.pushdownDeviceIds(operatorId, deviceId), keyword,
+                overdue ? overdueBeforeMonth() : null, p, s); 
         return new PageResult<>(result.getRecords(), p, s, result.getTotal());
     }
 
@@ -856,7 +913,6 @@ public class DeviceRentalService {
         ZoneId zone = ZoneId.of("Asia/Shanghai");
         LocalDate today = LocalDate.ofInstant(clock.instant(), zone);
         String currentMonth = YearMonth.from(today).toString();
-        int graceDays = Math.max(0, systemConfigService.getInt(CFG_OVERDUE_LOCK_DAYS, 15));
 
         StringBuilder summary = new StringBuilder();
 
@@ -885,10 +941,16 @@ public class DeviceRentalService {
         }
 
         // ②+③ 欠租锁柜 / 结清解锁
-        String overdueBeforeMonth = YearMonth.from(today.minusDays(graceDays + 1L)).toString();
+        String overdueBeforeMonth = overdueBeforeMonth(); 
         List<DeviceRentalBill> unpaid = billMapper.findUnpaidUpTo(overdueBeforeMonth);
         List<String> overdueDevices = unpaid.stream().map(DeviceRentalBill::getDeviceId).distinct().toList();
 
+        // 欠租柜机批量点查（禁逐台 findById N+1）；锁柜判定仍逐台串行。
+        java.util.Map<String, DeviceInfo> deviceById = overdueDevices.isEmpty()
+                ? java.util.Map.of()
+                : deviceMapper.selectBatchIds(overdueDevices).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                DeviceInfo::getDeviceId, d -> d, (a, b) -> a));
         int locked = 0;
         for (String deviceId : overdueDevices) {
             DeviceRentalBill oldest = unpaid.stream()
@@ -897,7 +959,7 @@ public class DeviceRentalService {
             if (oldest == null) {
                 continue;
             }
-            DeviceInfo device = deviceMapper.findById(deviceId).orElse(null);
+            DeviceInfo device = deviceById.get(deviceId);
             if (device == null || Boolean.TRUE.equals(device.getSalesLocked())) {
                 // 已锁（不论原因）不再重复下发
                 if (device != null) {

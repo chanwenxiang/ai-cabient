@@ -1153,11 +1153,21 @@ public class InventoryLotService {
      */
     @Transactional
     public PullOffTask ensureOpenPullOffTask(String lotId) {
+        return ensureOpenPullOffTask(lotId, null);
+    }
+
+    /** @param allowedDeviceIds 数据范围（null=全局）；lot 加载后、任何状态变更前校验（中危22） */
+    @Transactional
+    public PullOffTask ensureOpenPullOffTask(String lotId,
+                                             java.util.Collection<String> allowedDeviceIds) {
         if (lotId == null || lotId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "批次不能为空");
         }
         DeviceSkuLot lot = lotRepository.findById(lotId.trim())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "批次不存在"));
+        if (allowedDeviceIds != null && !allowedDeviceIds.contains(lot.getDeviceId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该批次不在你的数据范围内");
+        }
         if (lot.getQuantity() <= 0) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "批次已无库存");
         }

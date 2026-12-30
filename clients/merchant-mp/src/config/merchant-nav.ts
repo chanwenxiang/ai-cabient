@@ -193,6 +193,15 @@ export const MERCHANT_MORE_NAV: MerchantNavItem[] = [
     icon: 'replenish'
   },
   {
+    key: 'repair-requests',
+    title: '维修申请',
+    desc: '柜机故障报修与进度',
+    url: '/pages/repair-requests/repair-requests',
+    perm: 'merchant:repair:view',
+    pack: 'field',
+    icon: 'cabinet'
+  },
+  {
     key: 'warehouse-stocktake',
     title: '仓库盘点',
     desc: '对本人负责的分仓盘点实盘，拍照留证，差异过账',

@@ -415,6 +415,14 @@ public class MerchantTeamAdminService {
         return MERCHANT.equals(roleKey) || MERCHANT_ADMIN.equals(roleKey);
     }
 
+    /**
+     * 商户管理员判定（roleKey=merchant/merchant_admin，与 owner 转让同口径）。
+     * 供结算单确认/异议等「仅商户管理员」写入口复用；财务/店长/店员/客服均不算。
+     */
+    public boolean isMerchantAdmin(Long userId) {
+        return userId != null && isAdminUser(userId);
+    }
+
     /** V605：停用/降权最后一名在职管理员时拒绝（按目标绑定的每个商户逐一校验）。 */
     private void assertNotLastActiveAdmin(Long targetUserId) {
         if (!isAdminUser(targetUserId)) {
@@ -447,16 +455,22 @@ public class MerchantTeamAdminService {
         if (activeUserIds.isEmpty()) {
             return 0;
         }
-        Map<Long, String> roleKeyById = new java.util.HashMap<>();
-        return userRoleRepository.findByIdUserIdIn(activeUserIds).stream()
+        List<OpsUserRole> activeUserRoles = userRoleRepository.findByIdUserIdIn(activeUserIds).stream()
                 .filter(ur -> activeUserIds.contains(ur.getId().getUserId()))
+                .toList();
+        // 角色批量点查（禁逐条 findById N+1）。
+        Map<Long, String> roleKeyById = activeUserRoles.isEmpty() ? Map.of()
+                : roleRepository.selectBatchIds(activeUserRoles.stream()
+                                .map(ur -> ur.getId().getRoleId()).distinct().toList())
+                        .stream().collect(Collectors.toMap(
+                                OpsRole::getRoleId, OpsRole::getRoleKey, (a, b) -> a));
+        return activeUserRoles.stream()
                 .filter(ur -> {
                     long roleId = ur.getId().getRoleId();
                     if (roleId == MERCHANT_ROLE_ID) {
                         return true;
                     }
-                    String key = roleKeyById.computeIfAbsent(roleId,
-                            id -> roleRepository.findById(id).map(OpsRole::getRoleKey).orElse(""));
+                    String key = roleKeyById.getOrDefault(roleId, "");
                     return MERCHANT.equals(key) || MERCHANT_ADMIN.equals(key);
                 })
                 .map(ur -> ur.getId().getUserId())
@@ -520,10 +534,16 @@ public class MerchantTeamAdminService {
     }
 
     private String resolveMerchantRoleKey(Long userId) {
-        return userRoleRepository.findByIdUserId(userId).stream()
-                .map(ur -> roleRepository.findById(ur.getId().getRoleId()))
-                .flatMap(Optional::stream)
-                .map(OpsRole::getRoleKey)
+        // 角色批量点查（禁逐条 findById N+1）；命中顺序仍按用户角色行序。
+        List<OpsUserRole> userRoles = userRoleRepository.findByIdUserId(userId);
+        Map<Long, String> roleKeyById = userRoles.isEmpty() ? Map.of()
+                : roleRepository.selectBatchIds(userRoles.stream()
+                                .map(ur -> ur.getId().getRoleId()).distinct().toList())
+                        .stream().collect(Collectors.toMap(
+                                OpsRole::getRoleId, OpsRole::getRoleKey, (a, b) -> a));
+        return userRoles.stream()
+                .map(ur -> roleKeyById.get(ur.getId().getRoleId()))
+                .filter(java.util.Objects::nonNull)
                 .filter(MERCHANT_TEAM_ROLE_KEYS::contains)
                 .map(key -> MERCHANT_ADMIN.equals(key) ? MERCHANT : key)
                 .findFirst()

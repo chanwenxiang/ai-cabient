@@ -25,16 +25,6 @@
     "reason": "非金额：shareBps→百分比提示文案，费率不是金额"
   },
   {
-    "file": "clients/admin-vue/src/views/merchants/MerchantSplitsView.vue",
-    "count": 4,
-    "reason": "非金额：platformRateBps→百分比（展示/表单/导出五处），费率不是金额"
-  },
-  {
-    "file": "clients/admin-vue/src/views/reports/SalesReportsView.vue",
-    "count": 1,
-    "reason": "非金额：单价除法 revenue/orders/100 与 revenue/qty/100（导出用）"
-  },
-  {
     "file": "clients/admin-vue/src/views/system/OrgSitesView.vue",
     "count": 1,
     "reason": "非金额：shareBps→百分比（列表展示 + 表单回填），费率不是金额"

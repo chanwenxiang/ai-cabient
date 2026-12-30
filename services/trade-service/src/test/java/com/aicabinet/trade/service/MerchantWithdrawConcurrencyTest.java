@@ -115,6 +115,10 @@ class MerchantWithdrawConcurrencyTest {
                 .thenReturn(1);
         // MA-407：超时扫描会先走渠道查单收口（注册表 find 必须给 Optional，否则裸 mock 返 null）
         lenient().when(payoutChannelRegistry.find(anyString())).thenReturn(java.util.Optional.empty());
+        // 备付 gate+markPaying 原子化新增渠道 gate 锁（platform-fund:gate:*）；
+        // 默认放行，钱包锁的忙/闲仍由各用例的精确 stub 覆盖（后 stub 优先）。
+        lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
+                .thenReturn(true);
     }
 
     /**

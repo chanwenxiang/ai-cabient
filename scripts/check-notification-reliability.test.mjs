@@ -54,25 +54,66 @@ inject(
   '站内信语义去重消失',
   '站内信未使用稳定语义键'
 );
+// 🔴 注入必须定位到 dispatchRow 方法体内：isDispatchable(current.getStatus())
+// 在 dispatchRow 之前还有多处（dispatchNow/requeue 等），裸 replace 只换首个
+// 出现位置，锁内判据仍在 ⇒ 负向未咬住假绿（2026-12-30 实证）。
+function patchInDispatchRow(from, to) {
+  const start = real.outbox.indexOf('private boolean dispatchRow(');
+  assert(start >= 0, 'dispatchRow 锚点缺失，夹具与源码脱钩');
+  const head = real.outbox.slice(0, start);
+  const tail = real.outbox.slice(start);
+  assert(tail.includes(from), `dispatchRow 内注入锚点缺失：${from}`);
+  return head + tail.replace(from, to);
+}
 inject(
   {
-    outbox: real.outbox.replace(
+    outbox: patchInDispatchRow(
       'NotificationDispatchOutbox current = outboxRepository.findById(id);',
       'NotificationDispatchOutbox current = row;'
     )
   },
   'outbox 锁内不重读',
-  '拿锁后未重读状态'
+  '拿锁后未重读并以 isDispatchable 判终态'
 );
 inject(
   {
-    outbox: real.outbox.replace(
+    outbox: patchInDispatchRow(
       '!isDispatchable(current.getStatus())',
       'current.getStatus() == null'
     )
   },
   'outbox 锁内不判终态（DEAD 可被重放）',
-  '拿锁后未重读状态'
+  '拿锁后未重读并以 isDispatchable 判终态'
+);
+inject(
+  {
+    outbox: patchInDispatchRow(
+      '!isDispatchable(current.getStatus())',
+      '"SENT".equals(current.getStatus())'
+    )
+  },
+  'outbox 锁内只判 SENT（DEAD/CLOSED 可被重放）',
+  '拿锁后未重读并以 isDispatchable 判终态'
+);
+inject(
+  {
+    outbox: real.outbox.replace(
+      'return "PENDING".equals(status) || "FAILED".equals(status);',
+      'return "PENDING".equals(status) || "FAILED".equals(status) || "DEAD".equals(status);'
+    )
+  },
+  'isDispatchable 放行 DEAD 终态',
+  'isDispatchable 放行终态 DEAD'
+);
+inject(
+  {
+    outbox: real.outbox.replace(
+      'return "PENDING".equals(status) || "FAILED".equals(status);',
+      'return "PENDING".equals(status) || "FAILED".equals(status) || "CLOSED".equals(status);'
+    )
+  },
+  'isDispatchable 放行 CLOSED 终态（消息关闭后重放）',
+  'isDispatchable 放行终态 CLOSED'
 );
 inject(
   {

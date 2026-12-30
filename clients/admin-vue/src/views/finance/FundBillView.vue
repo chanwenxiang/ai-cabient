@@ -51,7 +51,7 @@
       </el-form-item>
     </el-form>
 
-    <el-alert
+    <InlineNotice
       v-if="searchResultHint"
       type="info"
       :closable="false"
@@ -211,9 +211,7 @@
           <div class="table-scroll-inner">
             <el-table
               v-loading="ledgerLoading"
-              :data="displayLedger"
-              :default-sort="ledgerIdDefaultSort"
-              @sort-change="onLedgerIdSortChange"
+              :data="ledger"
               stripe
               border
               class="report-table"
@@ -233,13 +231,7 @@
                 class-name="col-status"
                 label-class-name="col-status"
               />
-              <el-table-column
-                prop="entryId"
-                label="分录号"
-                width="100"
-                class-name="col-text"
-                sortable="custom"
-              >
+              <el-table-column prop="entryId" label="分录号" width="100" class-name="col-text">
                 <template #default="{ row }">
                   <span class="cell-id">{{ displayBizNo(row.entryId) }}</span>
                 </template>
@@ -334,17 +326,18 @@ import { computed, ref, watch } from 'vue';
 import PagePager from '@/components/PagePager.vue';
 import CrudTable from '@/components/CrudTable.vue';
 import HelpTip from '@/components/HelpTip.vue';
+import InlineNotice from '@/components/InlineNotice.vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { dictLabel, dictOptions } from '@aicabinet/shared-dict';
 import { displayBizNo } from '@aicabinet/shared-uni/format';
 import { api, downloadAuthFile } from '@/api/client';
+import { notifyExportResult } from '@/utils/export-result';
 import { AdminEndpoints } from '@/api/endpoints';
 import { useListCsv } from '@/composables/useListCsv';
 import { useCrudTable } from '@/composables/useCrudTable';
 import { createLoadSeq } from '@/composables/createLoadSeq';
 import { useTableSelection } from '@/composables/useTableSelection';
-import { useIdColumnSort } from '@/composables/useIdColumnSort';
 import { csvFileName } from '@/utils/csv';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
 
@@ -421,17 +414,11 @@ const crud = useCrudTable<BillRow>({
       'GET'
     );
     return { items: data.items || [], total: Number(data.total) || 0 };
-  },
-  // 替代原 useIdColumnSort 表头排序，改由壳内「按商户编号 升/降序」切换（本地页内排序）
-  sort: { prop: 'merchantId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
-const {
-  defaultSort: ledgerIdDefaultSort,
-  onSortChange: onLedgerIdSortChange,
-  sortById: sortLedgerById
-} = useIdColumnSort<LedgerRow>('entryId');
-const displayLedger = computed(() => sortLedgerById(ledger.value));
+// 账务明细服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 
 const {
   onSelectionChange: onLedgerSelectionChange,
@@ -470,6 +457,7 @@ const ledgerEmptyDescription = computed(() => {
 // 页内 CSV（选中优先）保留在页面：页头导出按钮两个 Tab 共用，日账单无选中时走后端整单导出
 const { onExport: exportBillsCsv } = useListCsv({
   filePrefix: '资金日账单',
+  scope: () => ({ total: crud.total, selected: crud.hasSelection }),
   headers: [
     '账期',
     '商户编号',
@@ -507,7 +495,7 @@ const { onExport: exportLedgerCsv } = useListCsv({
   // 账务明细没有后端全量导出接口，只能导当前页：把服务端总量交给导出层去确认（P2-4）
   scope: () => ({ total: ledgerTotal.value, selected: ledgerSelectedKeys.value.length > 0 }),
   toRows: () =>
-    pickLedger(displayLedger.value).map((row) => [
+    pickLedger(ledger.value).map((row) => [
       dictLabel('fund_ledger_type', row.financialType),
       dictLabel('fund_direction', row.direction),
       centsToYuanCsv(row.amountCents),
@@ -606,8 +594,10 @@ async function exportCsv() {
   const prefix =
     from && to ? `资金日账单_${from.replaceAll('-', '')}-${to.replaceAll('-', '')}` : '资金日账单';
   try {
-    await downloadAuthFile(AdminEndpoints.fundDailyBillsExport(q), csvFileName(prefix));
-    ElMessage.success('已导出日账单');
+    notifyExportResult(
+      await downloadAuthFile(AdminEndpoints.fundDailyBillsExport(q), csvFileName(prefix)),
+      '已导出日账单'
+    );
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '导出失败');
   }

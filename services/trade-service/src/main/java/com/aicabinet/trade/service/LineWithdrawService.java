@@ -16,7 +16,9 @@ import com.aicabinet.trade.mapper.PayoutAccountMapper;
 import com.aicabinet.trade.payout.PayoutChannel;
 import com.aicabinet.trade.payout.PayoutChannelLimits;
 import com.aicabinet.trade.payout.PayoutChannelRegistry;
+import com.aicabinet.trade.payout.PayoutConfirmTicketStore;
 import com.aicabinet.trade.payout.PayoutConstants;
+import com.aicabinet.trade.payout.WeChatTransferClient;
 import com.aicabinet.trade.util.BizIds;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -85,6 +87,14 @@ public class LineWithdrawService {
      *
      * <p>可选注入而不是构造器参数：本类构造器被多处测试直接 {@code new}，加参数会波及全部测试桩。
      */
+    /** 确认收款票据存储（可选注入，避免动构造器与全部测试桩；缺失时确认入口 fail-closed）。 */
+    private PayoutConfirmTicketStore confirmTicketStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setConfirmTicketStore(PayoutConfirmTicketStore confirmTicketStore) {
+        this.confirmTicketStore = confirmTicketStore;
+    }
+
     private PlatformFundService platformFundService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -189,6 +199,9 @@ public class LineWithdrawService {
     }
 
     public LineWithdrawRequestDto apply(Long operatorId, long managerId, long amountCents, String requestNo) {
+        // 服务层权限码与控制器同口径（ops:line-manager:edit）：代提现可直接打款，
+        // 不能只靠控制器注解——其它入口直调服务层即绕过。
+        permissionService.requirePermission(operatorId, "ops:line-manager:edit");
         LineManager manager = lineManagerService.requireManager(managerId);
         // 代提现与自助提现同闸：停用线长不得由运营代发起（merchantApply 已有此闸，apply 此前漏）
         if (!LineManagerService.STATUS_ACTIVE.equalsIgnoreCase(manager.getStatus())) {
@@ -323,6 +336,8 @@ public class LineWithdrawService {
     /** {@link #cancelFailed} 的事务体：只在持有钱包锁后进入，行状态以锁内重查为准。 */
     @Transactional
     public LineWithdrawRequestDto cancelFailedLocked(long requestId, Long operatorId, String remark) {
+        // CONCURRENCY: 唯一入口 cancelFailed 持 runWithLineWalletLock(managerId) 后经 self 进本事务体，
+        // 锁内重查 FAILED 才置 CANCELLED 并 releaseFrozen；与打款/撤回同钱包锁串行，不重复解冻。
         LineWithdrawRequest request = requireRequest(requestId);
         if (!"FAILED".equals(request.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "仅打款失败的提现单可取消解冻");
@@ -338,6 +353,143 @@ public class LineWithdrawService {
         auditService.appendLog(operatorId, "LINE_WITHDRAW_CANCEL", BIZ_LINE_WITHDRAW,
                 String.valueOf(requestId), "取消解冻；金额(分)=" + request.getAmountCents());
         return toDto(request);
+    }
+
+    /**
+     * 线长自助撤回提现（与商户 withdrawMine 同构）：仅本人线长单、仅 PENDING_REVIEW；
+     * 取消待审批实例并释放冻结落 CANCELLED。已批准/打款中不可撤回，防与渠道分叉。
+     */
+    public LineWithdrawRequestDto withdrawMine(Long userId, long requestId) {
+        LineManager manager = lineManagerService.findByUserId(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "未绑定线长身份"));
+        LineWithdrawRequest pre = requireRequest(requestId);
+        if (!manager.getManagerId().equals(pre.getManagerId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该提现单");
+        }
+        return runWithLineWalletLock(pre.getManagerId(),
+                () -> self.withdrawMineLocked(userId, manager.getManagerId(), requestId));
+    }
+
+    @Transactional
+    public LineWithdrawRequestDto withdrawMineLocked(Long userId, Long managerId, long requestId) {
+        LineWithdrawRequest request = requireRequest(requestId);
+        if (!managerId.equals(request.getManagerId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该提现单");
+        }
+        if ("CANCELLED".equals(request.getStatus())) {
+            return toDto(request);
+        }
+        if (!"PENDING_REVIEW".equals(request.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "当前状态不可撤回（" + request.getStatus() + "），已进入打款流程请联系客服");
+        }
+        Instant now = Instant.now();
+        if (!approvalWorkflowService.cancelPending(userId, BIZ_LINE_WITHDRAW,
+                String.valueOf(requestId), "线长撤回提现申请")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "提现已审批通过，不可撤回（防解冻与打款分叉），请联系客服");
+        }
+        // 条件 CAS 落库（防锁外审批/打款路径抢先改状态后整行覆盖）：仅 PENDING_REVIEW 可撤回，
+        // 0 行整事务回滚（含上面 cancelPending），绝不解冻。
+        int updated = withdrawMapper.update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
+                .eq(LineWithdrawRequest::getRequestId, requestId)
+                .eq(LineWithdrawRequest::getStatus, "PENDING_REVIEW")
+                .set(LineWithdrawRequest::getStatus, "CANCELLED")
+                .set(LineWithdrawRequest::getReviewRemark, "线长撤回")
+                .set(LineWithdrawRequest::getReviewedAt, now)
+                .set(LineWithdrawRequest::getUpdatedAt, now));
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "提现状态已变化，不可撤回，请刷新后重试");
+        }
+        request.setStatus("CANCELLED");
+        request.setReviewRemark("线长撤回");
+        request.setReviewedAt(now);
+        request.setUpdatedAt(now);
+        lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
+                WITHDRAW, String.valueOf(request.getRequestId()), "提现撤回释放");
+        auditService.appendLog(userId, "LINE_WITHDRAW_WITHDRAW", BIZ_LINE_WITHDRAW,
+                String.valueOf(requestId), "线长撤回；金额(分)=" + request.getAmountCents());
+        return toDto(request);
+    }
+
+    public record PayoutConfirmTicket(Long requestId, String packageInfo, Instant expireAt,
+                                      Long amountCents, String payChannel) {}
+
+    /** 线长取确认收款票据（同商户 confirmTicket：先查单自愈，再验 PAYING 与票据未过期）。 */
+    public PayoutConfirmTicket confirmTicket(Long userId, long requestId) {
+        LineManager manager = lineManagerService.findByUserId(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "未绑定线长身份"));
+        LineWithdrawRequest request = requireRequest(requestId);
+        if (!manager.getManagerId().equals(request.getManagerId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权操作该提现单");
+        }
+        if (confirmTicketStore == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "确认收款票据服务未装配，请联系客服");
+        }
+        String billNo = LineWithdrawPayoutService.billNoOf(request);
+        payoutQueryClosure(request, billNo);
+        LineWithdrawRequest fresh = requireRequest(requestId);
+        if (!"PAYING".equals(fresh.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该提现单当前状态为 " + fresh.getStatus() + "，无需再确认收款");
+        }
+        PayoutConfirmTicketStore.Ticket ticket = confirmTicketStore.find(billNo)
+                .filter(t -> t.requestId() == requestId
+                        && t.expireAt() != null && t.expireAt().isAfter(Instant.now()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "确认入口已过期或已使用，请稍后刷新提现记录"));
+        return new PayoutConfirmTicket(fresh.getRequestId(), ticket.packageInfo(), ticket.expireAt(),
+                fresh.getAmountCents(), fresh.getPayChannel());
+    }
+
+    /**
+     * 微信转账结果回调收口（线长单，out_bill_no=LW 前缀幂等键）：终态前核金额=净额、
+     * openid=快照账户解密账号，缺失/不一致保持 PAYING 待查单（同商户 handleTransferNotify）。
+     */
+    public Optional<Long> handleTransferNotify(String outBillNo, String state, String transferBillNo,
+                                               Long transferAmountCents, String openid) {
+        if (outBillNo == null || outBillNo.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<LineWithdrawRequest> hit = withdrawMapper.findByIdemKey(outBillNo);
+        if (hit.isEmpty()) {
+            return Optional.empty();
+        }
+        long requestId = hit.get().getRequestId();
+        if (WeChatTransferClient.isSuccessState(state)
+                || WeChatTransferClient.isTerminalFailState(state)) {
+            long fee = hit.get().getFeeCents() == null ? 0L : hit.get().getFeeCents();
+            long amount = hit.get().getAmountCents() == null ? 0L : hit.get().getAmountCents();
+            long netCents = Math.max(0L, amount - fee);
+            String expectedOpenid = null;
+            try {
+                PayoutAccount snapshot = resolveSnapshotAccount(hit.get());
+                expectedOpenid = payoutAccountService.resolveForPayout(snapshot).accountNoPlain;
+            } catch (RuntimeException e) {
+                log.warn("line wechat transfer notify payee resolve failed requestId={} err={}",
+                        requestId, e.toString());
+            }
+            if (transferAmountCents == null || transferAmountCents != netCents
+                    || openid == null || openid.isBlank()
+                    || expectedOpenid == null || !expectedOpenid.equals(openid.trim())) {
+                auditService.appendLog(null, "WECHAT_PAYOUT_NOTIFY_MISMATCH", BIZ_LINE_WITHDRAW,
+                        String.valueOf(requestId),
+                        "回调金额/收款人核验不通过，保持 PAYING 待查单人工核对 state=" + state);
+                return Optional.of(requestId);
+            }
+        }
+        if (WeChatTransferClient.isSuccessState(state)) {
+            self.finalizeFromChannel(requestId, true, hit.get().getPayChannel(), transferBillNo,
+                    "微信转账到账（用户已确认收款）");
+        } else if (WeChatTransferClient.isTerminalFailState(state)) {
+            self.finalizeFromChannel(requestId, false, hit.get().getPayChannel(), transferBillNo,
+                    "微信转账终态=" + state + "（回调）", true);
+        } else {
+            log.info("line wechat transfer notify 非终态忽略: requestId={}, state={}", requestId, state);
+        }
+        return Optional.of(requestId);
     }
 
     @Transactional(readOnly = true)
@@ -414,7 +566,9 @@ public class LineWithdrawService {
             // AU-006（审计 B-1 F-01，与商户链同构修正）：命中必须校验「归属+金额」。
             // 他人 requestNo 命中时既不能回其 DTO（跨主体泄露），也不能静默吞本请求。
             if (!java.util.Objects.equals(manager.getManagerId(), hit.getManagerId())
-                    || value(hit.getAmountCents()) != amountCents) {
+                    || value(hit.getAmountCents()) != amountCents
+                    || (payoutAccountId != null
+                    && !payoutAccountId.equals(hit.getPayoutAccountId()))) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "提现单号已被其它请求占用，请更换 requestNo 后重新提交");
             }
@@ -457,7 +611,8 @@ public class LineWithdrawService {
             lineWalletService.freezeForWithdraw(manager.getManagerId(), amountCents,
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现申请冻结");
             // V636 金额分级：带本单金额（分）+申请人 userId 发起（口径同商户提现）。
-            approvalWorkflowService.start(
+            // startRequired：定义缺失/停用/无节点时整笔回滚（含冻结），不留悬挂冻结单。
+            approvalWorkflowService.startRequired(
                     BIZ_LINE_WITHDRAW,
                     String.valueOf(request.getRequestId()),
                     submitterUserId,
@@ -510,6 +665,33 @@ public class LineWithdrawService {
         if (!Set.of(STATUS_APPROVED, "FAILED").contains(pending.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可打款");
         }
+        if ("FAILED".equals(pending.getStatus())
+                && Boolean.TRUE.equals(pending.getChannelRejected())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "渠道已明确拒绝该笔打款，同号重试无效，请取消后重新申请");
+        }
+        // 确定未出款前置校验在 markPaying 前完成（同商户链高危2/3）：快照账户
+        // 删除/归属渠道户名不一致/停用/线长缺失失败走打款前终态 CAS，不卡 PAYING。
+        LineManager manager;
+        PayoutAccount account;
+        try {
+            manager = lineManagerService.requireManager(pending.getManagerId());
+            account = resolveSnapshotAccount(pending);
+            if (account != null && !account.isActive()) {
+                throw new IllegalStateException("收款账户已停用，已解冻，请重新申请提现");
+            }
+        } catch (RuntimeException e) {
+            log.error("line withdraw pre-payout check failed requestId={}", requestId, e);
+            return self.failBeforePayoutTx(requestId, pending.getStatus(),
+                    "收款账户信息不可用（" + e.getMessage() + "），已解冻，请重新申请提现");
+        }
+        try {
+            validatePayoutLimits(pending, account);
+        } catch (ResponseStatusException e) {
+            auditService.appendLog(null, "LINE_WITHDRAW_PAYOUT_BLOCKED", BIZ_LINE_WITHDRAW,
+                    String.valueOf(requestId), "打款前限额复查拦截（保留原状态，未调渠道）；原因=" + e.getReason());
+            return toDto(requireRequest(requestId));
+        }
         if (platformFundService == null) {
             // 备付守卫未装配时 fail-closed：可选注入缺失此前直接跳过 gate 无限额出款。
             // 保留原状态，装配修复后可重试；绝不因守卫缺失放行资金。
@@ -518,7 +700,16 @@ public class LineWithdrawService {
                     "平台资金池备付守卫未装配，拒绝打款（保留原状态）");
             return toDto(requireRequest(requestId));
         }
-        {
+        // 与商户链同一把渠道 gate 锁：gate+markPaying 原子化，PAYING 计入在途作预留。
+        String gateLockKey = "platform-fund:gate:"
+                + String.valueOf(pending.getPayChannel()).trim().toUpperCase(Locale.ROOT);
+        if (!distributedLockService.tryLock(gateLockKey, 60, 5)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "打款处理中，请稍后重试");
+        }
+        java.util.concurrent.ScheduledFuture<?> gateHeartbeat =
+                distributedLockService.startHeartbeat(gateLockKey, 60);
+        LineWithdrawRequest paying;
+        try {
             long fee = pending.getFeeCents() == null ? 0L : pending.getFeeCents();
             long amount = pending.getAmountCents() == null ? 0L : pending.getAmountCents();
             long netCents = Math.max(0L, amount - fee);
@@ -531,32 +722,90 @@ public class LineWithdrawService {
                                 + "；原因=" + blocked.get());
                 return toDto(requireRequest(requestId));
             }
+            paying = self.markPaying(requestId);
+        } finally {
+            distributedLockService.stopHeartbeat(gateHeartbeat);
+            distributedLockService.unlock(gateLockKey);
         }
-        LineWithdrawRequest paying = self.markPaying(requestId);
-        LineManager manager = lineManagerService.requireManager(paying.getManagerId());
-        PayoutAccount account;
+        LineWithdrawPayoutService.PayoutResult result;
         try {
-            account = resolveSnapshotAccount(paying);
-        } catch (RuntimeException e) {
-            // 2026-12-09 复审 #16：与商户侧同构——前置解析失败必须收敛为标准失败落账，
-            // 不能让异常逃逸把单据留在 PAYING（无合法出口，只能改库释放冻结）。
-            log.error("line withdraw pre-payout resolve failed requestId={}", requestId, e);
+            result = payoutService.payout(paying, manager, account);
+        } catch (PayoutChannel.PayeeIncompatibleException | ResponseStatusException e) {
             self.finalizeFromChannel(requestId, false, paying.getPayChannel(), null,
-                    "收款账户信息不可用（解密/快照异常），已解冻，请重新绑定收款账户");
+                    "收款账户信息不可用（" + e.getMessage() + "），已解冻，请重新申请提现", true);
             return toDto(requireRequest(requestId));
         }
-        // 2026-12-02 口径变更（原 V308 设计「停用不影响历史单，照常打款」，用户拍板改为打款前拦截）：
-        // 申请后、审批等待期间账户被停用 ⇒ 不出款，走既有失败落账（FAILED + 解冻 + 失败原因留备注），
-        // 线长重新申请时可另选账户。此时已 markPaying（条件 UPDATE 独占出款权），finalizeFromChannel
-        // 的 finalizeIfPaying 必命中 ⇒ 无重复解冻风险。
-        if (account != null && !account.isActive()) {
-            // 2026-12-09 复审 #12：保留申请时的渠道快照，不要用 null 把 pay_channel 擦成空。
-            self.finalizeFromChannel(requestId, false, paying.getPayChannel(), null,
-                    "收款账户已停用，已解冻，请重新申请提现");
-            return toDto(requireRequest(requestId));
-        }
-        LineWithdrawPayoutService.PayoutResult result = payoutService.payout(paying, manager, account);
         return self.finalizePayout(requestId, result);
+    }
+
+    /** 打款前确定失败终态化：CAS 抢到才按原状态释冻（APPROVED 已冻结、FAILED 已释放）。 */
+    @Transactional
+    public LineWithdrawRequestDto failBeforePayoutTx(long requestId, String previousStatus,
+                                                     String message) {
+        if (withdrawMapper.failBeforePayout(requestId, Instant.now(), message) == 0) {
+            return toDto(requireRequest(requestId));
+        }
+        LineWithdrawRequest request = requireRequest(requestId);
+        if (STATUS_APPROVED.equals(previousStatus)) {
+            lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
+                    WITHDRAW, String.valueOf(requestId), "提现打款前校验失败释放");
+        }
+        auditService.appendLog(null, "LINE_WITHDRAW_PAYOUT_PRECHECK_FAILED", BIZ_LINE_WITHDRAW,
+                String.valueOf(requestId), message);
+        return toDto(request);
+    }
+
+    /** 打款前限额复查（同商户链：跨日/他人先占/限额调低时申请时结论失效）。 */
+    private void validatePayoutLimits(LineWithdrawRequest request, PayoutAccount account) {
+        if (account == null || account.getChannel() == null
+                || "MOCK".equalsIgnoreCase(request.getPayChannel())) {
+            return;
+        }
+        Instant start = LocalDate.now(ZONE).atStartOfDay(ZONE).toInstant();
+        long amountCents = value(request.getAmountCents());
+        long selfCounted = request.getCreatedAt() != null && !request.getCreatedAt().isBefore(start)
+                && Set.of("PENDING_REVIEW", STATUS_APPROVED, "PAYING", "PAID")
+                .contains(request.getStatus()) ? amountCents : 0L;
+        PayoutChannel channel = payoutChannelRegistry.find(account.getChannel()).orElse(null);
+        if (channel == null) {
+            // 渠道未注册 fail-closed：跳过限额复查等于无限额放行到打款步。
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "打款通道未注册，拒绝打款（保留原状态）：" + account.getChannel());
+        }
+        PayoutChannelLimits opsLimits = new PayoutChannelLimits(
+                policy.lineMaxAmountCents(), 0L, policy.lineDailyLimitCents());
+        PayoutChannelLimits limits = channel.channelLimits().effective(opsLimits);
+        if (limits.hasSingleLimit() && amountCents > limits.singleCents()) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    channel.channel() + " 单笔提现上限 " + yuan(limits.singleCents()) + " 元（打款前复查）");
+        }
+        if (limits.hasPerPayeeDailyLimit()) {
+            long payeeUsed = payoutAccountService
+                    .sumPaidAmountByPayeeIdentitySince(account, start) - selfCounted;
+            if (payeeUsed + amountCents > limits.perPayeeDailyCents()) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        "该收款人今日已提现 " + yuan(Math.max(0, payeeUsed)) + " 元，"
+                                + channel.channel() + " 单收款人单日上限 "
+                                + yuan(limits.perPayeeDailyCents()) + " 元（打款前复查）");
+            }
+        }
+        if (limits.hasDailyTotalLimit()) {
+            long channelUsed = payoutAccountService
+                    .sumPaidAmountByChannelSince(account.getChannel(), start) - selfCounted;
+            if (channelUsed + amountCents > limits.dailyTotalCents()) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        channel.channel() + " 今日额度已用尽（打款前复查），请明日再试");
+            }
+        }
+        long dailyLimit = policy.lineDailyLimitCents();
+        if (dailyLimit > 0) {
+            long used = withdrawMapper.sumAmountByManagerSince(request.getManagerId(), start)
+                    - selfCounted;
+            if (used + amountCents > dailyLimit) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        "超过单日提现限额（打款前复查）");
+            }
+        }
     }
 
     /**
@@ -571,18 +820,33 @@ public class LineWithdrawService {
     private PayoutAccount resolveSnapshotAccount(LineWithdrawRequest request) {
         String ownerId = String.valueOf(request.getManagerId());
         if (request.getPayoutAccountId() != null) {
-            Optional<PayoutAccount> snapshot =
-                    payoutAccountMapper.findByAccountId(request.getPayoutAccountId());
-            if (snapshot.isPresent()) {
-                return snapshot.get();
+            PayoutAccount snapshot = payoutAccountMapper.findByAccountId(request.getPayoutAccountId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "申请时收款账户已被删除，已解冻，请重新绑定收款账户后重新申请提现"));
+            if (!PayoutConstants.PAYEE_OWNER_LINE_MANAGER.equals(snapshot.getOwnerType())
+                    || !ownerId.equals(snapshot.getOwnerId())) {
+                throw new IllegalStateException("收款账户归属与线长不一致，已解冻，请重新申请提现");
             }
-            // 🔴 走到这里说明「申请时用的账户」被物理删除了（只停用不会）。
-            //    回落默认账户 + 留warn：宁可打款到当前默认账户，也不要整笔卡在 PAYING。
-            log.warn("line withdraw snapshot account missing, fallback to default: requestId={}, accountId={}",
-                    request.getRequestId(), request.getPayoutAccountId());
+            if (request.getPayChannel() != null && !request.getPayChannel().isBlank()
+                    && !"MOCK".equalsIgnoreCase(request.getPayChannel())
+                    && !request.getPayChannel().equalsIgnoreCase(snapshot.getChannel())) {
+                throw new IllegalStateException("收款账户渠道与提现单不一致，已解冻，请重新申请提现");
+            }
+            if (request.getPayeeAccountName() != null && !request.getPayeeAccountName().isBlank()
+                    && !request.getPayeeAccountName().trim().equals(
+                    snapshot.getAccountName() == null ? "" : snapshot.getAccountName().trim())) {
+                throw new IllegalStateException("收款账户户名与申请快照不一致，已解冻，请重新申请提现");
+            }
+            return snapshot;
         }
-        return payoutAccountService.resolveForApply(
+        PayoutAccount fallback = payoutAccountService.resolveForApply(
                 PayoutConstants.PAYEE_OWNER_LINE_MANAGER, ownerId, null);
+        if (request.getPayChannel() != null && !request.getPayChannel().isBlank()
+                && !"MOCK".equalsIgnoreCase(request.getPayChannel())
+                && !request.getPayChannel().equalsIgnoreCase(fallback.getChannel())) {
+            throw new IllegalStateException("默认收款账户渠道与提现单不一致，已解冻，请重新申请提现");
+        }
+        return fallback;
     }
 
     @Transactional
@@ -618,6 +882,33 @@ public class LineWithdrawService {
 
     @Transactional
     public LineWithdrawRequestDto finalizePayout(long requestId, LineWithdrawPayoutService.PayoutResult result) {
+        if (result.awaitingUserConfirm()) {
+            // 确认收款：渠道已锁资金。不落终态、不解冻；条件更新抢到才存票据，
+            // 票据 key=渠道单号(idem_key) 与 confirmTicket 读取侧同键。
+            LineWithdrawRequest request = requireRequest(requestId);
+            Instant now = Instant.now();
+            if (withdrawMapper.markAwaitingUserConfirm(requestId, now, result.payChannel(),
+                    result.payoutRef(), trim(result.message())) == 0) {
+                return toDto(requireRequest(requestId));
+            }
+            if (confirmTicketStore == null) {
+                // 票据无处存 = 线长拿不到确认入口；保持 PAYING 转人工/查单，绝不解冻。
+                log.error("line withdraw awaiting confirm but ticket store missing requestId={}", requestId);
+                if (opsExceptionService != null) {
+                    // 类型码 ≤32（ops_exception.exception_type varchar(32)）：原 36 字符超长会让 report INSERT 抛错。
+                    opsExceptionService.report("LINE_WITHDRAW_TICKET_MISSING", "CRITICAL",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(null, null, null, null),
+                            "LW:" + requestId, "线长提现待确认但票据存储未装配",
+                            "requestId=" + requestId + "：保持 PAYING 待查单/人工核对，禁止解冻");
+                }
+                return toDto(requireRequest(requestId));
+            }
+            confirmTicketStore.save(LineWithdrawPayoutService.billNoOf(request),
+                    new PayoutConfirmTicketStore.Ticket(
+                            requestId, result.payChannel(), result.confirmPackage(),
+                            now.plusSeconds(24 * 3600)));
+            return toDto(requireRequest(requestId));
+        }
         // 2026-12-12：资金池登记已下沉到 finalizeFromChannel（终态汇聚点）。
         // 放在这里会漏掉「超时查单收口」那条入口（单据 PAID、钱包已扣、资金池不记 ⇒ 备付虚高）。
         self.finalizeFromChannel(requestId, result.success(), result.payChannel(),
@@ -667,6 +958,9 @@ public class LineWithdrawService {
             lineWalletService.releaseFrozen(request.getManagerId(), request.getAmountCents(),
                     WITHDRAW, String.valueOf(request.getRequestId()), "提现打款失败释放");
         }
+        if (confirmTicketStore != null) {
+            confirmTicketStore.clear(LineWithdrawPayoutService.billNoOf(request));
+        }
         auditService.appendLog(0L,
                 success ? "LINE_WITHDRAW_PAYOUT_CONFIRMED" : "LINE_WITHDRAW_PAYOUT_CHANNEL_FAILED",
                 BIZ_LINE_WITHDRAW, String.valueOf(requestId),
@@ -678,8 +972,23 @@ public class LineWithdrawService {
             // 且 balance vs Σflow 恒等式查不出来）。
             // 台账坏了绝不能否认已发生的打款事实：记流水走静默版本，按 refType+refId 幂等。
             long amount = request.getAmountCents() == null ? 0L : request.getAmountCents();
-            platformFundService.recordLinePayoutQuietly(payChannel,
-                    Math.max(0L, amount - feeCents), requestId);
+            // 与商户侧同口径挂 afterCommit：资金池流水独立提交，终态事务回滚时
+            // 不得出现 PAID 没落库而台账已扣钱；无事务同步时直接登记。
+            long netCents = Math.max(0L, amount - feeCents);
+            if (org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager
+                        .registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override
+                                    public void afterCommit() {
+                                        platformFundService.recordLinePayoutQuietly(
+                                                payChannel, netCents, requestId);
+                                    }
+                                });
+            } else {
+                platformFundService.recordLinePayoutQuietly(payChannel, netCents, requestId);
+            }
         }
         return true;
     }
@@ -696,6 +1005,9 @@ public class LineWithdrawService {
                 return false;
             }
             PayoutChannel.BillState bill = state.get();
+            if ((bill.success() || bill.failed()) && !verifyQueryBill(request, bill)) {
+                return false;
+            }
             if (bill.success()) {
                 return self.finalizeFromChannel(request.getRequestId(), true, request.getPayChannel(),
                         bill.channelOrderNo(), "查单确认已到账");
@@ -709,6 +1021,38 @@ public class LineWithdrawService {
             log.warn("payout query closure failed requestId={} err={}", request.getRequestId(), e.toString());
         }
         return false;
+    }
+
+    /** 查单终态双核（同商户侧 verifyQueryBill/回调）：金额=净额、收款人（返回时）=快照账户。 */
+    private boolean verifyQueryBill(LineWithdrawRequest request, PayoutChannel.BillState bill) {
+        long fee = request.getFeeCents() == null ? 0L : request.getFeeCents();
+        long amount = request.getAmountCents() == null ? 0L : request.getAmountCents();
+        long netCents = Math.max(0L, amount - fee);
+        boolean wechat = "WECHAT".equalsIgnoreCase(request.getPayChannel());
+        if ((wechat && bill.amountCents() == null)
+                || (bill.amountCents() != null && bill.amountCents() != netCents)) {
+            auditService.appendLog(null, "WECHAT_PAYOUT_NOTIFY_MISMATCH", BIZ_LINE_WITHDRAW,
+                    String.valueOf(request.getRequestId()),
+                    "查单金额核验不通过，保持 PAYING 待人工核对 state=" + bill.rawState());
+            return false;
+        }
+        if (bill.payeeAccountNo() != null && !bill.payeeAccountNo().isBlank()) {
+            String expected = null;
+            try {
+                expected = payoutAccountService.resolveForPayout(
+                        resolveSnapshotAccount(request)).accountNoPlain;
+            } catch (RuntimeException e) {
+                log.warn("line payout query payee resolve failed requestId={} err={}",
+                        request.getRequestId(), e.toString());
+            }
+            if (expected == null || !expected.equals(bill.payeeAccountNo().trim())) {
+                auditService.appendLog(null, "WECHAT_PAYOUT_NOTIFY_MISMATCH", BIZ_LINE_WITHDRAW,
+                        String.valueOf(request.getRequestId()),
+                        "查单收款人核验不通过，保持 PAYING 待人工核对 state=" + bill.rawState());
+                return false;
+            }
+        }
+        return true;
     }
 
     public record PayoutGate(LineWithdrawRequestDto dto, boolean shouldPayout, long requestId) {
@@ -870,8 +1214,7 @@ public class LineWithdrawService {
                             + " 元（渠道额度限制，超出请分次提现或改用其它通道）");
         }
         if (limits.hasPerPayeeDailyLimit() && payeeAccount.getAccountId() != null) {
-            long payeeUsed = payoutAccountService.sumPaidAmountByAccountSince(
-                    payeeAccount.getAccountId(), dayStart);
+            long payeeUsed = payoutAccountService.sumPaidAmountByPayeeIdentitySince(payeeAccount, dayStart);
             if (payeeUsed + amountCents > limits.perPayeeDailyCents()) {
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         "该收款账户今日已提现 " + yuan(payeeUsed) + " 元，"
@@ -963,6 +1306,8 @@ public class LineWithdrawService {
         if (!distributedLockService.tryLock(lineWalletLockKey(managerId), 60, 5)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "钱包处理中，请稍后重试");
         }
+        java.util.concurrent.ScheduledFuture<?> heartbeat =
+                distributedLockService.startHeartbeat(lineWalletLockKey(managerId), 60);
         try {
             return action.get();
         } catch (ResponseStatusException e) {
@@ -970,6 +1315,7 @@ public class LineWithdrawService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         } finally {
+            distributedLockService.stopHeartbeat(heartbeat);
             distributedLockService.unlock(lineWalletLockKey(managerId));
         }
     }

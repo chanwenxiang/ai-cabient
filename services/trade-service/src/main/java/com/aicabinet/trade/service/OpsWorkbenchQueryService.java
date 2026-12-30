@@ -9,6 +9,7 @@ import com.aicabinet.common.enums.SessionState;
 import com.aicabinet.trade.domain.DeviceInfo;
 import com.aicabinet.trade.domain.DeviceSkuInventory;
 import com.aicabinet.trade.domain.DisputeTicket;
+import com.aicabinet.trade.domain.RepairTicket;
 import com.aicabinet.trade.domain.ShoppingSession;
 import com.aicabinet.trade.domain.WarehouseInTransit;
 import com.aicabinet.trade.mapper.CabinetOrderMapper;
@@ -18,6 +19,7 @@ import com.aicabinet.trade.mapper.DisputeTicketMapper;
 import com.aicabinet.trade.mapper.OpsExceptionMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
 import com.aicabinet.trade.mapper.PaymentReconciliationMapper;
+import com.aicabinet.trade.mapper.RepairTicketMapper;
 import com.aicabinet.trade.mapper.ReplenishmentTaskMapper;
 import com.aicabinet.trade.mapper.ShoppingSessionMapper;
 import com.aicabinet.trade.mapper.SkuCatalogMapper;
@@ -128,6 +130,14 @@ public class OpsWorkbenchQueryService {
         this.skuCatalogRepository = skuCatalogRepository;
     }
 
+    /** 商户维修申请计数；setter 可选注入（存量构造器/单测不变，未注入时回 null 未统计）。 */
+    private RepairTicketMapper repairTicketRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRepairTicketRepository(RepairTicketMapper repairTicketRepository) {
+        this.repairTicketRepository = repairTicketRepository;
+    }
+
     @Transactional(readOnly = true)
     public OpsDashboardBundleDto dashboardBundle(Long operatorId) {
         permissionService.requirePermission(operatorId, PERM_OPS_DASHBOARD_VIEW);
@@ -216,7 +226,7 @@ public class OpsWorkbenchQueryService {
             // 空范围（一台柜都看不见）直接回零待办：与 stats() 同守卫。旧写法继续往下走，
             // countLowStockByDeviceIds 等 XML 的 IN () 会拼出语法错误整页 500，
             // 其余计数则靠各 mapper 各自的空集守卫勉强归零——守卫必须收在入口一处。
-            return emptyWorkbench();
+            return emptyWorkbench(operatorId);
         }
         List<OpsActionItemDto> items = new java.util.ArrayList<>();
         collectDisputeActionItems(scopedDevices, items);
@@ -535,9 +545,13 @@ public class OpsWorkbenchQueryService {
         return inTransitRepository.countDistinctOutboundOverdue(IN_TRANSIT, cutoff, scopedDevices);
     }
 
-    /** 空设备范围的工作台：全部计数 0、对账 null（域受限未统计，见 buildWorkbenchDto）。 */
-    private static OpsWorkbenchDto emptyWorkbench() {
-        return new OpsWorkbenchDto(0, 0, 0, 0, 0, 0, null, 0, 0, List.of(), 0, 0, 0);
+    /**
+     * 空设备范围的工作台：范围内计数真 0、对账 null（域受限未统计）；商户维修
+     * 计数仍走权限口径（无维修查看权限回 null 未统计，此前写死 0L 冒充已统计）。
+     */
+    private OpsWorkbenchDto emptyWorkbench(Long operatorId) {
+        return new OpsWorkbenchDto(0, 0, 0, 0, 0, 0, null, 0, 0, List.of(), 0, 0, 0,
+                countPendingMerchantRepairRequests(operatorId, Set.of()));
     }
 
     /**
@@ -580,8 +594,35 @@ public class OpsWorkbenchQueryService {
                 items.stream().limit(100).toList(),
                 salesCounts[0],
                 salesCounts[1],
-                countOverdueUnpaidOrders(operatorId)
+                countOverdueUnpaidOrders(operatorId),
+                countPendingMerchantRepairRequests(operatorId, scopedDevices)
         );
+    }
+
+    /**
+     * 待处理商户维修申请：source=MERCHANT 且 status IN (OPEN, IN_PROGRESS)
+     * （低危：此前只算 OPEN，运营一领取转 IN_PROGRESS 计数即消失冒充已处理完），
+     * 设备范围下推；下钻列表须同口径带未完结状态（前端 status 筛选残留见汇报）。
+     * 无维修工单查看权限（ops:repair:list / ops:device:list，与列表接口同门）回 null
+     * 未统计，不泄漏全量待办数（同 dashboardBundle 异常计数口径）。
+     */
+    Long countPendingMerchantRepairRequests(Long operatorId, Set<String> scopedDevices) {
+        if (repairTicketRepository == null
+                || (!permissionService.hasPermission(operatorId, "ops:repair:list")
+                        && !permissionService.hasPermission(operatorId, "ops:device:list"))) {
+            return null;
+        }
+        if (scopedDevices != null && scopedDevices.isEmpty()) {
+            return 0L;
+        }
+        var q = com.baomidou.mybatisplus.core.toolkit.Wrappers.<RepairTicket>lambdaQuery()
+                .eq(RepairTicket::getSource, RepairTicketService.SOURCE_MERCHANT)
+                .in(RepairTicket::getStatus, List.of("OPEN", "IN_PROGRESS"));
+        if (scopedDevices != null) {
+            q.in(RepairTicket::getDeviceId, scopedDevices);
+        }
+        Long count = repairTicketRepository.selectCount(q);
+        return count == null ? 0L : count;
     }
 
     private long countOverdueUnpaidOrders(Long operatorId) {

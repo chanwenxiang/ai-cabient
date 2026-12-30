@@ -1,7 +1,12 @@
 import { computed, ref, type Ref } from 'vue';
 import { showError } from '@/utils/notify';
 import { displayLabel } from '@aicabinet/shared-dict';
-import { isMerchantLoggedIn, merchantApi, softFallback } from '@/utils/merchant-api';
+import {
+  getMerchantUserId,
+  isMerchantLoggedIn,
+  merchantApi,
+  softFallback
+} from '@/utils/merchant-api';
 import { isMerchantMeFromServer } from '@/composables/useMerchantMe';
 import { getOrgFilter } from '@/utils/org-filter';
 import { resolveOrgScopeState, keepRowsInOrg } from '@/utils/org-scope';
@@ -52,9 +57,23 @@ export function useReplenishmentList(opts: { preferredId: Ref<string> }) {
   /** CB-079 档 A：组织收窄只作用展示层；allTasks 保持全量供扫码/深链回查。 */
   const orgScope = ref<Set<string> | null>(null);
 
-  const inOrgTasks = computed(() =>
-    keepRowsInOrg(allTasks.value, orgScope.value, (t) => t.deviceId)
-  );
+  const inOrgTasks = computed(() => {
+    const inOrg = keepRowsInOrg(allTasks.value, orgScope.value, (t) => t.deviceId);
+    if (!orgScope.value) return inOrg;
+    // 指派给当前账号的待执行任务不被组织展示过滤吞掉（2026-12-29 验收：
+    // 后台派发正确、小程序显示暂无派发）。后端已按商户范围 fail-closed，
+    // 这里只豁免展示层组织收窄，含跨日未完成与临期类任务。
+    const meId = getMerchantUserId();
+    if (meId == null) return inOrg;
+    const seen = new Set(inOrg.map((t) => t.taskId));
+    const assigned = allTasks.value.filter(
+      (t) =>
+        !seen.has(t.taskId) &&
+        Number((t as Task & { assigneeUserId?: number }).assigneeUserId) === meId &&
+        (t.status === 'PENDING' || t.status === 'IN_PROGRESS')
+    );
+    return assigned.length ? [...assigned, ...inOrg] : inOrg;
+  });
 
   const tasks = computed(() => {
     let rows = inOrgTasks.value.filter((t) => t.status !== 'CANCELLED');

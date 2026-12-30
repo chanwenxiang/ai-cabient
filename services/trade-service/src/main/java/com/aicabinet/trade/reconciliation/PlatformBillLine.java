@@ -35,8 +35,27 @@ public record PlatformBillLine(
         this(platformTradeNo, merchantOrderNo, amountCents, tradeTime, tradeType, feeCents, rawDetail, null);
     }
 
+    /**
+     * 结构化明细摘要（不存账单原文：原文含用户标识/对方账户/备注 PII，
+     * 单号金额已有结构化列，原文进库/日志无对账价值只有泄露面）。
+     */
     public static String jsonRawDetail(String rawLine) {
         return JSON.valueToTree(rawLine).toString();
+    }
+
+    public static String structuredDetail(String channel, String platformTradeNo,
+                                          String merchantOrderNo, long amountCents,
+                                          Long feeCents, String tradeType) {
+        var node = JSON.createObjectNode();
+        node.put("source", channel);
+        node.put("platformTradeNo", platformTradeNo);
+        node.put("merchantOrderNo", merchantOrderNo);
+        node.put("amountCents", amountCents);
+        if (feeCents != null) {
+            node.put("feeCents", feeCents);
+        }
+        node.put("tradeType", tradeType);
+        return node.toString();
     }
 
     /**

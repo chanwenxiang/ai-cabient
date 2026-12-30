@@ -179,6 +179,14 @@ public class DeviceAssetService {
                 .gt(DeviceSkuInventory::getQuantity, 0));
         int stockQty = stockRows == null ? 0
                 : stockRows.stream().mapToInt(DeviceSkuInventory::getQuantity).sum();
+        // 高危12：撤柜守卫须同时看批次账本——SKU 汇总行可能为 0/缺失而 lot 仍有量
+        // （两账不一致时以任一有货为准），只看汇总会带货撤柜、批次库存成孤儿。
+        var lotRows = lotMapper.selectList(Wrappers.<DeviceSkuLot>lambdaQuery()
+                .eq(DeviceSkuLot::getDeviceId, deviceId)
+                .gt(DeviceSkuLot::getQuantity, 0));
+        int lotQty = lotRows == null ? 0
+                : lotRows.stream().mapToInt(DeviceSkuLot::getQuantity).sum();
+        stockQty = Math.max(stockQty, lotQty);
         if (stockQty > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "DEVICE_LIFECYCLE_BLOCKED_INVENTORY: 柜内仍有库存 " + stockQty
@@ -696,7 +704,10 @@ public class DeviceAssetService {
             return DEPLOYED;
         }
         String s = status.trim().toUpperCase(Locale.ROOT);
-        return LIFECYCLE.contains(s) ? s : DEPLOYED;
+        // 高危12：未知状态不得归一为 DEPLOYED——脏数据/新状态会被当成投放中，
+        // 可被撤柜/解绑且展示假营业。保留原值，流转校验对未知 from 一律拒绝
+        // （fail-closed），展示层也能暴露脏数据而非掩盖。
+        return s;
     }
 
     public static String normalizeCoop(String mode) {

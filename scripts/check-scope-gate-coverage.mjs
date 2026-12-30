@@ -50,12 +50,11 @@ import { fileURLToPath } from 'node:url';
 
 const TAG = '[check-scope-gate-coverage]';
 
-const ROOT = process.env.SCOPE_GATE_ROOT
-  ? resolve(process.env.SCOPE_GATE_ROOT)
-  : resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const EXEMPTION_FILE = process.env.SCOPE_GATE_EXEMPTIONS
-  ? resolve(process.env.SCOPE_GATE_EXEMPTIONS)
-  : join(ROOT, 'scripts', 'scope-gate-exemptions.json');
+// 扫描根与豁免表固定仓内路径（2026-12-30 gate-root-env-ban）：不接受
+// 环境变量改根/改豁免表（CI 可被改指假树/空豁免表假绿）；夹具走
+// judgeScopeGate({ files, exemptions }) 注入。
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const EXEMPTION_FILE = join(ROOT, 'scripts', 'scope-gate-exemptions.json');
 
 /** 范围维度：命中即进入判定面。 */
 export const SCOPE_DIMENSIONS = ['warehouseId', 'merchantId', 'deviceId', 'storeId'];
@@ -696,8 +695,9 @@ function main() {
   const verdict = judgeScopeGate({ files, exemptions });
   problems.push(...verdict.problems);
 
-  const minControllers = Number(process.env.SCOPE_GATE_MIN_CONTROLLERS || 30);
-  const minMethods = Number(process.env.SCOPE_GATE_MIN_METHODS || 300);
+  // 扫描面锚点固定（环境变量调低锚点与改根同为假绿口子，一并封死）
+  const minControllers = 30;
+  const minMethods = 300;
   if (files.length < minControllers) {
     problems.push(
       `只扫到 ${files.length} 个 controller（锚点 ${minControllers}）——扫描面塌了，零命中不可信`

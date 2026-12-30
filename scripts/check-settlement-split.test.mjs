@@ -119,4 +119,21 @@ assert.ok(
   'R3 decideRecognition 缺 REQUIRES_NEW 未判红'
 );
 
+// 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得改扫描根（仍按固定仓根判绿）
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const envR = await runAsync(
+    process.execPath,
+    [join(ROOT, 'scripts', 'check-settlement-split.mjs')],
+    {
+      env: { ...process.env, GATE_ROOT: join(ROOT, '__decoy_missing__') }
+    }
+  );
+  assert.equal(
+    envR.status,
+    0,
+    `旧 GATE_ROOT 改根不得生效（应仍绿）：${(envR.stderr || '').slice(-200)}`
+  );
+}
+
 console.log('[check-settlement-split.test] OK：8 项断言全过（R1/R2/R3/R4/R5/R6 负向）');

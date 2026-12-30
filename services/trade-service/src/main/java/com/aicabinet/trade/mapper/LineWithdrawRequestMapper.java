@@ -11,6 +11,23 @@ import java.util.Optional;
 @Mapper
 public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawRequest> {
 
+    default Optional<LineWithdrawRequest> findByIdemKey(String idemKey) {
+        return Optional.ofNullable(selectOne(Wrappers.<LineWithdrawRequest>lambdaQuery()
+                .eq(LineWithdrawRequest::getIdemKey, idemKey)));
+    }
+
+    /** 确认收款模式：保持 PAYING 只回写渠道信息；0 行=并发已落终态，不得再存票据。 */
+    default int markAwaitingUserConfirm(long requestId, Instant now, String payChannel,
+                                        String payoutRef, String payoutMessage) {
+        return update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
+                .set(LineWithdrawRequest::getUpdatedAt, now)
+                .set(payChannel != null, LineWithdrawRequest::getPayChannel, payChannel)
+                .set(LineWithdrawRequest::getPayoutRef, payoutRef)
+                .set(LineWithdrawRequest::getPayoutMessage, payoutMessage)
+                .eq(LineWithdrawRequest::getRequestId, requestId)
+                .eq(LineWithdrawRequest::getStatus, "PAYING"));
+    }
+
     default Optional<LineWithdrawRequest> findByRequestNo(String requestNo) {
         return Optional.ofNullable(selectOne(Wrappers.<LineWithdrawRequest>lambdaQuery()
                 .eq(LineWithdrawRequest::getRequestNo, requestNo)));
@@ -148,21 +165,49 @@ public interface LineWithdrawRequestMapper extends BaseTradeMapper<LineWithdrawR
         if (channel == null) {
             return 0L;
         }
+        // 与商户侧同口径：APPROVED/PAYING 全计；FAILED 不计（线长侧无备付自动
+        // 重试登记，历史 FAILED 永久占在途会把备付算没，人工重试时 gate 在
+        // 渠道锁内重新校验）；PAID 但资金池流水未登记的计入，防登记窗口虚高。
+        Instant paidUnrecordedSince = Instant.now()
+                .minus(30, java.time.temporal.ChronoUnit.DAYS);
         List<LineWithdrawRequest> rows = selectList(Wrappers.<LineWithdrawRequest>lambdaQuery()
                 .eq(LineWithdrawRequest::getPayChannel, channel)
-                .in(LineWithdrawRequest::getStatus, "APPROVED", "PAYING", "FAILED")
+                .in(LineWithdrawRequest::getStatus, "APPROVED", "PAYING", "PAID")
+                .and(w -> w.ne(LineWithdrawRequest::getStatus, "PAID")
+                        .or().ge(LineWithdrawRequest::getPaidAt, paidUnrecordedSince))
                 .ne(excludeRequestId != null, LineWithdrawRequest::getRequestId, excludeRequestId));
         long sum = 0L;
         for (LineWithdrawRequest row : rows) {
-            if (row.getAmountCents() == null
-                    || ("FAILED".equals(row.getStatus())
-                            && Boolean.TRUE.equals(row.getChannelRejected()))) {
+            if (row.getAmountCents() == null) {
+                continue;
+            }
+            if ("PAID".equals(row.getStatus())
+                    && (row.getPaidAt() == null || row.getPaidAt().isBefore(paidUnrecordedSince)
+                    || countPlatformFundPayoutFlow(row.getRequestId()) > 0)) {
                 continue;
             }
             long fee = row.getFeeCents() == null ? 0L : row.getFeeCents();
             sum += Math.max(0L, row.getAmountCents() - fee);
         }
         return sum;
+    }
+
+    /** 该线长提现单是否已登记平台资金池 PAYOUT 流水（ref 口径同 PlatformFundService）。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT COUNT(1) FROM platform_fund_flow
+            WHERE ref_type = 'LINE_WITHDRAW' AND ref_id = CAST(#{requestId} AS TEXT)
+            """)
+    int countPlatformFundPayoutFlow(@org.apache.ibatis.annotations.Param("requestId") long requestId);
+
+    /** 打款前确定未出款终态 CAS（同商户侧 failBeforePayout）。 */
+    default int failBeforePayout(long requestId, Instant now, String message) {
+        return update(null, Wrappers.<LineWithdrawRequest>lambdaUpdate()
+                .set(LineWithdrawRequest::getStatus, "FAILED")
+                .set(LineWithdrawRequest::getPayoutMessage, message)
+                .set(LineWithdrawRequest::getChannelRejected, Boolean.TRUE)
+                .set(LineWithdrawRequest::getUpdatedAt, now)
+                .eq(LineWithdrawRequest::getRequestId, requestId)
+                .in(LineWithdrawRequest::getStatus, "APPROVED", "FAILED"));
     }
 
     /**

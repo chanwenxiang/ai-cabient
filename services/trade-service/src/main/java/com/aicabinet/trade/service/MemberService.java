@@ -114,6 +114,11 @@ public class MemberService {
             member.setMemberLevel(LEVEL_NORMAL);
             member.setTotalSpent(BigDecimal.ZERO);
             member.setOrderCount(0);
+            // 中危：积分列显式置 0，不依赖 DB 默认（默认缺失/变更时 nz 兜底掩盖脏值）。
+            member.setTotalPoints(0);
+            member.setAvailablePoints(0);
+            member.setUsedPoints(0);
+            member.setPendingClawbackPoints(0);
             // 建号即发邀请码：分享链接要能带出可归因的码（V501 之前该列从未被写过）
             member.setInviteCode(nextInviteCode());
             member.setCreatedAt(Instant.now());
@@ -249,6 +254,9 @@ public class MemberService {
         member.setBenefitLevel(null);
         member.setBenefitFrozenUntil(null);
         member.setUpdatedAt(Instant.now());
+        // 高危8：调用方随后 save=updateById 跳过 null，清列必须显式 wrapper 落库，
+        // 否则库里冻结列残留、每次复核都重复降档判定且权益口径与内存不一致。
+        persistBenefitFreezeClear(member);
         return true;
     }
 
@@ -270,7 +278,21 @@ public class MemberService {
         member.setBenefitLevel(null);
         member.setBenefitFrozenUntil(null);
         member.setUpdatedAt(Instant.now());
+        // 高危8：同 reviewBenefitFreezeLocked，显式 set null 落库（save 跳 null）。
+        persistBenefitFreezeClear(member);
         return true;
+    }
+
+    /** 解冻清列显式落库：updateById 默认跳 null，必须 wrapper set(col, null)。 */
+    private void persistBenefitFreezeClear(Member member) {
+        if (member.getMemberId() == null) {
+            return;
+        }
+        memberRepository.update(null, new LambdaUpdateWrapper<Member>()
+                .eq(Member::getMemberId, member.getMemberId())
+                .set(Member::getBenefitLevel, null)
+                .set(Member::getBenefitFrozenUntil, null)
+                .set(Member::getUpdatedAt, member.getUpdatedAt()));
     }
 
     private void clearBenefitFreeze(Member member) {
@@ -500,6 +522,10 @@ public class MemberService {
         member.setMemberLevel(LEVEL_NORMAL);
         member.setTotalSpent(BigDecimal.ZERO);
         member.setOrderCount(0);
+        member.setTotalPoints(0);
+        member.setAvailablePoints(0);
+        member.setUsedPoints(0);
+        member.setPendingClawbackPoints(0);
         // 与 createMember 同源：两条建号路径都必须带码，否则「有的用户能分享、有的不能」
         member.setInviteCode(nextInviteCode());
         member.setCreatedAt(Instant.now());
@@ -513,10 +539,15 @@ public class MemberService {
 
     /** 按当前等级积分倍率返积分（1 元 = points_rate 积分），积分有效期 365 天。 */
     @Transactional
-    public void earnPoints(Member member, int paidAmountCents, String sourceId) {
-        if (member == null || paidAmountCents <= 0) {
+    public void earnPoints(Member passedMember, int paidAmountCents, String sourceId) {
+        if (passedMember == null || paidAmountCents <= 0) {
             return;
         }
+        // 中危：不依赖调用方外层锁——本方法内重读会员行 FOR UPDATE 串行化积分累加，
+        // 直调/并发回调都不会读改写丢更新；同事务已持行锁时重读无副作用。
+        Member member = passedMember.getUserId() == null ? passedMember
+                : memberRepository.findByUserIdForUpdate(passedMember.getUserId())
+                        .orElse(passedMember);
         // 幂等保障：同一订单只返一次积分（配合 V166 唯一索引）
         if (pointsLogRepository.existsByMemberAndSource(member.getMemberId(), "ORDER", sourceId)) {
             log.info("points already earned, skip memberId={} source={}", member.getMemberId(), sourceId);

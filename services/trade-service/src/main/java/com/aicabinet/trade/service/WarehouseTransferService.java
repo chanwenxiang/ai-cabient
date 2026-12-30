@@ -53,6 +53,14 @@ public class WarehouseTransferService {
     private final OpsExceptionService opsExceptionService;
     private final WarehouseTransferService self;
 
+    /** 商户自助收货范围闸（可选注入，避免动构造器）；缺失时商户入口 fail-closed。 */
+    private MerchantScopeService merchantScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantScopeService(MerchantScopeService merchantScopeService) {
+        this.merchantScopeService = merchantScopeService;
+    }
+
     /** 在途超时时限：发运后 72h 未结清落异常卡。 */
     static final java.time.Duration IN_TRANSIT_DUE = java.time.Duration.ofHours(72);
 
@@ -271,7 +279,93 @@ public class WarehouseTransferService {
         return toDto(order);
     }
 
+    private static final java.util.Set<String> TRANSFER_STATUSES = java.util.Set.of(
+            CabinetConstants.PROMOTION_STATUS_DRAFT, "SHIPPED", "PARTIALLY_RECEIVED",
+            "RECEIVED", "CANCELLED");
+
+    /** 商户可见调拨单（兼容入口：第一页 100 条）。 */
+    @Transactional(readOnly = true)
+    public List<WarehouseTransferDto> myTransfers(Long userId, String status) {
+        return myTransfers(userId, status, 0, 100);
+    }
+
+    /**
+     * 商户可见调拨单：调入仓须为本人商户自有仓或独占仓（中危17，共享仓不列单）；
+     * status 白名单校验（低危：非法 status 此前静默空表冒充无单）；page/size
+     * 分页（低危：此前写死 LIMIT 100 无分页，超量单据不可见）。
+     */
+    @Transactional(readOnly = true)
+    public List<WarehouseTransferDto> myTransfers(Long userId, String status, int page, int size) {
+        if (merchantScopeService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "商户范围服务未装配");
+        }
+        String statusFilter = null;
+        if (status != null && !status.isBlank()) {
+            statusFilter = status.trim().toUpperCase();
+            if (!TRANSFER_STATUSES.contains(statusFilter)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "非法 status：" + status);
+            }
+        }
+        int p = Math.max(page, 0);
+        int s = Math.min(Math.max(size, 1), 100);
+        java.util.Set<String> candidateWarehouses = merchantScopeService.allowedDevices(userId).stream()
+                .map(d -> d.getHomeWarehouseId())
+                .filter(w -> w != null && !w.isBlank())
+                .map(String::trim)
+                .collect(java.util.stream.Collectors.toSet());
+        // 候选仓批量点查（禁逐仓 findById N+1）；merchantId 可空，手工建 map 防 toMap 空值 NPE
+        java.util.Map<String, String> merchantByWarehouse = new java.util.HashMap<>();
+        if (!candidateWarehouses.isEmpty()) {
+            for (com.aicabinet.trade.domain.Warehouse warehouse
+                    : warehouseMapper.selectBatchIds(candidateWarehouses)) {
+                merchantByWarehouse.put(warehouse.getWarehouseId(), warehouse.getMerchantId());
+            }
+        }
+        java.util.Set<String> warehouses = candidateWarehouses.stream()
+                .filter(wh -> merchantScopeService.canMerchantAccessWarehouse(userId, wh,
+                        merchantByWarehouse.get(wh)))
+                .collect(java.util.stream.Collectors.toSet());
+        if (warehouses.isEmpty()) {
+            return List.of();
+        }
+        var q = com.baomidou.mybatisplus.core.toolkit.Wrappers.<WarehouseTransferOrder>lambdaQuery()
+                .in(WarehouseTransferOrder::getToWarehouseId, warehouses)
+                .orderByDesc(WarehouseTransferOrder::getCreatedAt)
+                .last("LIMIT " + s + " OFFSET " + (long) p * s);
+        if (statusFilter != null) {
+            q.eq(WarehouseTransferOrder::getStatus, statusFilter);
+        }
+        return orderMapper.selectList(q).stream().map(this::toDto).toList();
+    }
+
+    /**
+     * 商户自助调拨收货：仅调入仓为本人商户自有仓/独占仓（中危17，共享仓拒绝、
+     * 走运营收货），逐行登记口径与后台 receive 完全一致。
+     */
     @Transactional
+    public WarehouseTransferDto receiveMine(Long userId, Long transferId, ReceiveCommand command) {
+        if (merchantScopeService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "商户范围服务未装配");
+        }
+        WarehouseTransferOrder pre = requireOrder(transferId);
+        requireMerchantTransferWarehouse(userId, pre.getToWarehouseId());
+        return runWithTransferLock(transferId, () -> {
+            WarehouseTransferOrder current = requireOrder(transferId);
+            requireMerchantTransferWarehouse(userId, current.getToWarehouseId());
+            return doReceive(userId, transferId, command);
+        });
+    }
+
+    private void requireMerchantTransferWarehouse(Long userId, String warehouseId) {
+        String warehouseMerchantId = warehouseId == null ? null
+                : warehouseMapper.findById(warehouseId.trim())
+                        .map(com.aicabinet.trade.domain.Warehouse::getMerchantId)
+                        .orElse(null);
+        merchantScopeService.requireMerchantWarehouseAccess(userId, warehouseId,
+                warehouseMerchantId);
+    }
+
     public WarehouseTransferDto receive(Long operatorId, Long transferId) {
         return receive(operatorId, transferId, null);
     }

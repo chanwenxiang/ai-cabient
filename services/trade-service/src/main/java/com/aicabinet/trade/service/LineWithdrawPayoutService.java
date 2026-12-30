@@ -7,6 +7,7 @@ import com.aicabinet.trade.domain.LineWithdrawRequest;
 import com.aicabinet.trade.domain.PayoutAccount;
 import com.aicabinet.trade.payout.PayoutChannel;
 import com.aicabinet.trade.payout.PayoutChannelRegistry;
+import com.aicabinet.trade.payout.PayoutConfirmTicketStore;
 import com.aicabinet.trade.payout.PayoutConstants;
 import com.aicabinet.trade.payout.PayoutFieldCipher;
 import com.aicabinet.trade.util.BizIds;
@@ -53,6 +54,14 @@ public class LineWithdrawPayoutService {
     private final PayoutAccountService payoutAccountService;
     private final PayoutFieldCipher cipher;
     private final WithdrawPolicyResolver policy;
+
+    /** 确认收款票据存储（可选注入同 LineWithdrawService 口径；缺失时确认模式建单前 fail-closed）。 */
+    private PayoutConfirmTicketStore confirmTicketStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setConfirmTicketStore(PayoutConfirmTicketStore confirmTicketStore) {
+        this.confirmTicketStore = confirmTicketStore;
+    }
 
     public LineWithdrawPayoutService(LineWithdrawProperties properties,
                                      PayoutChannelRegistry channelRegistry,
@@ -109,17 +118,14 @@ public class LineWithdrawPayoutService {
             return PayoutResult.failure(channel.channel(), null,
                     "收款账号解密密钥未配置（AICABINET_PAYOUT_ENCRYPTION_KEY），拒绝出款");
         }
-        // 🔴 MA-407：确认收款模式下渠道一建单就锁资金，而线长端**没有**「去确认收款」入口。
-        //    必须在这里（建单之前）拒掉——留在建单之后判，等于「钱锁在渠道 24h + 本地已解冻」，
-        //    收款人若在微信里点了确认就是重复出款。
-        if (channel.requiresUserConfirmation()) {
-            log.warn("line withdraw payout blocked before create: channel requires user confirmation"
-                    + " requestId={}, channel={}", request.getRequestId(), channel.channel());
+        // MA-407 确认收款模式：线长端已接入确认入口（票据+回调+查单，见 LineWithdrawService），
+        // 与商户侧同构放行建单；awaiting 结果由 finalizePayout 保持 PAYING 并存票据，不解冻。
+        // 但建单前必须先问通道是否需用户确认：需确认而票据存储未装配时，渠道锁资金后
+        // 票据无处存、线长无从确认，资金悬空——在 transfer 之前 fail-closed 拒绝建单。
+        if (channel.requiresUserConfirmation() && confirmTicketStore == null) {
             return PayoutResult.failure(channel.channel(), null,
-                    "微信通道当前为「用户确认收款」模式，线长端尚未接入确认入口；"
-                            + "请改用微信零钱或支付宝账户（未发起任何渠道请求）");
+                    channel.channel() + " 确认收款票据存储未装配，拒绝建单（防渠道锁资金后无人能确认）");
         }
-
         PayoutAccountService.ResolvedPayee payee = payoutAccountService.resolveForPayout(account);
         String idemKey = request.getIdemKey() != null && !request.getIdemKey().isBlank()
                 ? request.getIdemKey()
@@ -136,15 +142,10 @@ public class LineWithdrawPayoutService {
                 return PayoutResult.success(channel.channel(), result.channelOrderNo(), result.message());
             }
             if (result.awaitingUserConfirm()) {
-                // 兜底（正常已在上面的 requiresUserConfirmation 前置拦掉）：渠道若仍返回待确认，
-                // 说明前置判据与实际模式不一致——这里保持「不当成功、不当失败」，交由上层查单收口，
-                // 绝不释放冻结（钱已锁在渠道）。
-                log.error("line withdraw payout hit confirm-mode AFTER create (pre-check missed)"
-                                + " requestId={}, orderNo={}",
-                        request.getRequestId(), result.channelOrderNo());
-                throw new PayoutChannel.PayoutPendingException(
-                        "微信通道返回「待用户确认」，线长端无确认入口，保持 PAYING 转人工核对",
-                        request.getIdemKey());
+                // 确认收款模式：渠道已锁资金等线长确认。不当成功、不当失败、不解冻，
+                // 由上层保持 PAYING 并保存确认票据（同商户侧）。
+                return PayoutResult.awaitingUserConfirm(channel.channel(), result.channelOrderNo(),
+                        result.confirmPackage(), result.message());
             }
             return result.channelRejected()
                     ? PayoutResult.rejected(channel.channel(), result.channelOrderNo(), result.message())
@@ -216,11 +217,19 @@ public class LineWithdrawPayoutService {
             String payoutRef,
             String message,
             /** 2026-12-02（二审 P2）：渠道明确拒绝（可确定未出款）——落库后同号重试必徒劳，重试入口拦截。 */
-            boolean channelRejected
+            boolean channelRejected,
+            boolean awaitingUserConfirm,
+            String confirmPackage
     ) {
         /** 兼容 4 参构造（历史调用点/测试）。 */
         public PayoutResult(boolean success, String payChannel, String payoutRef, String message) {
-            this(success, payChannel, payoutRef, message, false);
+            this(success, payChannel, payoutRef, message, false, false, null);
+        }
+
+        /** 兼容 5 参构造（历史调用点/测试）。 */
+        public PayoutResult(boolean success, String payChannel, String payoutRef, String message,
+                            boolean channelRejected) {
+            this(success, payChannel, payoutRef, message, channelRejected, false, null);
         }
 
         static PayoutResult success(String channel, String ref, String message) {
@@ -235,5 +244,17 @@ public class LineWithdrawPayoutService {
         static PayoutResult rejected(String channel, String ref, String message) {
             return new PayoutResult(false, channel, ref, message, true);
         }
+
+        static PayoutResult awaitingUserConfirm(String channel, String ref, String confirmPackage,
+                                                String message) {
+            return new PayoutResult(false, channel, ref, message, false, true, confirmPackage);
+        }
+    }
+
+    /** 渠道单号/幂等键（确认票据 key，与商户侧 billNoOf 同口径）。 */
+    static String billNoOf(LineWithdrawRequest request) {
+        return request.getIdemKey() != null && !request.getIdemKey().isBlank()
+                ? request.getIdemKey()
+                : PayoutAccountService.newIdemKey(IDEM_PREFIX, request.getRequestId());
     }
 }

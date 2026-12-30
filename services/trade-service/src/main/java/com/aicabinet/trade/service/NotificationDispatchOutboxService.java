@@ -105,6 +105,108 @@ public class NotificationDispatchOutboxService {
         return outboxRepository.findByKey(key) != null;
     }
 
+    /**
+     * 运营手动重试（消息记录 FAILED 行）：按幂等键找 outbox 行，DEAD/FAILED 先显式
+     * 回置（清重试预算）再立即投递。返回 NOT_FOUND（无 outbox 行，直发/Kafka 路径
+     * 无 payload 可重放，调用方 fail-closed）/ SENT（已送达，勿重复发）/
+     * DISPATCHED（本次投递成功）/ FAILED（本次仍失败，已回 outbox 自动重试）。
+     */
+    public String manualRetryByKey(String key) {
+        if (key == null || key.isBlank()) {
+            return "NOT_FOUND";
+        }
+        NotificationDispatchOutbox row = outboxRepository.findByKey(key.trim());
+        if (row == null) {
+            return "NOT_FOUND";
+        }
+        // 与关闭/自动投递共用 notify:outbox:{id} 锁串行（Redisson 可重入，
+        // dispatchRow 内再取同锁只增计数）：回置与投递之间不被关闭插队成
+        // 「已回 PENDING 又被关、却回报 FAILED 待自动重试」的假状态。
+        String lockKey = outboxLockKey(row.getId());
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            return "BUSY";
+        }
+        try {
+            NotificationDispatchOutbox current = outboxRepository.findById(row.getId());
+            if (current == null) {
+                return "NOT_FOUND";
+            }
+            if ("SENT".equals(current.getStatus())) {
+                return "SENT";
+            }
+            if ("CLOSED".equals(current.getStatus())) {
+                return "CLOSED";
+            }
+            if ("DEAD".equals(current.getStatus()) || "FAILED".equals(current.getStatus())) {
+                if (outboxRepository.resetForManualRetry(current.getId()) == 0) {
+                    NotificationDispatchOutbox reread = outboxRepository.findById(current.getId());
+                    if (reread == null) {
+                        return "NOT_FOUND";
+                    }
+                    if ("SENT".equals(reread.getStatus())) {
+                        return "SENT";
+                    }
+                    if ("CLOSED".equals(reread.getStatus())) {
+                        return "CLOSED";
+                    }
+                    current = reread;
+                } else {
+                    current = outboxRepository.findById(current.getId());
+                }
+            }
+            if (current == null || !isDispatchable(current.getStatus())) {
+                return "FAILED";
+            }
+            return dispatchRow(current) ? "DISPATCHED" : "FAILED";
+        } finally {
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    /**
+     * 运营关闭失败消息时同步停投 outbox（高危4）：此前只关 notification_log，
+     * outbox PENDING/FAILED 行仍被 dispatchDue 自动重试投递，关闭形同虚设。
+     * 与投递共用 notify:outbox:{id} 锁：在途投递先完成（可能 SENT）关闭再判定，
+     * 关闭先完成则投递重读 CLOSED 不再发送。返回 NOT_FOUND（无 outbox 行，
+     * 直发行可直接关 log）/ SENT（实际已送达，调用方须拒绝关闭）/
+     * CLOSED（本次停投）/ ALREADY_CLOSED / BUSY（投递中，稍后重试）。
+     */
+    public String closeByKey(String key, String reason) {
+        if (key == null || key.isBlank()) {
+            return "NOT_FOUND";
+        }
+        NotificationDispatchOutbox row = outboxRepository.findByKey(key.trim());
+        if (row == null) {
+            return "NOT_FOUND";
+        }
+        String lockKey = outboxLockKey(row.getId());
+        if (!distributedLockService.tryLock(lockKey, 60, 5)) {
+            return "BUSY";
+        }
+        try {
+            NotificationDispatchOutbox current = outboxRepository.findById(row.getId());
+            if (current == null) {
+                return "NOT_FOUND";
+            }
+            if ("SENT".equals(current.getStatus())) {
+                return "SENT";
+            }
+            if ("CLOSED".equals(current.getStatus())) {
+                return "ALREADY_CLOSED";
+            }
+            String error = "运营关闭停止投递" + (reason == null || reason.isBlank()
+                    ? "" : "：" + reason.trim());
+            return outboxRepository.markClosedCas(current.getId(), truncate(error)) > 0
+                    ? "CLOSED" : "BUSY";
+        } finally {
+            distributedLockService.unlock(lockKey);
+        }
+    }
+
+    private static String outboxLockKey(Long id) {
+        return String.format("notify:outbox:%d", id);
+    }
+
     public boolean dispatchDirect(NotificationDispatchMessage message) {
         try {
             return externalDispatcher.dispatchSuccessful(message);
@@ -134,7 +236,7 @@ public class NotificationDispatchOutboxService {
 
     private boolean dispatchRow(NotificationDispatchOutbox row) {
         Long id = row.getId();
-        String lockKey = String.format("notify:outbox:%d", id);
+        String lockKey = outboxLockKey(id);
         if (!distributedLockService.tryLock(lockKey, 60, 0)) {
             return false;
         }
@@ -197,7 +299,7 @@ public class NotificationDispatchOutboxService {
         }
     }
 
-    /** 可投递状态：仅 PENDING/FAILED；SENT/DEAD 为终态吸收。 */
+    /** 可投递状态：仅 PENDING/FAILED；SENT/DEAD/CLOSED 为终态吸收。 */
     private static boolean isDispatchable(String status) {
         return "PENDING".equals(status) || "FAILED".equals(status);
     }

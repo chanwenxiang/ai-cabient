@@ -24,7 +24,7 @@ class DeviceAvailabilityJobSchedulerTest {
         when(tasks.tryBegin(anyString(), anyLong())).thenReturn(true);
         when(autoUnlock.autoUnlockStableOnlineDevices()).thenReturn(0);
         when(kpi.snapshotYesterday()).thenReturn(new DeviceAvailabilityKpiDto(
-                LocalDate.parse("2026-08-18"), 3, 1, 0, 0, 0, null, null, null));
+                LocalDate.parse("2026-08-18"), 3, 1, 1, 0, 0, 0, null, null, null));
         DeviceAvailabilityJobScheduler scheduler = new DeviceAvailabilityJobScheduler(autoUnlock, kpi, tasks);
 
         scheduler.autoUnlockFallback();

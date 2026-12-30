@@ -272,4 +272,11 @@ describe('changedStocktakeRows / stocktakeSubmitGate（清空与未录完）', (
       invalid: 0
     });
   });
+
+  it('空盘点单（无明细）提交门闩不通过并给中文下一步', () => {
+    const gate = stocktakeSubmitGateForRows([]);
+    expect(gate.ok).toBe(false);
+    expect(gate.message).toContain('没有盘点明细');
+    expect(gate.message).toContain('采购收货入库');
+  });
 });

@@ -191,8 +191,8 @@ const crud = useCrudTable<Record<string, unknown>>({
     if (status.value) q.set('status', status.value);
     if (keyword.value.trim()) q.set('keyword', keyword.value.trim());
     return api.request<PageResult<Record<string, unknown>>>(AdminEndpoints.rechargesList(q), 'GET');
-  },
-  sort: { prop: 'orderId', mode: 'local' }
+  }
+  // 服务端分页且后端未提供 sortDir：禁用本地排序（只排当前页是假顺序），按服务端默认顺序展示
 });
 
 const csvOptions: CrudCsvOptions = {

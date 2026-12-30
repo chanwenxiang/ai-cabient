@@ -39,6 +39,7 @@
 
     <CrudTable
       :table="crud"
+      pref-key="activities"
       row-key="activityId"
       selectable
       :csv="csvOptions"
@@ -159,6 +160,7 @@
     </el-divider>
     <CrudTable
       :table="placementsCrud"
+      pref-key="placements"
       selectable
       :csv="placementsCsvOptions"
       empty-text="暂无打点数据（弹窗位打点随新版小程序生效）"

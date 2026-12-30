@@ -9,7 +9,10 @@
  * [fix-batch-registry.json](scripts/fix-batch-registry.json) 登记「条目→应改文件」。
  * 本门禁做三件事：
  *   ① **A26 判据本体**：每个登记条目声称的文件，必须真实出现在该 commit 的 diff 里
- *      （`git show --name-only`），且文件在仓内真实存在；
+ *      （`git show --name-only`），且文件在仓内真实存在；登记后整批删除的文件
+ *      （如支付宝壳）须在该批 `laterDeleted:[{file,why}]` 如实标注（why 含删除
+ *      语义、file 须是条目声明文件且仍在该 commit diff 内），只豁免「仓内存在」
+ *      一项，diff 对应照常判红，不抹历史登记；
  *   ② **覆盖对账平**：items + notAdopted === totalItems（登记时按审计报告点数，
  *      少登记一条「修了」或「不采纳」都红——「既不在修复表、也不在有意未采纳清单」的红）；
  *   ③ **增量完备性**：coverageCutoff 之后的 `fix(`/`perf(` 提交，必须出现在登记表
@@ -65,6 +68,35 @@ export function evaluateBatch(batch, commitFiles, existsFn, deletedFiles = new S
         ` ≠ totalItems ${batch.totalItems}（按审计报告逐条点数：「既不在修复表、也不在有意未采纳清单」的条目=漏登记）`
     );
   }
+  // 登记后整批删除（laterDeleted）：只豁免「仓内存在」，不豁免 diff 对应。
+  // 三重约束防滥用：条目须声明该文件、why 须含删除语义、文件须在该 commit diff 内。
+  const declaredFiles = new Set(
+    (batch.items || []).flatMap((i) => (i.files || []).map((f) => f.replace(/\\/g, '/')))
+  );
+  const laterDeleted = new Set();
+  if (batch.laterDeleted !== undefined && !Array.isArray(batch.laterDeleted)) {
+    problems.push(`${batch.commit}: laterDeleted 必须是数组 [{file, why}]`);
+  }
+  for (const entry of Array.isArray(batch.laterDeleted) ? batch.laterDeleted : []) {
+    const norm = String(entry?.file || '').replace(/\\/g, '/');
+    const why = String(entry?.why || '');
+    if (!norm || !why) {
+      problems.push(
+        `${batch.commit}: laterDeleted 条目缺 file/why——后删标注必须写清删了什么、为什么`
+      );
+    } else if (!declaredFiles.has(norm)) {
+      problems.push(
+        `${batch.commit}: laterDeleted 登记了条目未声明的文件 ${norm}——后删豁免只对本批登记文件生效`
+      );
+    } else if (!REMOVAL_SEMANTICS.test(why)) {
+      problems.push(
+        `${batch.commit}: laterDeleted ${norm} 的 why 没有删除语义` +
+          `（须含「删/下线/移除/退役/remove/delete/retire」）——无删除事实不得豁免存在性锚点`
+      );
+    } else {
+      laterDeleted.add(norm);
+    }
+  }
   for (const item of batch.items || []) {
     for (const f of item.files || []) {
       const norm = f.replace(/\\/g, '/');
@@ -75,7 +107,10 @@ export function evaluateBatch(batch, commitFiles, existsFn, deletedFiles = new S
         );
       }
       if (!existsFn(norm)) {
-        if (!deletedFiles.has(norm)) {
+        if (laterDeleted.has(norm)) {
+          // 登记后整批删除且已如实标注：历史登记保留，存在性一项豁免；
+          // diff 里没有它时已在上方按 A26 单报，不在此重复报「不存在」
+        } else if (!deletedFiles.has(norm)) {
           problems.push(`${batch.commit} ${item.id}: 登记的文件在仓内不存在：${norm}`);
         } else if (present.has(norm) && !declaresRemoval(item)) {
           problems.push(

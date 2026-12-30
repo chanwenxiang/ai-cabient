@@ -3,6 +3,7 @@ package com.aicabinet.trade.payout;
 import com.aicabinet.common.http.OutboundHttp;
 import com.aicabinet.trade.config.AlipayPayoutProperties;
 import com.aicabinet.trade.config.AlipayProperties;
+import com.aicabinet.trade.util.YuanFen;
 import com.alipay.api.AlipayApiException;
 import com.alipay.api.AlipayClient;
 import com.alipay.api.CertAlipayRequest;
@@ -150,7 +151,7 @@ public class AlipayTransferClient {
             model.setTransferSceneName(command.transferSceneName());
             model.setTransferSceneReportInfos(transferSceneReportInfos(command.transferSceneName()));
             model.setBusinessParams("{\"payer_show_name_use_alias\":\"true\"}");
-            model.setTransAmount(BigDecimal.valueOf(command.netCents(), 2).toPlainString());
+            model.setTransAmount(YuanFen.toYuan(command.netCents()).toPlainString());
             Participant payee = new Participant();
             payee.setIdentity(accountNo);
             payee.setIdentityType(identityType);
@@ -189,17 +190,38 @@ public class AlipayTransferClient {
             }
             String status = response.getStatus();
             String orderNo = response.getOrderId() == null ? idemKey : response.getOrderId();
+            Long amountCents = parseTransAmountCents(response.getBody());
             if ("SUCCESS".equals(status)) {
-                return Optional.of(new PayoutChannel.BillState(status, true, false, orderNo, "支付宝确认到账"));
+                return Optional.of(new PayoutChannel.BillState(status, true, false, orderNo,
+                        "支付宝确认到账", amountCents, null));
             }
             if ("FAIL".equals(status) || "REFUND".equals(status)) {
                 return Optional.of(new PayoutChannel.BillState(status, false, true, orderNo,
-                        response.getErrorCode() == null ? status : response.getErrorCode()));
+                        response.getErrorCode() == null ? status : response.getErrorCode(),
+                        amountCents, null));
             }
-            return Optional.of(new PayoutChannel.BillState(status, false, false, orderNo, "支付宝转账处理中"));
+            return Optional.of(new PayoutChannel.BillState(status, false, false, orderNo,
+                    "支付宝转账处理中", amountCents, null));
         } catch (AlipayApiException e) {
             log.warn("alipay transfer query failed idemKey={} err={}", idemKey, e.getClass().getSimpleName());
             return Optional.empty();
+        }
+    }
+
+    /** 查单应答 trans_amount（元字符串）→整数分；缺失/不可解析返回 null 由上层按渠道口径处置。 */
+    private static Long parseTransAmountCents(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher m = Pattern.compile(
+                "\"trans_amount\"\\s*:\\s*\"?([0-9]+(?:\\.[0-9]{1,2})?)\"?").matcher(body);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            return YuanFen.toCents(new BigDecimal(m.group(1)));
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

@@ -223,7 +223,7 @@
                         : form.configKey === 'ops.exception.alert.low_severity_mode'
                           ? 'DIGEST=摘要聚合 / OFF=不发 / IMMEDIATE=即时'
                           : form.configKey === 'ops.alert.escalation_types'
-                            ? '英文大写告警类型码、英文逗号分隔；留空=全部类型都升级'
+                            ? '英文大写告警类型码、英文逗号分隔；留空=不升级任何类型，开启升级链时必填'
                             : '请输入（渠道/联系方式类清空表示停用该渠道）'
                 "
               />
@@ -706,6 +706,11 @@ watch(
 );
 
 async function batchDelete() {
+  // pickSelected 空选返回整页：不拦空选，「批量删除」无勾选会删整页自定义规则
+  if (!crud.hasSelection) {
+    ElMessage.warning('请先勾选自定义告警规则（内置键不可批量删除）');
+    return;
+  }
   const selected = crud.pickSelected(crud.displayItems);
   const targets = selected.filter((r) => isCustomKey(r.configKey));
   const skippedBuiltin = selected.length - targets.length;

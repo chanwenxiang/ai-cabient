@@ -250,7 +250,9 @@ describe('useCrudTable', () => {
 
   it('silentRefresh：不置 loading、不清选择、保留当前页', async () => {
     const rows = makeRows([1, 2]);
-    const fetchPage = vi.fn().mockResolvedValue(rows);
+    // total 须撑得起第 3 页（size=20）：纯数组 total=2 时页码越界收口会钳回第 1 页，
+    // 那是 load 的正确行为（见「页码越界」用例），本用例要测的是静默刷新保留当前页。
+    const fetchPage = vi.fn().mockResolvedValue({ items: rows, total: 60 });
     const crud = useCrudTable<Row>({ rowKey: (r) => r.id, fetchPage, autoLoad: false });
 
     await crud.load();
@@ -345,6 +347,8 @@ describe('useCrudTable', () => {
       rowKey: (r) => r.id,
       fetchPage,
       autoLoad: false,
+      // 每页 2 条、total=4 才有第 2 页；默认 size=20 时页码越界收口会钳回第 1 页并多耗一次 mock
+      pageSize: 2,
       reserveSelection: true
     });
 
@@ -406,5 +410,68 @@ describe('useCrudTable', () => {
     await big.load();
     expect(await big.selectAllFiltered()).toBe(0);
     expect(ElMessage.warning).toHaveBeenCalled();
+  });
+
+  it('假分页收口：fetchPage 返回全量数组时按页切片，翻页不重复整集', async () => {
+    const all = makeRows(Array.from({ length: 45 }, (_, i) => i + 1));
+    const fetchPage = vi.fn().mockResolvedValue(all);
+    const crud = useCrudTable<Row>({ rowKey: (r) => r.id, fetchPage, autoLoad: false });
+
+    await crud.load();
+    expect(crud.total).toBe(45);
+    expect(crud.items.map((r) => r.id)).toEqual(all.slice(0, 20).map((r) => r.id));
+
+    crud.page = 3;
+    await crud.load();
+    expect(crud.items.map((r) => r.id)).toEqual([41, 42, 43, 44, 45]);
+  });
+
+  it('假分页+local 排序：先全量排序再切片，切换方向重查不只倒本页', async () => {
+    const all = makeRows(Array.from({ length: 30 }, (_, i) => 30 - i));
+    const fetchPage = vi.fn().mockResolvedValue(all);
+    const crud = useCrudTable<Row>({
+      rowKey: (r) => r.id,
+      fetchPage,
+      sort: { prop: 'id', mode: 'local' },
+      autoLoad: false
+    });
+
+    await crud.load();
+    expect(crud.displayItems[0]!.id).toBe(1);
+    expect(crud.displayItems).toHaveLength(20);
+
+    crud.toggleSortDir();
+    // toggleSortDir 内部 void load()，等微任务落地
+    await vi.waitFor(() => expect(crud.displayItems[0]!.id).toBe(30));
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('页码越界：停在空尾页时钳到末页重查一次', async () => {
+    const fetchPage = vi.fn(async (params: CrudPageParams) => ({
+      items: params.page === 1 ? makeRows([21, 22]) : [],
+      total: 22
+    }));
+    const crud = useCrudTable<Row>({ rowKey: (r) => r.id, fetchPage, autoLoad: false });
+
+    crud.page = 9;
+    await crud.load();
+    expect(crud.page).toBe(2);
+    expect(crud.items.map((r) => r.id)).toEqual([21, 22]);
+    expect(crud.total).toBe(22);
+  });
+
+  it('非静默加载失败且有旧数据：置 staleData 留常驻过期标记', async () => {
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce({ items: makeRows([1]), total: 1 })
+      .mockRejectedValueOnce(new Error('网络错误'));
+    const crud = useCrudTable<Row>({ rowKey: (r) => r.id, fetchPage, autoLoad: false });
+
+    await crud.load();
+    expect(crud.staleData).toBe(false);
+    await crud.load();
+    expect(crud.loadFailed).toBe(true);
+    expect(crud.staleData).toBe(true);
+    expect(crud.items.map((r) => r.id)).toEqual([1]);
   });
 });

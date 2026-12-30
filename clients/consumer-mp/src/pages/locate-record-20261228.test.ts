@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 /** 2026-12-28「跳转定位当前记录」同类扫回归钉：带参跳转目标页必须消费定位参数。 */
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const messages = read('./messages/messages.vue');
+// 2026-12-30：点击落点抽到纯函数 consumerMessageTarget（message-list.ts），
+// 定位串在该文件，messages.vue 只负责消费 target 跳转——两处都钉，防抽走后假绿。
+const messageList = read('../utils/message-list.ts');
 const coupons = read('./coupons/coupons.vue');
 const recharge = read('./recharge/recharge.vue');
 const marketing = read('./marketing/index.vue');
@@ -14,16 +17,19 @@ const login = read('./login/login.vue');
 
 describe('消息中心定位分发', () => {
   it('COUPON 带 couponId 定位，不再写假优先券', () => {
-    expect(messages).toContain('/pages/coupons/coupons?tab=UNUSED&couponId=${id}');
+    expect(messageList).toContain('/pages/coupons/coupons?tab=UNUSED&couponId=${id}');
+    // 非数字 bizId 不冒充定位（回券包列表），id 一律 encodeURIComponent
+    expect(messageList).toContain("const id = rawId ? encodeURIComponent(rawId) : '';");
+    expect(messages).toContain('const target = consumerMessageTarget(m);');
     expect(messages).not.toContain('preferred_coupon_id');
     expect(messages).not.toContain('下次开门优先使用');
   });
 
   it('RECHARGE/CAMPAIGN 带记录 id，FEEDBACK 不再落 default', () => {
-    expect(messages).toContain('/pages/recharge/recharge?orderId=${id}');
-    expect(messages).toContain('/pages/marketing/index?campaignId=${id}');
-    expect(messages).toContain("case 'FEEDBACK':");
-    expect(messages).toContain('/pages/feedback/feedback?tab=mine&feedbackId=${id}');
+    expect(messageList).toContain('/pages/recharge/recharge?orderId=${id}');
+    expect(messageList).toContain('/pages/marketing/index?campaignId=${id}');
+    expect(messageList).toContain("case 'FEEDBACK':");
+    expect(messageList).toContain('/pages/feedback/feedback?tab=mine&feedbackId=${id}');
   });
 
   it('登录回跳带当前消息筛选', () => {

@@ -7,18 +7,20 @@
  * 绝不往真实树写探针，也不依赖真实工作区里有没有 `cabinet-qr-poster.ts`；
  * 收尾断言门禁脚本自身逐字节未变、沙箱已删。
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 import { judge } from './check-untracked-sources.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-untracked-sources.test]';
 const GATE = 'scripts/check-untracked-sources.mjs';
 const LIB = 'scripts/lib/async-spawn.mjs';
-const SANDBOX = join(ROOT, '.tmp', `gate-selftest-untracked-${process.pid}`);
+let SANDBOX = '';
+const createdDirs = [];
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -95,7 +97,8 @@ async function sh(args) {
 }
 
 async function freshRepo(extraFiles = []) {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('gate-selftest-untracked', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
   mkdirSync(join(SANDBOX, 'scripts', 'lib'), { recursive: true });
   // 门禁按自身文件位置定位 ROOT ⇒ 拷脚本 + 它依赖的 lib，判据一行不改；
   // 用 .gitignore 把拷进来的 scripts/ 排除掉，否则它们自己就是「未跟踪源码」。
@@ -176,10 +179,12 @@ try {
   check('④ git 不可用 ⇒ 红 rc=1（fail-closed）', r.status === 1, `rc=${r.status} ${out4}`);
   check('④ 红信息说明是 fail-closed', /fail-closed/.test(out4), out4);
 } finally {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
-check('沙箱已清理', !existsSync(SANDBOX));
+for (const dir of createdDirs) {
+  if (existsSync(dir)) console.warn(`${TAG} WARN 沙箱残留未删除（best-effort）：${dir}`);
+}
 const gateShaAfter = createHash('md5')
   .update(readFileSync(join(ROOT, GATE)))
   .digest('hex');

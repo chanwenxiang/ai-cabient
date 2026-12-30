@@ -19,12 +19,12 @@
  *   node scripts/check-compose-ports.mjs --self-test # 负向自测（四形态各 1 例违规必须变红）
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.env.GATE_ROOT
-  ? resolve(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具把门禁复制进沙箱 scripts/ 后 spawn。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const INFRA = 'infra';
 
 /** 豁免清单：键 = "文件名:宿主端口"，值 = 理由 */

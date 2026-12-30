@@ -20,9 +20,9 @@ import { fileURLToPath } from 'node:url';
 import { maskForScan } from './check-preauth-zero-semantics.mjs';
 
 const TAG = '[check-system-config-fund-ceilings]';
-const ROOT = process.env.GATE_ROOT
-  ? resolvePath(process.env.GATE_ROOT)
-  : join(dirname(fileURLToPath(import.meta.url)), '..');
+// 扫描根固定仓根（2026-12-30 gate-root-env-ban）：不接受环境变量改根
+// （CI 可被改指假树假绿）；夹具走 fundCeilingProblems(src) 注入。
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SVC =
   'services/trade-service/src/main/java/com/aicabinet/trade/service/SystemConfigService.java';
 

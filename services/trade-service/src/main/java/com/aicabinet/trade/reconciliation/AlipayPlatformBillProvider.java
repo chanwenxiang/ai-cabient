@@ -65,8 +65,11 @@ public class AlipayPlatformBillProvider implements PlatformBillProvider {
                     "alipay bill download_url missing for date=" + date + "（账单未出或接口未返回下载地址）"
                             + " — empty bill download is disabled to avoid silent MATCHED");
         }
-        byte[] data = openApiClient.download(downloadUrl);
-        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(data, date);
+        AlipayOpenApiClient.DownloadedBill downloaded = openApiClient.downloadBill(downloadUrl);
+        // 诊断只带状态/Content-Type/字节数，绝不带 downloadUrl（query 含 token）
+        log.info("alipay bill downloaded date={} {}", date, downloaded.diagnostic());
+        List<PlatformBillLine> lines = AlipayBillCsvParser.parseDownloadedBytes(
+                downloaded.data(), date, downloaded.diagnostic());
         log.info("alipay bill date={} lines={}", date, lines.size());
         return lines;
     }

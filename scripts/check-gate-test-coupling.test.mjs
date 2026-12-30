@@ -4,7 +4,11 @@
  *
  *   node scripts/check-gate-test-coupling.test.mjs
  */
-import { evaluateCoupling, isSelfTestGateSource } from './check-gate-test-coupling.mjs';
+import {
+  evaluateCoupling,
+  isSelfTestGateSource,
+  isSubstantiveFixtureDiff
+} from './check-gate-test-coupling.mjs';
 
 const TAG = '[check-gate-test-coupling.test]';
 let checks = 0;
@@ -117,6 +121,64 @@ const REG = {
     !isSelfTestGateSource('// 跑 --self-test 时执行\nfunction other() {}'),
     '注释里的自检开关不算（剥注释后须仍有开关）'
   );
+}
+
+// 14) 已删门禁（gateExists=false）+ 无夹具改动 ⇒ 绿（删除≠改判据，支付宝壳删除实测形态）
+{
+  const seen = [];
+  const p = evaluateCoupling(['scripts/check-alipay-shell-gate.mjs'], REG, {
+    gateExists: (gatePath, base) => {
+      seen.push([gatePath, base]);
+      return false;
+    }
+  });
+  assert(p.length === 0, `已删门禁无夹具应绿：${p.join('|')}`);
+  assert(
+    seen.length === 1 &&
+      seen[0][0] === 'scripts/check-alipay-shell-gate.mjs' &&
+      seen[0][1] === 'check-alipay-shell-gate.mjs',
+    `gateExists 应收到完整 gatePath 与 base：${JSON.stringify(seen)}`
+  );
+  const sub = evaluateCoupling(['scripts/devops/check-sub.mjs'], REG, {
+    gateExists: (gatePath) => gatePath !== 'scripts/devops/check-sub.mjs'
+  });
+  assert(sub.length === 0, `子目录已删门禁应按完整路径豁免：${sub.join('|')}`);
+}
+
+// 15) 存续门禁（gateExists=true）+ 无夹具改动 ⇒ 仍红 S8③（删除豁免不放宽存续门禁）
+{
+  const p = evaluateCoupling(['scripts/check-foo.mjs'], REG, { gateExists: () => true });
+  assert(p.length === 1 && p[0].includes('S8③'), `存续门禁无夹具仍须红 S8③：${p.join('|')}`);
+}
+
+// 16) 已删门禁 + sibling test 同批删除 ⇒ 绿
+{
+  const p = evaluateCoupling(
+    ['scripts/check-alipay-shell-gate.mjs', 'scripts/check-alipay-shell-gate.test.mjs'],
+    REG,
+    { gateExists: () => false }
+  );
+  assert(p.length === 0, `门禁与 sibling test 同批删除应绿：${p.join('|')}`);
+}
+
+// 17) 中危 62：死 selfTest / 空改夹具 / fixtureMap 造假
+{
+  assert(
+    !isSelfTestGateSource('function selfTest() {} const s="--self-test";'),
+    '死 selfTest 无 argv 接线不算夹具'
+  );
+  assert(!isSubstantiveFixtureDiff('+// 只改注释\n+'), '只改注释不算实质夹具');
+  assert(isSubstantiveFixtureDiff('+assert(x, "判红");'), '新增断言算实质夹具');
+  const empty = evaluateCoupling(['scripts/check-foo.mjs', 'scripts/check-foo.test.mjs'], REG, {
+    fixtureSubstantive: () => false
+  });
+  assert(empty.length === 1, '空改夹具须红');
+  const fake = evaluateCoupling(
+    ['scripts/check-ledger-evidence.mjs', 'scripts/devops/verify-ledger-evidence-gate.mjs'],
+    REG,
+    { fixtureExists: () => false }
+  );
+  assert(fake.length === 1 && fake[0].includes('不存在'), 'fixtureMap 造假须红');
 }
 
 console.log(`${TAG} OK：${checks} 项断言全过`);

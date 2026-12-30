@@ -163,6 +163,15 @@
             <view class="action-cell" role="button" aria-label="理货记录" @click="goTallyRecords">
               <text>理货记录</text>
             </view>
+            <view
+              v-if="canRepairView"
+              class="action-cell"
+              role="button"
+              aria-label="申请维修"
+              @click="goRepair"
+            >
+              <text>申请维修</text>
+            </view>
           </view>
         </view>
 
@@ -374,7 +383,10 @@
             </view>
           </view>
           <view class="fault-hint">
-            <text>故障由柜机自动上报；同一故障反复出现请反馈平台安排现场检修。</text>
+            <text v-if="canRepairView"
+              >故障由柜机自动上报；同一故障反复出现请点上方「申请维修」提交工单，平台会安排现场检修。</text
+            >
+            <text v-else>故障由柜机自动上报；同一故障反复出现请反馈平台安排现场检修。</text>
           </view>
         </view>
       </view>
@@ -605,6 +617,7 @@ const canReplenishView = computed(() => hasPerm(me.value, 'merchant:replenishmen
 const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:request'));
 const canAnalytics = computed(() => hasPerm(me.value, 'merchant:analytics:view'));
 const canControl = computed(() => hasPerm(me.value, 'merchant:device:control'));
+const canRepairView = computed(() => hasPerm(me.value, 'merchant:repair:view'));
 
 /** CB-050 扩展：快捷操作入口 */
 function goTallyRecords() {
@@ -666,10 +679,12 @@ onLoad((opts) => {
     uni.reLaunch({ url: '/pages/login/login' });
     return;
   }
+  // 入参 id 为既有口径；deviceId 为通知等深链别名，两者都认（id 优先）
+  const rawId = (opts?.id as string) || (opts?.deviceId as string) || '';
   try {
-    deviceId.value = decodeURIComponent((opts?.id as string) || '');
+    deviceId.value = decodeURIComponent(rawId);
   } catch {
-    deviceId.value = String(opts?.id || '');
+    deviceId.value = String(rawId || '');
   }
   if (!deviceId.value) {
     error.value = '柜机不存在';
@@ -1024,6 +1039,12 @@ function goReplenishment() {
 function goRequest() {
   uni.navigateTo({
     url: `/pages/self-replenish/self-replenish?deviceId=${encodeURIComponent(deviceId.value)}`
+  });
+}
+
+function goRepair() {
+  uni.navigateTo({
+    url: `/pages/repair-requests/repair-requests?deviceId=${encodeURIComponent(deviceId.value)}`
   });
 }
 

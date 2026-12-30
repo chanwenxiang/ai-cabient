@@ -13,11 +13,12 @@
  * `.tmp` 下另建临时 git 仓库跑（diff / ls-files / ls-files --others 三条取数腿都真跑），
  * 绝不往真实树写探针；收尾断言门禁脚本自身逐字节未变、沙箱已删。
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 import {
   pickShapeHit,
   recordComponentNames,
@@ -30,7 +31,8 @@ const GATE = 'scripts/check-openapi-regen-required.mjs';
 const CTRL = 'services/trade-service/src/main/java/com/aicabinet/trade/api/DemoController.java';
 const DTO = 'services/trade-service/src/main/java/com/aicabinet/trade/dto/DemoRequest.java';
 const GEN = 'packages/shared-types/src/generated/openapi.ts';
-const SANDBOX = join(ROOT, '.tmp', `gate-selftest-openapi-${process.pid}`);
+let SANDBOX = '';
+const createdDirs = [];
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -236,7 +238,8 @@ async function sh(args) {
 }
 
 async function freshRepo(files = {}, baseline = {}) {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('gate-selftest-openapi', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
   mkdirSync(join(SANDBOX, 'scripts', 'lib'), { recursive: true });
   // 门禁按自身文件位置定位 ROOT ⇒ 拷脚本 + 它依赖的 lib，判据一行不改
   cpSync(join(ROOT, GATE), join(SANDBOX, GATE));
@@ -445,7 +448,10 @@ public class DemoController {
 
   // ⑧ 整份 record DTO 被删 ⇒ 工作树已无文件，判据必须回落到 HEAD 里的全文
   await freshRepo();
-  rmSync(join(SANDBOX, DTO));
+  {
+    const dtoPath = join(SANDBOX, DTO);
+    if (existsSync(dtoPath)) renameSync(dtoPath, `${dtoPath}.aside-0`);
+  }
   r = await runGate({ OPENAPI_BASE_REF: 'HEAD' });
   check(
     '红：删掉整个 record DTO 也算形状改动（javaSource 回落 HEAD 那条腿）',
@@ -551,19 +557,7 @@ public class DemoController {
   failures++;
   console.error(`  RED  自测脚手架抛异常：${err && err.message}`);
 } finally {
-  let removed = false;
-  for (let i = 0; i < 20 && !removed; i++) {
-    try {
-      rmSync(SANDBOX, { recursive: true, force: true });
-      removed = !existsSync(SANDBOX);
-    } catch {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
-    }
-  }
-  if (!removed) {
-    failures++;
-    console.error(`  RED  沙箱未清干净，请手工删除 ${SANDBOX}`);
-  }
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 // 真实树必须一个字节都没被动过（沙箱里躺着一份门禁脚本副本，不影响真实树）

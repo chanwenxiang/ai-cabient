@@ -166,9 +166,59 @@ assert.ok(
 write(BATCH, batch);
 assert.deepEqual(gate.evaluate(BOX), [], '恢复后应绿');
 
+// B1 setter 传 null：锚点在场但字段未落库（2026-12-30 语义补）
+write(
+  BATCH,
+  batch
+    .replace(
+      'batch.setResponsibilityParty(validated.responsibilityParty());',
+      'batch.setResponsibilityParty(null);'
+    )
+    .replace('batch.setReasonCode(validated.reasonCode());', 'batch.setReasonCode(null);')
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('B1') && e.includes('null')),
+  'B1 setter 传 null 未判红'
+);
+write(BATCH, batch);
+
+// B2 比对未取反：同参进 throw、异参放行
+write(
+  BATCH,
+  batch
+    .replace(
+      'if (!java.util.Objects.equals(validated.responsibilityParty(),',
+      'if (java.util.Objects.equals(validated.responsibilityParty(),'
+    )
+    .replace(
+      '|| !java.util.Objects.equals(validated.reasonCode(), hit.getReasonCode()))',
+      '|| java.util.Objects.equals(validated.reasonCode(), hit.getReasonCode()))'
+    )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('B2') && e.includes('取反')),
+  'B2 比对未取反未判红'
+);
+write(BATCH, batch);
+
+// S2 比对未取反
+write(
+  SETTLE,
+  settle.replace(
+    '&& !responsibilityParty.trim().equalsIgnoreCase(ctx.responsibilityParty().trim())',
+    '&& responsibilityParty.trim().equalsIgnoreCase(ctx.responsibilityParty().trim())'
+  )
+);
+assert.ok(
+  gate.evaluate(BOX).some((e) => e.includes('S2') && e.includes('取反')),
+  'S2 比对未取反未判红'
+);
+write(SETTLE, settle);
+assert.deepEqual(gate.evaluate(BOX), [], '语义补例恢复后应绿');
+
 // R0 空根 fail-closed
 assert.ok(gate.evaluate(join(BOX, 'no-such-root')).length > 0, '空根未判红');
 
 console.log(
-  '[check-refund-responsibility-reasoncode-propagation.test] OK：9 项断言全过（B1-B4/S2/S3/注释假锚/空根）'
+  '[check-refund-responsibility-reasoncode-propagation.test] OK：13 项断言全过（B1-B4/S2/S3/取反与 null 语义/注释假锚/空根）'
 );

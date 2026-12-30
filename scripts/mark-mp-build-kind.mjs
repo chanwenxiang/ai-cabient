@@ -15,6 +15,16 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import {
+  collectSourceFiles,
+  computeArtifactHash,
+  computeSourceHash
+} from './check-mp-release-bundle.mjs';
+
+// release 标记同时登记源码内容哈希（sourceHash），供 check-mp-release-bundle
+// 按内容判产物新鲜度：只比 mtime 时，审计/预检触碰源码时间戳（内容未变）
+// 会把新鲜产物误判过期（2026-12-30 org-scope.ts 两次假红）。源码集合定义
+// 与门禁共用 collectSourceFiles，口径不得分叉。dev 包不判新鲜度，不算哈希。
 
 const TAG = '[mark-mp-build-kind]';
 const [kind, distDir] = process.argv.slice(2);
@@ -55,5 +65,19 @@ if (existsSync(file)) {
 }
 
 entries[key] = { kind, distDir, markedAt: new Date().toISOString() };
+if (kind === 'release') {
+  const sourceHash = computeSourceHash(collectSourceFiles(resolve(process.cwd(), distDir)));
+  if (!sourceHash) {
+    console.error(`${TAG} 无法计算源码哈希（源码集合为空），拒绝写 release 标记`);
+    process.exit(1);
+  }
+  entries[key].sourceHash = sourceHash;
+  const artifactHash = computeArtifactHash(resolve(process.cwd(), distDir));
+  if (!artifactHash) {
+    console.error(`${TAG} 无法计算产物哈希（产物目录为空），拒绝写 release 标记`);
+    process.exit(1);
+  }
+  entries[key].artifactHash = artifactHash;
+}
 writeFileSync(file, JSON.stringify({ entries }, null, 2) + '\n', 'utf8');
 console.log(`${TAG} ${kind} -> ${file}（${key}）`);

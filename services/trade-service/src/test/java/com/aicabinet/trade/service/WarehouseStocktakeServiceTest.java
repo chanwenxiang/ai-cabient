@@ -225,6 +225,37 @@ class WarehouseStocktakeServiceTest {
     }
 
     @Test
+    void create_zeroStock_createsEmptyDraftForSurplusLines() {
+        // 零库存仓允许建单补盘盈行（账外实物盘入入口）；零量批次不生成盘点行。
+        when(warehouseRepository.findById("WH-001")).thenReturn(Optional.of(warehouse()));
+        when(inventoryRepository.findByWarehouseIdOrderByExpiryDateAsc("WH-001"))
+                .thenReturn(List.of(inventory("SKU-A", "B1", 0)));
+        when(stocktakeRepository.save(any())).thenAnswer(a -> a.getArgument(0));
+        // 零量批次不生成行、lineRepository.save 永不触发：只桩实际用到的回查，
+        // 不用 stubInMemoryLines（其 save 桩在此用例为 unnecessary stubbing）。
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(any())).thenReturn(List.of());
+
+        var dto = service.create(1L, new CreateStocktakeRequest("WH-001", "OPEN", null));
+
+        assertEquals("DRAFT", dto.status());
+        assertEquals(0, dto.bookQty());
+        assertEquals(0, dto.countedQty());
+        assertTrue(dto.lines().isEmpty());
+        verify(lineRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void complete_emptyLines_rejectedWithChineseHint() {
+        WarehouseStocktake st = stocktake("DRAFT");
+        when(stocktakeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(st));
+        when(lineRepository.findByStocktakeIdOrderByLineIdAsc(1L)).thenReturn(List.of());
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.complete(1L, 1L));
+
+        assertTrue(String.valueOf(ex.getReason()).contains("没有盘点明细"));
+    }
+
+    @Test
     void complete_shouldRejectWhenLineNotCounted() {
         WarehouseStocktake st = stocktake("IN_PROGRESS");
         WarehouseStocktakeLine line = line(st, "SKU-A", "B1", 10, null, "PENDING");

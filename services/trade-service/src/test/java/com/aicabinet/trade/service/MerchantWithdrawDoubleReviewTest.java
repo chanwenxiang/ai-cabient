@@ -15,7 +15,9 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,7 +40,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -87,23 +88,29 @@ class MerchantWithdrawDoubleReviewTest {
     private final Map<Long, MerchantWithdrawRequest> table = new HashMap<>();
     private MerchantWithdrawService service;
 
-    @BeforeEach
-    void setUp() {
+    /** 组装被测服务；并发用例传入真实 per-key 锁替身，其余用例传 mock 锁。 */
+    private MerchantWithdrawService newService(DistributedLockService lockService) {
         MerchantWithdrawProperties properties =
                 new MerchantWithdrawProperties(true, 100, 0L, 500_000, 50_000, 0, 0);
         PlatformFundService fundService = org.mockito.Mockito.mock(PlatformFundService.class);
         lenient().when(fundService.gatePayout(anyString(), anyLong(), anyLong()))
                 .thenReturn(java.util.Optional.empty());
-        service = new MerchantWithdrawService(
+        MerchantWithdrawService created = new MerchantWithdrawService(
                 withdrawMapper, merchantMapper,
                 merchantWalletService, payoutService, properties,
                 payoutAccountService, payoutAccountMapper,
                 merchantFeaturePackService, null, merchantScopeService, permissionService, auditService,
-                distributedLockService, approvalWorkflowService,
+                lockService, approvalWorkflowService,
                 WithdrawPolicyResolver.ymlOnly(properties),
                 payoutChannelRegistry, orderRevenueSplitMapper, withdrawEligibilityService,
                 fundService, null, org.mockito.Mockito.mock(com.aicabinet.trade.payout.PayoutConfirmTicketStore.class), null, null, null);
-        ReflectionTestUtils.setField(service, "self", service);
+        ReflectionTestUtils.setField(created, "self", created);
+        return created;
+    }
+
+    @BeforeEach
+    void setUp() {
+        service = newService(distributedLockService);
 
         lenient().when(withdrawMapper.findById(any())).thenAnswer(invocation -> readRow(invocation.getArgument(0)));
         lenient().when(withdrawMapper.updateById(any(MerchantWithdrawRequest.class)))
@@ -130,6 +137,10 @@ class MerchantWithdrawDoubleReviewTest {
                 .thenAnswer(invocation -> finalizeRow(
                         invocation.getArgument(0), invocation.getArgument(1),
                         invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4)));
+        // 备付 gate+markPaying 原子化新增渠道 gate 锁（platform-fund:gate:*）；
+        // 默认放行，钱包锁仍由各用例的精确 stub/真实锁替身覆盖（后 stub 优先）。
+        lenient().when(distributedLockService.tryLock(anyString(), eq(60L), eq(5L)))
+                .thenReturn(true);
     }
 
     // ============ 假表 ============
@@ -187,10 +198,19 @@ class MerchantWithdrawDoubleReviewTest {
         dst.setReviewedAt(src.getReviewedAt());
         dst.setPayoutRef(src.getPayoutRef());
         dst.setPayoutMessage(src.getPayoutMessage());
+        dst.setNextPayoutRetryAt(src.getNextPayoutRetryAt());
+        dst.setPayoutRetryCount(src.getPayoutRetryCount());
+        dst.setLastPayoutBlockReason(src.getLastPayoutBlockReason());
+        dst.setChannelRejected(src.getChannelRejected());
         dst.setPaidAt(src.getPaidAt());
         dst.setCreatedAt(src.getCreatedAt());
         dst.setUpdatedAt(src.getUpdatedAt());
         dst.setPayoutAccountId(src.getPayoutAccountId());
+        dst.setPayeeAccountType(src.getPayeeAccountType());
+        dst.setPayeeAccountName(src.getPayeeAccountName());
+        dst.setPayeeAccountNoMask(src.getPayeeAccountNoMask());
+        dst.setPayeeBankName(src.getPayeeBankName());
+        dst.setPayeeTaxNo(src.getPayeeTaxNo());
         dst.setIdemKey(src.getIdemKey());
         dst.setChannelOrderNo(src.getChannelOrderNo());
         dst.setChannelBatchNo(src.getChannelBatchNo());
@@ -212,7 +232,14 @@ class MerchantWithdrawDoubleReviewTest {
         request.setAmountCents(10_000L);
         request.setFeeCents(0L);
         request.setStatus("PENDING_REVIEW");
+        // 申请时渠道与收款快照必须齐全：payChannel 为 null 时 gate 锁 key 退化为
+        // platform-fund:gate:NULL、gatePayout(anyString) stub 不命中（靠 mock 默认值放行），
+        // 快照缺失则打款前 owner/channel/户名复核无从成立 —— 夹具须与真实单据同形。
+        request.setPayChannel("MOCK");
         request.setPayoutAccountId(1L);
+        request.setPayeeAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
+        request.setPayeeAccountName("测试商户");
+        request.setPayeeAccountNoMask("****0123");
         // 申请时写入的幂等键：重试不换键 ⇒ 渠道侧按它去重
         request.setIdemKey("MW:91:abcdef");
         request.setCreatedAt(Instant.now());
@@ -223,6 +250,7 @@ class MerchantWithdrawDoubleReviewTest {
         PayoutAccount account = new PayoutAccount();
         account.setAccountId(1L);
         account.setOwnerType(PayoutConstants.PAYEE_OWNER_MERCHANT);
+        account.setOwnerId("M-1");
         account.setAccountType(PayoutConstants.PAYEE_TYPE_PERSONAL);
         account.setChannel(com.aicabinet.common.constants.CabinetConstants.PAY_CHANNEL_ALIPAY);
         account.setAccountName("测试商户");
@@ -272,55 +300,119 @@ class MerchantWithdrawDoubleReviewTest {
 
     // ============ ② 真并发：一把真实互斥锁替身驱动 tryLock/unlock ============
 
+    /**
+     * 真并发双人审核：第一笔停在渠道 I/O（持钱包锁）时第二笔进来等锁，
+     * 第一笔 PAID 解锁后第二笔拿到锁、锁内重查读到 PAID ⇒ 409，渠道只被调一次。
+     *
+     * <p>🔴 锁替身必须是<b>真实 per-key 锁</b>，不能用 Mockito mock + doAnswer 阻塞等锁：
+     * 原夹具第二线程在 mock 的 answer 里阻塞，第一线程同时在同一 mock 上调
+     * gate 锁 tryLock/unlock 与心跳 —— 并发调用同一 mock 不安全；且 gate 锁
+     * （platform-fund:gate:*）只被 anyString stub 无条件放行、unlock 无 stub，
+     * 与真实「钱包锁外、gate 锁内、按 key 分开释放」不等价。结果是两笔都在
+     * 出款前失败、渠道 0 次（expected 1 was 0），而顺序审核同路径可正常 PAID，
+     * 属夹具过期而非主代码 fail-open/不出款缺陷。此处钱包锁与 gate 锁各一把
+     * 真实 {@link ReentrantLock}，unlock 只释放对应 key、心跳为 no-op。
+     */
     @Test
     void concurrentReviews_exactlyOnePaysAndOneIsRejected() throws Exception {
         given(pendingRequest());
         String lockKey = MerchantWithdrawService.merchantWalletLockKey("M-1");
-        ReentrantLock realLock = new ReentrantLock();
         AtomicInteger payouts = new AtomicInteger();
+        AtomicInteger walletLockAttempts = new AtomicInteger();
+        DistributedLockService realLocks = new DistributedLockService(null) {
+            private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
-        doAnswer(invocation -> realLock.tryLock(5, TimeUnit.SECONDS))
-                .when(distributedLockService).tryLock(eq(lockKey), eq(60L), eq(5L));
-        doAnswer(invocation -> {
-            if (realLock.isHeldByCurrentThread()) {
-                realLock.unlock();
+            @Override
+            public boolean tryLock(String key, long leaseTime, long waitTime) {
+                if (lockKey.equals(key)) {
+                    walletLockAttempts.incrementAndGet();
+                }
+                try {
+                    return locks.computeIfAbsent(key, k -> new ReentrantLock())
+                            .tryLock(waitTime, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
             }
-            return null;
-        }).when(distributedLockService).unlock(eq(lockKey));
+
+            @Override
+            public void unlock(String key) {
+                ReentrantLock lock = locks.get(key);
+                if (lock != null && lock.isHeldByCurrentThread()) {
+                    lock.unlock();
+                }
+            }
+
+            @Override
+            public void unlockImmediately(String key) {
+                unlock(key);
+            }
+
+            @Override
+            public ScheduledFuture<?> startHeartbeat(String key, long leaseSeconds) {
+                return null;
+            }
+
+            @Override
+            public void stopHeartbeat(ScheduledFuture<?> future) {
+                // no-op：真实锁无租约，心跳不参与本用例语义
+            }
+        };
+        service = newService(realLocks);
+
+        CountDownLatch insidePayout = new CountDownLatch(1);
+        CountDownLatch releasePayout = new CountDownLatch(1);
         when(payoutService.payout(any(), any(), any())).thenAnswer(invocation -> {
             payouts.incrementAndGet();
-            // 拉长临界区：让第二线程要么等锁、要么拿到锁后读到已提交状态
-            Thread.sleep(200);
+            insidePayout.countDown();
+            // 停在渠道 I/O 且仍持钱包锁：第二笔只能等锁，解锁后读到已提交的 PAID
+            assertTrue(releasePayout.await(5, TimeUnit.SECONDS), "第一笔须停在渠道 I/O 期间");
             return paid();
         });
 
-        CountDownLatch start = new CountDownLatch(1);
         AtomicReference<Throwable> errorA = new AtomicReference<>();
         AtomicReference<Throwable> errorB = new AtomicReference<>();
         AtomicReference<String> statusA = new AtomicReference<>();
         AtomicReference<String> statusB = new AtomicReference<>();
-        Thread a = new Thread(() -> runReview(start, errorA, statusA));
-        Thread b = new Thread(() -> runReview(start, errorB, statusB));
+        Thread a = new Thread(() -> runReview(1L, errorA, statusA));
+        Thread b = new Thread(() -> runReview(2L, errorB, statusB));
         a.start();
+        assertTrue(insidePayout.await(5, TimeUnit.SECONDS),
+                "第一笔应已过审核+备付 gate 并停在渠道 I/O；errorA=" + errorA.get());
         b.start();
-        start.countDown();
+        // 等第二笔确实在钱包锁上排队再放行第一笔，保证测的是等锁后锁内重查，
+        // 而不是第二笔在第一笔结束后才开始（那与顺序审核无区别）。
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (walletLockAttempts.get() < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(2, walletLockAttempts.get(),
+                "第二笔应已尝试取钱包锁并排队；errorB=" + errorB.get());
+        releasePayout.countDown();
         a.join(10_000);
         b.join(10_000);
+        assertTrue(!a.isAlive() && !b.isAlive(), "两笔审核线程都必须结束，不得卡锁");
 
-        assertEquals(1, payouts.get(), "同一提现单只能向渠道发起一次出款");
+        String detail = "statusA=" + statusA.get() + ", errorA=" + errorA.get()
+                + ", statusB=" + statusB.get() + ", errorB=" + errorB.get();
+        assertEquals(1, payouts.get(), "同一提现单只能向渠道发起一次出款；" + detail);
         assertEquals(1, (errorA.get() == null ? 0 : 1) + (errorB.get() == null ? 0 : 1),
-                "恰有一笔审核成功，另一笔必须被拒");
+                "恰有一笔审核成功，另一笔必须被拒；" + detail);
         String ok = errorA.get() == null ? statusA.get() : statusB.get();
-        assertEquals("PAID", ok);
+        assertEquals("PAID", ok, detail);
+        Throwable loser = errorA.get() == null ? errorB.get() : errorA.get();
+        assertTrue(loser instanceof ResponseStatusException
+                        && ((ResponseStatusException) loser).getStatusCode() == HttpStatus.CONFLICT,
+                "落败一笔必须是 409 状态冲突，不得是其它失败；" + detail);
         verify(merchantWalletService, times(1)).consumeFrozenSplit(
                 eq("M-1"), eq(10_000L), eq(0L), eq("WITHDRAW"), eq("91"), anyString());
     }
 
-    private void runReview(CountDownLatch start, AtomicReference<Throwable> error,
+    private void runReview(long operatorId, AtomicReference<Throwable> error,
                            AtomicReference<String> status) {
         try {
-            start.await();
-            MerchantWithdrawRequestDto dto = service.review(1L, 91L, true, "审核通过");
+            MerchantWithdrawRequestDto dto = service.review(operatorId, 91L, true, "审核通过");
             status.set(dto.status());
         } catch (Throwable t) {
             error.set(t);

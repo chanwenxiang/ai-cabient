@@ -58,6 +58,20 @@
           @clear="search"
         />
       </el-form-item>
+      <el-form-item label="评审状态">
+        <el-select
+          v-model="statusFilter"
+          clearable
+          placeholder="全部"
+          style="width: 140px"
+          @change="search"
+        >
+          <el-option label="待评审" value="PENDING" />
+          <el-option label="建议下架" value="RECOMMEND_DELIST" />
+          <el-option label="已下架" value="DELISTED" />
+          <el-option label="已保留" value="KEPT" />
+        </el-select>
+      </el-form-item>
       <el-form-item class="filter-item-actions">
         <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
@@ -199,6 +213,14 @@ const batchLoading = ref<'delist' | 'keep' | ''>('');
 const days = ref(30);
 // 商品管理「选品诊断」行动作深链 ?keyword=SKU：首查前生效，定位到该 SKU 的诊断行
 const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+// 工作台下钻 ?status=PENDING：服务端 status 真筛选，计数与列表同口径
+const statusFilter = ref(
+  ['PENDING', 'RECOMMEND_DELIST', 'DELISTED', 'KEPT'].includes(
+    typeof route.query.status === 'string' ? route.query.status.trim().toUpperCase() : ''
+  )
+    ? (route.query.status as string).trim().toUpperCase()
+    : ''
+);
 
 /** 跳商品管理定位该 SKU：带 sale=ALL，否则已下架/禁售商品在默认「在售」页签里找不到 */
 function goSku(row: ReviewRow) {
@@ -239,6 +261,7 @@ async function fetchAllReviewPages(): Promise<ReviewRow[]> {
   const all: ReviewRow[] = [];
   for (let page = 0; page < maxPages; page += 1) {
     const q = new URLSearchParams({ page: String(page), size: String(size) });
+    if (statusFilter.value) q.set('status', statusFilter.value);
     const data = await api.request<{ items: ReviewRow[]; total: number }>(
       AdminEndpoints.growthSkuReviewList(q)
     );
@@ -269,11 +292,17 @@ const crud = useCrudTable<ReviewRow>({
 });
 
 watch(
-  () => route.query.keyword,
-  (kw) => {
+  () => [route.query.keyword, route.query.status] as const,
+  ([kw, st]) => {
     const next = typeof kw === 'string' ? kw : '';
-    if (next !== keyword.value) {
+    const nextStatus = ['PENDING', 'RECOMMEND_DELIST', 'DELISTED', 'KEPT'].includes(
+      typeof st === 'string' ? st.trim().toUpperCase() : ''
+    )
+      ? (st as string).trim().toUpperCase()
+      : '';
+    if (next !== keyword.value || nextStatus !== statusFilter.value) {
       keyword.value = next;
+      statusFilter.value = nextStatus;
       void crud.search();
     }
   }
@@ -336,6 +365,7 @@ function search() {
 
 function resetFilters() {
   keyword.value = '';
+  statusFilter.value = '';
   void crud.search();
 }
 

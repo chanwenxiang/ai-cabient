@@ -276,7 +276,7 @@ public class SystemConfigService {
      * 自动要求「seed + 运营台可见」，换前缀就会绕过那两道守卫。
      */
     public static final String OPS_ALERT_ESCALATION_ENABLED = "ops.alert.escalation_enabled";
-    /** 需要升级的告警类型白名单（逗号分隔），空 = 全类型都升级。 */
+    /** 需要升级的告警类型白名单（逗号分隔）；空 = 不升级任何类型（2026-12-30 收紧，防夜间误呼），开启升级链时必填。 */
     public static final String OPS_ALERT_ESCALATION_TYPES = "ops.alert.escalation_types";
     /** 值班表 JSON（见 {@link OnCallRoster}）；留空 ⇒ 无值班人 ⇒ 不升级（fail-closed）。 */
     public static final String OPS_ALERT_ONCALL_ROSTER = "ops.alert.oncall_roster";
@@ -1729,6 +1729,8 @@ public class SystemConfigService {
                             + "或保持脱敏值不变表示不修改");
         }
         validateAlertConfigValue(key, incoming);
+        // 升级链跨项校验（防误开）：须在双人复核建单之前，缺项连复核单都不建
+        validateEscalationCrossConfig(key, incoming);
         if (checkExpectedOldValue && !java.util.Objects.equals(expectedOldValue, oldValue)) {
             throw staleChangeRequest(key);
         }
@@ -1825,6 +1827,10 @@ public class SystemConfigService {
 
     /** 持同键锁删除已锁定行：删行 + 缓存失效 + 恒留痕（普通删除与复核批准删除共用）。 */
     private void deleteExistingLocked(String configKey, SystemConfig existing, Long operatorId) {
+        // 升级链开启时删必填项 = 清空必填项，同样 fail-closed（删开关本身除外，删后回落默认关）
+        if (!OPS_ALERT_ESCALATION_ENABLED.equals(configKey)) {
+            validateEscalationCrossConfig(configKey, null);
+        }
         repository.deleteById(configKey);
         configCache.remove(configKey); // P3-7：删除后精准失效
         recordChangeIfEnabled(configKey, existing.getConfigValue(), null,
@@ -2063,7 +2069,7 @@ public class SystemConfigService {
                 if (!token.trim().matches("[A-Z][A-Z0-9_]*")) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "触发升级的告警类型须为英文大写类型码、英文逗号分隔"
-                                    + "（留空=全部类型都升级），非法项：" + token.trim());
+                                    + "（留空=不升级任何类型，开启升级链时必填），非法项：" + token.trim());
                 }
             }
             return;
@@ -2084,6 +2090,72 @@ public class SystemConfigService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "邮件告警 SMTP 服务器非法：" + e.getMessage());
             }
+        }
+    }
+
+    /** 升级链跨项校验涉及的键族（任一键写入/删除都要按生效后整链状态判定）。 */
+    static final java.util.Set<String> ESCALATION_FAMILY_KEYS = java.util.Set.of(
+            OPS_ALERT_ESCALATION_ENABLED, OPS_ALERT_ESCALATION_TYPES, OPS_ALERT_ONCALL_ROSTER,
+            OPS_ALERT_SUPER_ADMIN_PHONE, OPS_ALERT_ESCALATION_PHONE_WEBHOOK);
+
+    /**
+     * 升级链开启状态下缺失的必填项（纯判定，供单测与写侧共用）。
+     * 2026-12-30 防误开：此前开关可单独存成开，而电话网关/值班表/超管回落号全空
+     * （假就绪，P0 时无人可打），且白名单留空=全部类型都打电话（夜间误呼）。
+     * 口径收紧：白名单为空不再表示全部——开启时必须显式列类型（种子已有默认 P0 名单，
+     * 运营保留或按需改），运行时空名单同样不升级（OpsAlertDispatcher）。
+     * 开关关时返回空：允许先逐项补配置、最后开开关。
+     */
+    static java.util.List<String> escalationMissingRequirements(
+            String enabled, String types, String roster, String superAdminPhone,
+            String phoneWebhook) {
+        if (!parseBooleanSwitch(enabled)) {
+            return java.util.List.of();
+        }
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (phoneWebhook == null || phoneWebhook.isBlank()
+                || MASKED_VALUE.equals(phoneWebhook.trim())) {
+            missing.add("电话外呼网关（" + OPS_ALERT_ESCALATION_PHONE_WEBHOOK + "）");
+        }
+        boolean rosterUsable = roster != null && !roster.isBlank()
+                && !OnCallRoster.parse(roster).isEmpty();
+        boolean superPhoneUsable = superAdminPhone != null
+                && superAdminPhone.trim().matches("1[3-9]\\d{9}");
+        if (!rosterUsable && !superPhoneUsable) {
+            missing.add("值班表（" + OPS_ALERT_ONCALL_ROSTER + "，至少一名可用值班人）"
+                    + "或超管回落手机号（" + OPS_ALERT_SUPER_ADMIN_PHONE + "）");
+        }
+        if (types == null || types.isBlank()) {
+            missing.add("触发升级的告警类型白名单（" + OPS_ALERT_ESCALATION_TYPES
+                    + "，留空不再表示全部类型，须显式列出）");
+        }
+        return missing;
+    }
+
+    /**
+     * 写侧跨项校验：以「本次写入生效后」的整链状态判定，缺项 fail-closed 拒绝并点名。
+     * 在双人复核建单之前调用（不完整开启连复核单都不建）；批准生效时 doUpsert 再跑一遍，
+     * 防申请后其它必填项被清空、批准时整链已断。删除路径传 incoming=null 表示删后为空。
+     */
+    private void validateEscalationCrossConfig(String key, String incoming) {
+        if (!ESCALATION_FAMILY_KEYS.contains(key)) {
+            return;
+        }
+        java.util.function.Function<String, String> effective = k ->
+                k.equals(key) ? incoming
+                        : repository.findById(k)
+                                .map(SystemConfig::getConfigValue).orElse(null);
+        java.util.List<String> missing = escalationMissingRequirements(
+                effective.apply(OPS_ALERT_ESCALATION_ENABLED),
+                effective.apply(OPS_ALERT_ESCALATION_TYPES),
+                effective.apply(OPS_ALERT_ONCALL_ROSTER),
+                effective.apply(OPS_ALERT_SUPER_ADMIN_PHONE),
+                effective.apply(OPS_ALERT_ESCALATION_PHONE_WEBHOOK));
+        if (!missing.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "告警升级链开启前必须补齐：" + String.join("；", missing)
+                            + "。补齐前拒绝开启/清空（fail-closed，防假就绪与夜间误呼）；"
+                            + "如需清空必填项，请先关闭升级链开关");
         }
     }
 

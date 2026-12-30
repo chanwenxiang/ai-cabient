@@ -89,6 +89,19 @@ for (const [file, sig, label] of [
     '无 private 修饰的强杀方法缺 CONFLICT 拒绝必须判红 R4'
   );
 }
+// 2026-12-30 gate-root-env-ban 负向：旧 GATE_ROOT 指空树不得改扫描根（仍按固定仓根判绿）
+{
+  const { runAsync } = await import('./lib/async-spawn.mjs');
+  const envR = await runAsync(process.execPath, [join(ROOT, 'scripts', 'check-status-cas.mjs')], {
+    env: { ...process.env, GATE_ROOT: join(ROOT, '__decoy_missing__') }
+  });
+  assert.equal(
+    envR.status,
+    0,
+    `旧 GATE_ROOT 改根不得生效（应仍绿）：${(envR.stderr || '').slice(-200)}`
+  );
+}
+
 console.log(
   '[check-status-cas.test] OK：全部断言通过（R1–R4 负向 + 注释脱敏双向 + 去 private 签名）'
 );

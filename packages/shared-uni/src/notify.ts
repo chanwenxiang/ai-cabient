@@ -250,6 +250,11 @@ export function showSubscribeFeedback(
 }
 
 export function wxLoginCode(): Promise<string> {
+  // #ifdef MP-ALIPAY
+  // 支付宝端无此登录链路：竞品字面量须真排除出支付宝包（泄漏门禁），只给中性错误。
+  return Promise.reject(new Error('当前环境不支持绑定提醒'));
+  // #endif
+  // #ifndef MP-ALIPAY
   return new Promise((resolve, reject) => {
     if (typeof uni === 'undefined' || typeof uni.login !== 'function') {
       reject(new Error('仅微信小程序可绑定提醒'));
@@ -264,6 +269,7 @@ export function wxLoginCode(): Promise<string> {
       fail: () => reject(new Error('微信登录失败'))
     });
   });
+  // #endif
 }
 
 /**

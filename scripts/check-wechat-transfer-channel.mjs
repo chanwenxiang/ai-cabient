@@ -169,14 +169,20 @@ function evaluate(src) {
     !/CANCELING/.test(c),
     'WeChatTransferClient 里不得出现 CANCELING 字面量：它是非终态，混入终态判定＝撤销中就释放冻结'
   );
+  // 判据收窄到回调方法体：全文件 includes 会被同文件其它调用点顶替——
+  // handleTransferNotify 内有两处 isTerminalFailState，手抄改回一处时全文件判据仍绿（selftest 实证）。
+  const notifyBody = methodBody(withdraw, 'Long transferAmountCents, String openid)');
+  check(!!notifyBody, '回调收口（handleTransferNotify）方法体找不到（判据无法取证）');
   check(
-    withdraw.includes('WeChatTransferClient.isSuccessState') &&
-      withdraw.includes('WeChatTransferClient.isTerminalFailState'),
+    notifyBody.includes('WeChatTransferClient.isSuccessState') &&
+      notifyBody.includes('WeChatTransferClient.isTerminalFailState'),
     '回调收口（handleTransferNotify）必须走 isSuccessState/isTerminalFailState 唯一真值源，不得手抄状态字面量'
   );
   check(
-    !/CANCELING"\s*\.\s*equals|equals\(\s*"CANCELING"/.test(withdraw),
-    '回调收口不得把 CANCELING 当终态失败（非终态，保持 PAYING 等查单收口）'
+    !/"(?:SUCCESS|FAIL|CANCELLED|CANCELING)"\s*\.\s*equals|equals\(\s*"(?:SUCCESS|FAIL|CANCELLED|CANCELING)"/.test(
+      notifyBody
+    ),
+    '回调收口（handleTransferNotify）不得手抄终态字面量（CANCELING 是非终态，保持 PAYING 等查单收口）'
   );
 }
 

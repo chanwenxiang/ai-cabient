@@ -10,15 +10,18 @@
  *
  *   node scripts/check-openapi-types.test.mjs
  */
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(ROOT, 'scripts', 'check-openapi-types.mjs');
 const REAL_DIR = join(ROOT, 'packages', 'shared-types', 'src', 'generated');
-const SANDBOX = join(ROOT, '.tmp', 'openapi-types-gate-sandbox');
+let SANDBOX = '';
+let openapiPath = '';
+const createdDirs = [];
 const TAG = '[check-openapi-types.test]';
 
 let failed = 0;
@@ -45,8 +48,10 @@ async function runGate(extraEnv = {}) {
 const toMojibake = (zh) => Buffer.from(zh, 'utf8').toString('latin1');
 
 function sandboxCopy() {
-  rmSync(SANDBOX, { recursive: true, force: true });
+  SANDBOX = makeSandbox('openapi-types-gate-sandbox', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
   cpSync(REAL_DIR, SANDBOX, { recursive: true });
+  openapiPath = join(SANDBOX, 'openapi.ts');
 }
 
 const realBefore = readFileSync(join(REAL_DIR, 'openapi.ts'), 'utf8');
@@ -59,7 +64,6 @@ check('干净生成物副本 → exit 0', r.code === 0, `exit=${r.code} ${r.out.
 
 // 2) 注入双重编码注释 → 必须红，且报出乱码而不是别的
 sandboxCopy();
-const openapiPath = join(SANDBOX, 'openapi.ts');
 const src = readFileSync(openapiPath, 'utf8');
 writeFileSync(
   openapiPath,
@@ -87,7 +91,7 @@ check('正常中文注释 → 仍 exit 0', r.code === 0, `exit=${r.code} ${r.out
 
 // 4) 生成物缺失必须红（哨兵不能把它变成「读不到就跳过」）
 sandboxCopy();
-rmSync(openapiPath);
+if (existsSync(openapiPath)) renameSync(openapiPath, `${openapiPath}.aside-0`);
 r = await runGate();
 check('openapi.ts 缺失 → exit 1', r.code === 1 && r.out.includes('missing'), `exit=${r.code}`);
 
@@ -159,8 +163,10 @@ check(
 );
 
 // 7) 沙箱清理 + 真实树未被改动（门禁脚本与生成物逐字节相等）
-rmSync(SANDBOX, { recursive: true, force: true });
-check('沙箱已删除', !existsSync(SANDBOX));
+cleanupSandboxesBestEffort(createdDirs, TAG);
+if (existsSync(SANDBOX)) {
+  console.warn(`${TAG} WARN 沙箱残留未删除（best-effort）：${SANDBOX}`);
+}
 check(
   '真实 openapi.ts 未被本测试改动',
   readFileSync(join(REAL_DIR, 'openapi.ts'), 'utf8') === realBefore

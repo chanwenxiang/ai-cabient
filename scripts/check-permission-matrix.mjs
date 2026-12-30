@@ -19,17 +19,26 @@
  * 解析器一旦改坏（绑错方法、正则吞行）会先把门禁弄红，而不是静默假绿。
  */
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 
 const TAG = '[check-permission-matrix]';
 const ROOT = join(import.meta.dirname, '..');
-// 可测性：合成树跑负向用例时用 env 换根（见 check-permission-matrix.test.mjs 的沙箱纪律）
-const TRADE = process.env.PERM_MATRIX_ROOT
-  ? resolve(process.env.PERM_MATRIX_ROOT)
-  : join(ROOT, 'services', 'trade-service', 'src', 'main', 'java', 'com', 'aicabinet', 'trade');
-const EXEMPT = process.env.PERM_MATRIX_EXEMPTIONS
-  ? resolve(process.env.PERM_MATRIX_EXEMPTIONS)
-  : join(ROOT, 'scripts', 'permission-matrix-exemptions.json');
+// 扫描根与豁免表固定仓内路径（2026-12-30 gate-root-env-ban）：不接受
+// 环境变量改根/改豁免表（CI 可被改指假树/空表假绿）；负向夹具把门禁
+// 复制进沙箱 scripts/ 并按仓内相对结构摆合成树与登记表后 spawn
+// （见 check-permission-matrix.test.mjs 的沙箱纪律）。
+const TRADE = join(
+  ROOT,
+  'services',
+  'trade-service',
+  'src',
+  'main',
+  'java',
+  'com',
+  'aicabinet',
+  'trade'
+);
+const EXEMPT = join(ROOT, 'scripts', 'permission-matrix-exemptions.json');
 const DUMP = process.argv.includes('--dump-matrix');
 const JSON_OUT = process.argv.includes('--json');
 
@@ -439,9 +448,7 @@ const WEB_CONFIG = join(
   'config',
   'WebConfig.java'
 );
-const UNCLED = process.env.PERM_UNCLASSIFIED
-  ? resolve(process.env.PERM_UNCLASSIFIED)
-  : join(ROOT, 'scripts', 'permission-matrix-unclassified-writes.json');
+const UNCLED = join(ROOT, 'scripts', 'permission-matrix-unclassified-writes.json'); // 固定仓内路径，理由同 TRADE/EXEMPT
 // ratchet：上限=基线条数（批次 R 首测 37 条），只许减；清理一轮后把这里调小
 const UNCLASSIFIED_CAP = Number(process.env.PERM_UNCLASSIFIED_CAP ?? 37);
 // 锚点：2026-11-04 实测写动词处理器 422 个（GET 不算）。掉一半说明映射解析退化。

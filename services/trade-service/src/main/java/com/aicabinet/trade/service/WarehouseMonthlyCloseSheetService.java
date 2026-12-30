@@ -475,6 +475,18 @@ public class WarehouseMonthlyCloseSheetService {
         line.setGapDisposition(WarehouseMonthlyCloseLine.DISP_CLAIM);
     }
 
+    private static String normalizeSheetStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String st = status.trim().toUpperCase();
+        if (!List.of("DRAFT", "APPROVED", "VOIDED").contains(st)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "非法 status：" + st);
+        }
+        return st;
+    }
+
     /** keyword 按仓库/月份/状态/审批人包含匹配，数字时另精确匹配单号；LIKE 元字符转义，与仓范围取交集。 */
     private static void applySheetKeyword(
             com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WarehouseMonthlyCloseSheet> query,
@@ -508,12 +520,23 @@ public class WarehouseMonthlyCloseSheetService {
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheets(String warehouseId,
                                                                                   String keyword,
                                                                                   int page, int size) {
+        return listSheets(warehouseId, keyword, null, page, size);
+    }
+
+    /** status 筛选（工作台月结草稿计数与下钻同口径）；非法值 400 fail-closed。 */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheets(String warehouseId,
+                                                                                  String keyword,
+                                                                                  String status,
+                                                                                  int page, int size) {
+        String st = normalizeSheetStatus(status);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         var query = Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
                 .eq(warehouseId != null && !warehouseId.isBlank(),
                         WarehouseMonthlyCloseSheet::getWarehouseId, warehouseId)
-                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId);
+                .eq(st != null, WarehouseMonthlyCloseSheet::getStatus, st)
+                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId); 
         applySheetKeyword(query, keyword);
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
                 new Page<>(safePage + 1L, safeSize), query);
@@ -536,6 +559,14 @@ public class WarehouseMonthlyCloseSheetService {
     @Transactional(readOnly = true)
     public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
             java.util.Collection<String> warehouseIds, String keyword, int page, int size) {
+        return listSheetsInScope(warehouseIds, keyword, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.PageResult<WarehouseCloseSheetDto> listSheetsInScope(
+            java.util.Collection<String> warehouseIds, String keyword, String status,
+            int page, int size) {
+        String st = normalizeSheetStatus(status);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         if (warehouseIds != null && warehouseIds.isEmpty()) {
@@ -543,7 +574,8 @@ public class WarehouseMonthlyCloseSheetService {
         }
         var query = Wrappers.<WarehouseMonthlyCloseSheet>lambdaQuery()
                 .in(warehouseIds != null, WarehouseMonthlyCloseSheet::getWarehouseId, warehouseIds)
-                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId);
+                .eq(st != null, WarehouseMonthlyCloseSheet::getStatus, st)
+                .orderByDesc(WarehouseMonthlyCloseSheet::getCloseId); 
         applySheetKeyword(query, keyword);
         Page<WarehouseMonthlyCloseSheet> p = sheetMapper.selectPage(
                 new Page<>(safePage + 1L, safeSize), query);

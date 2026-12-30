@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
  * ④ 深链不再带目标页无人消费的参数（`recharge?orderId=` / `marketing?campaignId=`）。
  */
 const source = readFileSync(new URL('./messages.vue', import.meta.url), 'utf8');
+// 2026-12-30：点击落点抽到纯函数 consumerMessageTarget（utils/message-list.ts）
+const messageList = readFileSync(new URL('../../utils/message-list.ts', import.meta.url), 'utf8');
 const script = source.slice(source.indexOf('<script setup'), source.indexOf('</script>'));
 
 describe('messages.vue · §22 修复', () => {
@@ -36,8 +38,11 @@ describe('messages.vue · §22 修复', () => {
   });
 
   it('深链定位参数已被目标页消费（2026-12-28 定位扫后口径）', () => {
-    expect(script).toContain('/pages/recharge/recharge?orderId=${id}');
-    expect(script).toContain('/pages/marketing/index?campaignId=${id}');
-    expect(script).toContain('/pages/coupons/coupons?tab=UNUSED&couponId=${id}');
+    expect(messageList).toContain('/pages/recharge/recharge?orderId=${id}');
+    expect(messageList).toContain('/pages/marketing/index?campaignId=${id}');
+    expect(messageList).toContain('/pages/coupons/coupons?tab=UNUSED&couponId=${id}');
+    // messages.vue 必须真消费纯函数落点跳转，不许抽走后页面另写一套无定位跳转
+    expect(script).toContain('const target = consumerMessageTarget(m);');
+    expect(script).toContain('uni.navigateTo({ url: target.url });');
   });
 });

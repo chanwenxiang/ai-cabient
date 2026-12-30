@@ -165,4 +165,31 @@ public interface NotificationDispatchOutboxMapper {
     int markDeadCas(@Param("id") Long id, @Param("expectedStatus") String expectedStatus,
                     @Param("expectedRetryCount") int expectedRetryCount,
                     @Param("error") String error);
+
+    /**
+     * 运营手动重试回置（消息记录 FAILED 重试动作）：DEAD/FAILED → PENDING，
+     * retry_count 清零给足新预算、next_retry_at 立即到期、清 dead_alerted_at
+     * （再次转 DEAD 时须重新上报运营卡）；last_error 保留作上次失败留痕，
+     * 本次投递结果会覆盖。CAS 按 id+当前状态，0 行=状态已被他人推进。
+     */
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'PENDING', retry_count = 0, next_retry_at = NOW(),
+                dead_alerted_at = NULL, sent_at = NULL, updated_at = NOW()
+            WHERE id = #{id} AND status IN ('DEAD', 'FAILED')
+            """)
+    int resetForManualRetry(@Param("id") Long id);
+
+    /**
+     * 运营关闭失败消息时同步停投（高危4）：PENDING/FAILED/DEAD → CLOSED 终态，
+     * claimDue/findDue 只取 PENDING/FAILED，关闭后自动重试不再投递。SENT 不在
+     * 范围（已送达不得假装未送达，调用方据重读状态拒绝关闭）；CLOSED 重复关闭
+     * 0 行幂等。last_error 记关闭原因留痕。
+     */
+    @Update("""
+            UPDATE notification_dispatch_outbox
+            SET status = 'CLOSED', last_error = #{error}, updated_at = NOW()
+            WHERE id = #{id} AND status IN ('PENDING', 'FAILED', 'DEAD')
+            """)
+    int markClosedCas(@Param("id") Long id, @Param("error") String error);
 }

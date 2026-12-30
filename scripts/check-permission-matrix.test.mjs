@@ -14,16 +14,49 @@
  * 🔴 沙箱纪律：夹具一律写在 `.tmp` 下的合成树里跑，绝不往真实树写探针；
  *    收尾断言门禁脚本与豁免清单逐字节未变。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './lib/async-spawn.mjs';
+import { cleanupSandboxesBestEffort, makeSandbox } from './lib/gate-sandbox.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = '[check-permission-matrix.test]';
 const GATE = join(ROOT, 'scripts', 'check-permission-matrix.mjs');
 const EXEMPT = join(ROOT, 'scripts', 'permission-matrix-exemptions.json');
-const SANDBOX = join(ROOT, '.tmp', `perm-matrix-selftest-${process.pid}`);
+// 2026-12-30 gate-root-env-ban：门禁扫描根/豁免表/未分类基线固定仓内相对
+// 路径，夹具按仓内真实相对结构摆沙箱（java 树 + scripts/ 登记表），并把
+// 门禁本体复制进沙箱 scripts/ 后 spawn 副本（副本仓根即沙箱），不传改根
+// 环境变量。PERM_MIN_*/上限 env 暂保留（锚点下调仅供合成树用例，见汇报残留）。
+// 每次重建用 mkdtempSync 建全新沙箱（准备阶段不 rmSync，避免批量护栏）。
+let SANDBOX = '';
+let TRADE_SB = '';
+let GATE_SB = '';
+let EXEMPT_SB = '';
+let UNCLED_SB = '';
+const createdDirs = [];
+let asideCounter = 0;
+function resetSandbox() {
+  SANDBOX = makeSandbox('perm-matrix-selftest', join(ROOT, '.tmp'));
+  createdDirs.push(SANDBOX);
+  TRADE_SB = join(SANDBOX, 'services/trade-service/src/main/java/com/aicabinet/trade');
+  GATE_SB = join(SANDBOX, 'scripts', 'check-permission-matrix.mjs');
+  EXEMPT_SB = join(SANDBOX, 'scripts', 'permission-matrix-exemptions.json');
+  UNCLED_SB = join(SANDBOX, 'scripts', 'permission-matrix-unclassified-writes.json');
+  prepSandboxDirs();
+}
+function prepSandboxDirs() {
+  mkdirSync(join(TRADE_SB, 'api'), { recursive: true });
+  mkdirSync(join(TRADE_SB, 'service'), { recursive: true });
+  mkdirSync(join(SANDBOX, 'scripts'), { recursive: true });
+}
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -75,12 +108,10 @@ public class FooService {
 }
 
 function mkTree({ annotation, service, crlf = false }) {
-  rmSync(SANDBOX, { recursive: true, force: true });
-  mkdirSync(join(SANDBOX, 'api'), { recursive: true });
-  mkdirSync(join(SANDBOX, 'service'), { recursive: true });
+  resetSandbox();
   const eol = crlf ? '\r\n' : '\n';
-  writeFileSync(join(SANDBOX, 'api', 'FooController.java'), annotation.replace(/\n/g, eol));
-  writeFileSync(join(SANDBOX, 'service', 'FooService.java'), service.replace(/\n/g, eol));
+  writeFileSync(join(TRADE_SB, 'api', 'FooController.java'), annotation.replace(/\n/g, eol));
+  writeFileSync(join(TRADE_SB, 'service', 'FooService.java'), service.replace(/\n/g, eol));
 }
 
 async function runGate({
@@ -92,7 +123,6 @@ async function runGate({
 } = {}) {
   const env = {
     ...process.env,
-    PERM_MATRIX_ROOT: SANDBOX,
     PERM_MIN_JAVA_FILES: '1',
     PERM_MIN_ANNOTATIONS: rule1Anchors ? '1' : '0',
     PERM_MIN_BOUND: rule1Anchors ? '1' : '0',
@@ -108,16 +138,25 @@ async function runGate({
     delete env.PERM_MIN_WRITE;
   }
   if (maxExemptions != null) env.PERM_MAX_EXEMPTIONS = String(maxExemptions);
-  if (exempt) env.PERM_MATRIX_EXEMPTIONS = join(SANDBOX, 'exemptions.json');
-  else env.PERM_MATRIX_EXEMPTIONS = join(SANDBOX, 'no-such-file.json');
-  // 🔴 规则 2 的基线一律指到沙箱文件：指到真实清单的话，夹具跑出来的永远是
-  // 「真树 37 条全腐烂」，该绿的用例会被基线噪声判红。
-  env.PERM_UNCLASSIFIED = join(SANDBOX, 'unclassified.json');
-  if (!existsSync(env.PERM_UNCLASSIFIED)) {
-    writeFileSync(env.PERM_UNCLASSIFIED, '[]\n');
+  // 豁免表在沙箱 scripts/ 默认位置：exempt 用例由用例先写好该文件；
+  // 非 exempt 用例删掉它（门禁读不到豁免表按空表判，与旧 no-such-file 同口径）
+  prepSandboxDirs();
+  if (!exempt && existsSync(EXEMPT_SB)) {
+    renameSync(EXEMPT_SB, `${EXEMPT_SB}.aside-${asideCounter++}`);
   }
+  // 🔴 规则 2 的基线一律用沙箱文件：用真实清单的话，夹具跑出来的永远是
+  // 「真树 37 条全腐烂」，该绿的用例会被基线噪声判红。
+  if (!existsSync(UNCLED_SB)) writeFileSync(UNCLED_SB, '[]\n');
   if (env.PERM_UNCLASSIFIED_CAP == null) env.PERM_UNCLASSIFIED_CAP = '99';
-  const r = await runAsync(process.execPath, [GATE], { env, cwd: ROOT });
+  // 门禁还要读 trade/config/WebConfig.java 的 AUTH_EXCLUDE_PATTERNS（pre-auth
+  // 类别推导）：把真实文件复制进沙箱同相对路径，判据同口径
+  mkdirSync(join(TRADE_SB, 'config'), { recursive: true });
+  copyFileSync(
+    join(ROOT, 'services/trade-service/src/main/java/com/aicabinet/trade/config/WebConfig.java'),
+    join(TRADE_SB, 'config', 'WebConfig.java')
+  );
+  copyFileSync(GATE, GATE_SB);
+  const r = await runAsync(process.execPath, [GATE_SB], { env, cwd: ROOT });
   return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}` };
 }
 
@@ -140,12 +179,10 @@ public class FooWriteController {
 
 /** 规则 2 用：往沙箱里只放一组控制器/服务文件 */
 function mkFiles(files) {
-  rmSync(SANDBOX, { recursive: true, force: true });
-  mkdirSync(join(SANDBOX, 'api'), { recursive: true });
-  mkdirSync(join(SANDBOX, 'service'), { recursive: true });
+  resetSandbox();
   for (const [name, content] of Object.entries(files)) {
     const sub = name.startsWith('api/') ? 'api' : 'service';
-    writeFileSync(join(SANDBOX, sub, name.split('/')[1]), content.replace(/\n/g, '\n'));
+    writeFileSync(join(TRADE_SB, sub, name.split('/')[1]), content.replace(/\n/g, '\n'));
   }
 }
 
@@ -181,6 +218,25 @@ try {
   mkTree({ annotation: ctrl(['ops:doc:create']), service: svc('ops:doc:create') });
   const ok = await runGate();
   check('注解与服务层同码 ⇒ 绿', ok.code === 0 && /OK/.test(ok.out), ok.out.slice(0, 300));
+
+  // 3b) 2026-12-30 gate-root-env-ban 负向：旧 PERM_MATRIX_ROOT/EXEMPTIONS 指空树不得把红洗绿
+  mkTree({ annotation: ctrl(['ops:doc:edit']), service: svc('ops:doc:create') });
+  const envWashed = await runGate({
+    extraEnv: {
+      PERM_MATRIX_ROOT: join(SANDBOX, '__decoy_missing__'),
+      PERM_MATRIX_EXEMPTIONS: join(SANDBOX, '__decoy_missing__.json')
+    }
+  });
+  if (envWashed.code !== 1 || !/ops:doc:edit/.test(envWashed.out)) {
+    throw new Error(
+      `旧 PERM_MATRIX_ROOT 改根负向失败：注解放行必须判红，实得 exit=${envWashed.code}`
+    );
+  }
+  check(
+    '旧 PERM_MATRIX_ROOT 改根不得洗白（注解放行必须判红）',
+    envWashed.code === 1 && /ops:doc:edit/.test(envWashed.out),
+    envWashed.out.slice(0, 300)
+  );
 
   // 4) 常量引用也要认（服务层写 PERM_CREATE 而非裸串）
   mkTree({ annotation: ctrl(['ops:doc:edit']), service: svc(null, true) });
@@ -270,7 +326,7 @@ try {
   );
 
   // 9) 豁免清单缺字段 ⇒ fail-closed
-  writeFileSync(join(SANDBOX, 'exemptions.json'), JSON.stringify([{ ep: 'x#y' }], null, 2));
+  writeFileSync(EXEMPT_SB, JSON.stringify([{ ep: 'x#y' }], null, 2));
   const badExempt = await runGate({ exempt: true });
   check(
     '豁免条目缺 family/reason/ask ⇒ 红（不许空壳豁免）',
@@ -280,7 +336,7 @@ try {
 
   // 10) 豁免超上限 ⇒ 红（只许减不许加）
   writeFileSync(
-    join(SANDBOX, 'exemptions.json'),
+    EXEMPT_SB,
     JSON.stringify(
       [
         { ep: 'a#b', family: 'f', reason: 'r', ask: 'q' },
@@ -301,7 +357,7 @@ try {
   // 11) 清单腐烂：登记的端点其实不冲突 ⇒ 红
   mkTree({ annotation: ctrl(['ops:doc:create']), service: svc('ops:doc:create') });
   writeFileSync(
-    join(SANDBOX, 'exemptions.json'),
+    EXEMPT_SB,
     JSON.stringify(
       [{ ep: 'services/x/FooController.java#create', family: 'f', reason: 'r', ask: 'q' }],
       null,
@@ -372,7 +428,7 @@ try {
     )
   });
   writeFileSync(
-    join(SANDBOX, 'unclassified.json'),
+    UNCLED_SB,
     JSON.stringify(
       [{ ep: 'x/y/FooWriteController.java#doIt', category: 'self-service', reason: 'r' }],
       null,
@@ -380,7 +436,7 @@ try {
     )
   );
   const staleUncl = await runGate({
-    extraEnv: { PERM_UNCLASSIFIED: join(SANDBOX, 'unclassified.json'), PERM_UNCLASSIFIED_CAP: '9' },
+    extraEnv: { PERM_UNCLASSIFIED_CAP: '9' },
     rule1Anchors: false
   });
   check(
@@ -392,7 +448,7 @@ try {
   // 17) 基线超上限 ⇒ 红（只许减不许加）
   mkFiles({ 'api/FooWriteController.java': bareCtrl() });
   writeFileSync(
-    join(SANDBOX, 'unclassified.json'),
+    UNCLED_SB,
     JSON.stringify(
       [
         { ep: '.tmp/a/FooWriteController.java#doIt', category: 'self-service', reason: 'r' },
@@ -416,8 +472,7 @@ try {
   check('门禁脚本未被改动', readFileSync(GATE, 'utf8') === gateSrc);
   check('真实豁免清单未被改动', readFileSync(EXEMPT, 'utf8') === exemptSrc);
 } finally {
-  rmSync(SANDBOX, { recursive: true, force: true });
-  check('沙箱已删', !existsSync(SANDBOX));
+  cleanupSandboxesBestEffort(createdDirs, TAG);
 }
 
 if (failures) {
