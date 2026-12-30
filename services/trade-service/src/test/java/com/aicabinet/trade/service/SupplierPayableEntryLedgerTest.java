@@ -112,26 +112,32 @@ class SupplierPayableEntryLedgerTest {
     }
 
     @Test
-    void recordReturn_overReturn_shouldEntryActualReducedNotRequested() {
-        // 主表只剩 3000，却请求退 5000（超退场景）：主表截断到 0，
-        // 流水必须记「实际冲减 3000」而不是「请求 5000」——否则流水推算余额 != 主表余额
+    void recordReturn_overReturn_isRejectedWithConflictAndNoEntry() {
+        // 2026-12-30 收口：退货冲减额超过应付余额（重复冲减/台账被改）改 fail-closed 409，
+        // 不再 Math.max(0,…) 静默截断，也不插流水/不改主表。
         when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.of(payable(3000L)));
 
-        service.recordReturn(42L, order(), 5000L);
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.recordReturn(42L, order(), 5000L));
 
-        ArgumentCaptor<SupplierPayableEntry> captor = ArgumentCaptor.forClass(SupplierPayableEntry.class);
-        verify(entryRepository).insert(captor.capture());
-        assertEquals(3000L, captor.getValue().getAmountCents());
-        assertEquals(SupplierPayableEntry.TYPE_RETURN, captor.getValue().getEntryType());
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(entryRepository, org.mockito.Mockito.never()).insert(any());
+        verify(payableRepository, org.mockito.Mockito.never()).save(any());
     }
 
     @Test
-    void recordReturn_whenPayableAlreadyZero_shouldNotInsertZeroEntry() {
-        // 余额已 0 再退：实际冲减 0 ⇒ 不插流水（0 元行只会污染对账）
+    void recordReturn_whenPayableAlreadyZero_rejectsWithConflictAndNoEntry() {
+        // 余额已 0 再退：超额 fail-closed，不插零流水、不改主表
         when(payableRepository.findByPurchaseOrderIdForUpdate(any())).thenReturn(Optional.of(payable(0L)));
 
-        service.recordReturn(42L, order(), 1000L);
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> service.recordReturn(42L, order(), 1000L));
 
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, ex.getStatusCode());
         verify(entryRepository, org.mockito.Mockito.never()).insert(any());
     }
 

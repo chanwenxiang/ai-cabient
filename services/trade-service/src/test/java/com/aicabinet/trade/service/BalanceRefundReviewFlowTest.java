@@ -324,6 +324,11 @@ class BalanceRefundReviewFlowTest {
         doNothing().when(auditService).appendLog(anyLong(), anyString(), anyString(), anyString(), anyString());
         org.mockito.Mockito.doReturn(new PaymentService.ChannelRefundResult("RF-MOCK", "SUCCESS")).when(paymentService).refundRechargeChannelPartial(
                 anyString(), anyInt(), anyString(), anyString());
+        BalanceRefundAllocation slice = new BalanceRefundAllocation();
+        slice.setRequestId(77L);
+        slice.setAmountCents(600);
+        slice.setStatus("PROCESSING");
+        when(allocationMapper.findByRequestId(77L)).thenReturn(List.of(slice));
 
         var dto = service.review(1L, 77L, true, "approve");
 

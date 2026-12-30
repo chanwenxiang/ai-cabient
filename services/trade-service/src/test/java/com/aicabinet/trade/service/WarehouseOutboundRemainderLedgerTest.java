@@ -98,7 +98,7 @@ class WarehouseOutboundRemainderLedgerTest {
 
         WarehouseOutbound outbound = new WarehouseOutbound();
         outbound.setOutboundId(OUTBOUND_ID);
-        outbound.setStatus("IN_TRANSIT");
+        outbound.setStatus("SHIPPED");
         outbound.setHandoverStatus("IN_TRANSIT");
         when(outboundRepository.findByIdForUpdate(OUTBOUND_ID)).thenReturn(Optional.of(outbound));
         lenient().when(outboundRepository.save(any(WarehouseOutbound.class)))

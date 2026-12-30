@@ -52,6 +52,7 @@ class ProcurementReceiveWarehouseTest {
     @Mock private PurchaseReceiveAllocationMapper purchaseReceiveAllocationMapper;
     @Mock private SupplierPayableService supplierPayableService;
     @Mock private DistributedLockService distributedLockService;
+    @Mock private MerchantScopeService merchantScopeService;
 
     private ProcurementService service;
 
@@ -62,6 +63,7 @@ class ProcurementReceiveWarehouseTest {
                 purchaseReturnLineRepository, warehouseRepository, skuCatalogRepository,
                 warehouseService, purchaseReceiveAllocationMapper, supplierPayableService, distributedLockService, null,
                 org.mockito.Mockito.mock(AdminAuditService.class), null, null);
+        service.setMerchantScopeService(merchantScopeService);
         lenient().when(distributedLockService.tryLock(any(), anyLong(), anyLong())).thenReturn(true);
         // 审计 P2-5：收货仓必须已指定负责人——默认给 WH-A / WH-B 受管仓库
         lenient().when(warehouseRepository.findById("WH-A"))
@@ -109,6 +111,7 @@ class ProcurementReceiveWarehouseTest {
     void receiveToDifferentWarehouse_writesBackOrderWarehouse() {
         PurchaseOrder order = order();
         PurchaseOrderLine line = line();
+        when(purchaseOrderRepository.findById(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(42L))
                 .thenAnswer(inv -> {
@@ -187,6 +190,7 @@ class ProcurementReceiveWarehouseTest {
         line.setReceivedQty(4);
         when(purchaseReceiveAllocationMapper.findByPurchaseLineIdForUpdate(1L))
                 .thenReturn(List.of(allocation(1L, "WH-A", "B1", 3)));
+        when(purchaseOrderRepository.findById(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(42L))
                 .thenReturn(List.of(line));
@@ -209,6 +213,7 @@ class ProcurementReceiveWarehouseTest {
         line.setReceivedQty(4);
         when(purchaseReceiveAllocationMapper.findByPurchaseLineIdForUpdate(1L))
                 .thenReturn(List.of(allocation(1L, "WH-A", "B1", 4)));
+        when(purchaseOrderRepository.findById(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(42L))
                 .thenReturn(List.of(line));
@@ -242,6 +247,7 @@ class ProcurementReceiveWarehouseTest {
     void receiveToOrderWarehouse_keepsWarehouseUnchanged() {
         PurchaseOrder order = order();
         PurchaseOrderLine line = line();
+        when(purchaseOrderRepository.findById(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderRepository.findByIdForUpdate(42L)).thenReturn(Optional.of(order));
         when(purchaseOrderLineRepository.findByPurchaseOrderIdOrderByLineIdAsc(42L))
                 .thenAnswer(inv -> {

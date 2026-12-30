@@ -56,6 +56,7 @@ class MerchantSettlementBillRebuildTest {
     @Mock private PermissionService permissionService;
     @Mock private MerchantScopeService merchantScopeService;
     @Mock private AdminAuditService auditService;
+    @Mock private OpsExceptionService opsExceptionService;
 
     private MerchantSettlementBillService service;
 
@@ -63,6 +64,11 @@ class MerchantSettlementBillRebuildTest {
     void setUp() {
         service = new MerchantSettlementBillService(splitRepository, billRepository, distributedLockService,
                 permissionService, merchantScopeService, auditService);
+        service.setOpsExceptionService(opsExceptionService);
+        org.mockito.Mockito.lenient()
+                .when(opsExceptionService.hasOpen(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(false);
         when(distributedLockService.tryLock(
                 MerchantSettlementBillService.settlementBillLockKey(MONTH), 120, 5)).thenReturn(true);
         when(splitRepository.findByOrderCreatedAtBetween(any(), any())).thenReturn(List.of());

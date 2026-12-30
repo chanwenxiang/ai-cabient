@@ -221,7 +221,8 @@ class LineWithdrawPayeeTest {
     @DisplayName("🔴 单收款人单日：账户已用满 ¥2000，再提应被拒")
     void payeeDailyLimitBlocks() {
         registerChannel(new PayoutChannelLimits(20_000L, 200_000L, 5_000_000L));
-        when(payoutAccountService.sumPaidAmountByAccountSince(eq(11L), any())).thenReturn(200_000L);
+        when(payoutAccountService.sumPaidAmountByPayeeIdentitySince(eq(wechatAccount), any()))
+                .thenReturn(200_000L);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> service.persistWithdrawApplication(manager(), 20_000L, "R-5", null));
         assertEquals(HttpStatus.PRECONDITION_FAILED, e.getStatusCode());
@@ -254,15 +255,16 @@ class LineWithdrawPayeeTest {
     // ==================== 出款快照解析 ====================
 
     @Test
-    @DisplayName("出款时按申请快照取账户；快照缺失则回落默认账户并留日志")
-    void resolveSnapshotAccount_fallsBackWhenMissing() {
+    @DisplayName("出款快照缺失 fail-closed：账户已删不得静默回落默认账户")
+    void resolveSnapshotAccount_missingSnapshot_failsClosed() {
         LineWithdrawRequest request = new LineWithdrawRequest();
         request.setRequestId(1L);
         request.setManagerId(7L);
         request.setPayoutAccountId(99L);
         when(payoutAccountMapper.findByAccountId(99L)).thenReturn(Optional.empty());
 
-        var resolved = ReflectionTestUtils.invokeMethod(service, "resolveSnapshotAccount", request);
-        assertEquals(wechatAccount, resolved, "快照账户缺失时应回落主体默认账户");
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> ReflectionTestUtils.invokeMethod(service, "resolveSnapshotAccount", request));
+        assertTrue(ex.getMessage().contains("申请时收款账户已被删除"), ex.getMessage());
     }
 }

@@ -204,7 +204,7 @@ class ReplenishmentServiceSuggestTaskTest {
         ReplenishmentRoute existing = new ReplenishmentRoute();
         existing.setRouteId(5L);
         existing.setStatus("PLANNED");
-        when(routeRepository.selectById(5L)).thenReturn(existing);
+        when(routeRepository.findByRouteIdInOrderByRouteIdAsc(any())).thenReturn(List.of(existing));
 
         ReplenishmentRouteDto dto = service.createTaskFromSuggestion(ACTOR, DEVICE, null);
 

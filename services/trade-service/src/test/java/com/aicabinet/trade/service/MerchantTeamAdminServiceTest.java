@@ -174,8 +174,7 @@ class MerchantTeamAdminServiceTest {
         when(passwordEncoder.encode("initpass123")).thenReturn("hash-init");
         when(userRoleRepository.findByIdUserId(9L))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(9L, 7L)));
-        when(roleRepository.findById(7L))
-                .thenReturn(java.util.Optional.of(role(7L, "merchant_staff")));
+        stubRoleSelectBatch();
 
         var dto = service.createTeamUser(1L,
                 new CreateMerchantUserRequest("13900009998", "initpass123", "成员", "merchant_staff"));
@@ -185,6 +184,28 @@ class MerchantTeamAdminServiceTest {
         verify(userInfoRepository).insert(org.mockito.ArgumentMatchers.argThat(
                 (com.aicabinet.trade.domain.UserInfo u) ->
                         u.isMustChangePassword() && "hash-init".equals(u.getPasswordHash())));
+    }
+
+    /** 角色已改为 selectBatchIds 批量点查（禁逐条 findById N+1），夹具同步按 id 回表。 */
+    @SuppressWarnings("unchecked")
+    private void stubRoleSelectBatch() {
+        when(roleRepository.selectBatchIds(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(0);
+            java.util.List<com.aicabinet.trade.domain.OpsRole> out = new java.util.ArrayList<>();
+            if (ids != null) {
+                for (Object item : ids) {
+                    long id = ((Number) item).longValue();
+                    if (id == 6L) {
+                        out.add(role(6L, "merchant"));
+                    } else if (id == 7L) {
+                        out.add(role(7L, "merchant_staff"));
+                    } else if (id == 8L) {
+                        out.add(role(8L, "merchant_finance"));
+                    }
+                }
+            }
+            return out;
+        });
     }
 
     private com.aicabinet.trade.domain.UserInfo teamUser(long userId, String status) {
@@ -216,8 +237,7 @@ class MerchantTeamAdminServiceTest {
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 7L)))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 7L)))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 8L)));
-        when(roleRepository.findById(7L)).thenReturn(java.util.Optional.of(role(7L, "merchant_staff")));
-        when(roleRepository.findById(8L)).thenReturn(java.util.Optional.of(role(8L, "merchant_finance")));
+        stubRoleSelectBatch();
 
         service.updateTeamUser(1L, 2L,
                 new com.aicabinet.common.dto.UpdateMerchantUserRequest(null, "merchant_finance"));
@@ -236,7 +256,7 @@ class MerchantTeamAdminServiceTest {
                 .thenReturn(java.util.Optional.of(teamUser(2L, "ACTIVE")));
         when(userRoleRepository.findByIdUserId(2L))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(2L, 6L)));
-        when(roleRepository.findById(6L)).thenReturn(java.util.Optional.of(role(6L, "merchant")));
+        stubRoleSelectBatch();
         // 商户内只有目标一人绑定，排除目标后零管理员
         when(userMerchantRepository.findByMerchantId("M-1"))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));
@@ -261,7 +281,7 @@ class MerchantTeamAdminServiceTest {
         // 操作人是管理员；转让后目标成为管理员（计数时目标在职且 roleId=6）
         when(userRoleRepository.findByIdUserId(1L))
                 .thenReturn(List.of(new com.aicabinet.trade.domain.OpsUserRole(1L, 6L)));
-        when(roleRepository.findById(6L)).thenReturn(java.util.Optional.of(role(6L, "merchant")));
+        stubRoleSelectBatch();
         when(userMerchantRepository.findByMerchantId("M-1")).thenReturn(List.of(
                 new com.aicabinet.trade.domain.OpsUserMerchant(1L, "M-1"),
                 new com.aicabinet.trade.domain.OpsUserMerchant(2L, "M-1")));

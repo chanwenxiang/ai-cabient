@@ -192,7 +192,7 @@ class MerchantSelfReplenishTest {
     void selfInitiate_createsRouteTaskAndLinksOutbound() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709")).thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
 
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteId(77L);
@@ -254,7 +254,7 @@ class MerchantSelfReplenishTest {
     void selfInitiate_doesNotDedupeWhenRecentTaskNotPending() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709")).thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
         ReplenishmentTask done = new ReplenishmentTask();
         done.setTaskId(65L);
         done.setStatus("COMPLETED");
@@ -301,8 +301,7 @@ class MerchantSelfReplenishTest {
     void selfInitiate_rejectsSameSkuAggregateAboveCap() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709"))
-                .thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
 
         org.springframework.web.server.ResponseStatusException ex =
                 assertThrows(org.springframework.web.server.ResponseStatusException.class,
@@ -319,8 +318,7 @@ class MerchantSelfReplenishTest {
     void selfInitiate_aggregatesSameSkuWithinCap() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709"))
-                .thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
 
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteId(77L);
@@ -342,7 +340,7 @@ class MerchantSelfReplenishTest {
     void selfInitiate_rejectsWhenWarehouseHasNoAvailableStock() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709")).thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteId(77L);
         when(routeRepository.save(any(ReplenishmentRoute.class))).thenReturn(route);
@@ -363,10 +361,16 @@ class MerchantSelfReplenishTest {
 
     // ===== V401 clientRequestNo 幂等契约（2026-10-23 审计残留 H2 收口）=====
 
+    private static com.aicabinet.trade.domain.SkuCatalog sku4709() {
+        com.aicabinet.trade.domain.SkuCatalog sku = new com.aicabinet.trade.domain.SkuCatalog();
+        sku.setSkuId("4709");
+        return sku;
+    }
+
     private void stubHappyPath() {
         when(deviceRepository.findById("CAB-001"))
                 .thenReturn(Optional.of(deviceWithHomeWarehouse("WH-001")));
-        when(skuCatalogRepository.findById("4709")).thenReturn(Optional.of(new com.aicabinet.trade.domain.SkuCatalog()));
+        when(skuCatalogRepository.findBySkuIds(any())).thenReturn(List.of(sku4709()));
         ReplenishmentRoute route = new ReplenishmentRoute();
         route.setRouteId(77L);
         when(routeRepository.save(any(ReplenishmentRoute.class))).thenReturn(route);

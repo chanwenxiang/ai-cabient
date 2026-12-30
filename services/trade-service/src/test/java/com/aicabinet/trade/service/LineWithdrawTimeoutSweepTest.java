@@ -339,6 +339,10 @@ class LineWithdrawTimeoutSweepTest {
             return 1;
         });
         when(lineManagerService.requireManager(8L)).thenReturn(manager);
+        PayoutChannel wx = mock(PayoutChannel.class);
+        when(wx.channel()).thenReturn("WECHAT");
+        when(wx.channelLimits()).thenReturn(new com.aicabinet.trade.payout.PayoutChannelLimits(0L, 0L, 0L));
+        when(payoutChannelRegistry.find("WECHAT")).thenReturn(Optional.of(wx));
         when(payoutService.payout(any(), eq(manager), any())).thenReturn(
                 LineWithdrawPayoutService.PayoutResult.failure("WECHAT", null, "渠道失败"));
 
