@@ -42,6 +42,9 @@
 --       replenisher/merchant/merchant_admin）必须存在，缺失阻断
 --       （否则收窄会把两码从所有角色撤销）；将被撤销两码的现有角色
 --       清单只告知留痕，不阻断。
+--       ⚠️ 目标库水位低于 V665（repair_ticket.source 列不存在）时，两权限行
+--       尚未由 V665 创建，同批部署会按 V665→V673 顺序先建后收窄 ⇒ 两权限行
+--       存在性记 SKIP 不阻断；目标角色存在性仍始终校验。
 --   [10] V669 CHECK 的 NULL 面：repair_ticket.source /
 --       device_fault_report.status 的 NULL 行计数 WARN（与 [3] 同口径：
 --       CHECK 对 NULL 按 UNKNOWN 通过，但属数据质量问题；非 NULL 脏值
@@ -568,11 +571,16 @@ DECLARE
     target_role_count BIGINT;
     revoke_sample TEXT;
     revoke_count BIGINT;
+    v665_applied BOOLEAN;
 BEGIN
     IF to_regclass('ops_permission') IS NULL OR to_regclass('ops_role') IS NULL
        OR to_regclass('ops_role_permission') IS NULL THEN
         RAISE EXCEPTION '[9] ops_permission/ops_role/ops_role_permission 表不存在——连错库或库未初始化，中止预检';
     END IF;
+    SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'repair_ticket' AND column_name = 'source')
+      INTO v665_applied;
     SELECT count(*) FILTER (WHERE perm_code = 'merchant:repair:view'),
            count(*) FILTER (WHERE perm_code = 'merchant:repair:request')
       INTO view_count, request_count FROM ops_permission
@@ -590,14 +598,19 @@ BEGIN
                                   'merchant', 'merchant_admin')
          ORDER BY r.role_key, p.perm_code LIMIT 50
     ) s;
-    RAISE NOTICE '[9] merchant:repair:view 行=%，merchant:repair:request 行=%，目标角色行=%',
-        view_count, request_count, target_role_count;
-    RAISE NOTICE '[9] V673 将撤销两码的现有授权行=%（样本最多 50）: %',
-        revoke_count, COALESCE(revoke_sample, '(无)');
-    IF view_count = 0 OR request_count = 0 THEN
-        PERFORM set_config('precheck.blockers',
-            (current_setting('precheck.blockers')::int + 1)::text, false);
-        RAISE NOTICE '[9] BLOCKER: 维修权限行缺失，V673 收窄后维修入口整体失效。处置：先补 V665 权限种子再部署';
+    IF NOT v665_applied THEN
+        RAISE NOTICE '[9] SKIP: repair_ticket.source 列不存在（水位低于 V665），两权限行将由本次 V665 先建再由 V673 收窄；当前 view=% request=%（不阻断），目标角色行=%',
+            view_count, request_count, target_role_count;
+    ELSE
+        RAISE NOTICE '[9] merchant:repair:view 行=%，merchant:repair:request 行=%，目标角色行=%',
+            view_count, request_count, target_role_count;
+        RAISE NOTICE '[9] V673 将撤销两码的现有授权行=%（样本最多 50）: %',
+            revoke_count, COALESCE(revoke_sample, '(无)');
+        IF view_count = 0 OR request_count = 0 THEN
+            PERFORM set_config('precheck.blockers',
+                (current_setting('precheck.blockers')::int + 1)::text, false);
+            RAISE NOTICE '[9] BLOCKER: 维修权限行缺失，V673 收窄后维修入口整体失效。处置：先补 V665 权限种子再部署';
+        END IF;
     END IF;
     IF target_role_count = 0 THEN
         PERFORM set_config('precheck.blockers',
