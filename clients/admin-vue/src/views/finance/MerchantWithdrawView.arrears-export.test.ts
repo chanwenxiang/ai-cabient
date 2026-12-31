@@ -1,13 +1,12 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import src from './MerchantWithdrawView.vue?raw';
 
 /**
  * 欠款名单 CSV 导出：按钮与后端双码 AND 对齐；截断提示走 notifyExportResult
  * （X-Export-Truncated=true 时 warning 明示已达上限，不报全量成功）。
+ * 注：admin-vue 未装 @types/node，源码读取走 Vite ?raw（与 frontend-review 测试同型）。
  */
 describe('MerchantWithdrawView 欠款名单导出', () => {
-  const src = readFileSync(new URL('./MerchantWithdrawView.vue', import.meta.url), 'utf8');
-
   it('导出按钮按双码 AND 显隐（ops:finance:export + ops:merchant-withdraw:list）', () => {
     expect(src).toContain(
       "v-hasPermi.all=\"['ops:finance:export', 'ops:merchant-withdraw:list']\""
