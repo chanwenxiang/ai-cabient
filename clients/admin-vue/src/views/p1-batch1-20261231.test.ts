@@ -43,7 +43,9 @@ describe('P1 第1批 Admin 前端契约（2026-12-31）', () => {
     // 组织商户下拉：服务端搜索，不再固定只取前 50；辅助接口失败不得拖死主列表
     expect(productLibraryView).toContain('remote-method="searchMerchants"');
     expect(productLibraryView).toContain("q.set('q'");
-    expect(productLibraryView).not.toContain("merchantsList(new URLSearchParams({ page: '0', size: '50' })");
+    expect(productLibraryView).not.toContain(
+      "merchantsList(new URLSearchParams({ page: '0', size: '50' })"
+    );
     expect(productLibraryView).not.toContain('loadMerchantOptions');
     expect(productLibraryView).toContain('Promise.allSettled');
     // 模板覆盖容量不再写死默认 8：空串=不覆盖（null 回落条目容量）

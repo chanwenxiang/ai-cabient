@@ -364,7 +364,8 @@
           </el-descriptions>
           <div class="detail-toolbar">
             <span class="muted"
-              >生效价=模板覆盖价→条目价→目录原价；生效容量=模板覆盖→条目容量（条目容量缺失时拒绝铺货，不再默认 8）。</span
+              >生效价=模板覆盖价→条目价→目录原价；生效容量=模板覆盖→条目容量（条目容量缺失时拒绝铺货，不再默认
+              8）。</span
             >
             <el-button
               v-hasPermi="['ops:product-library:edit']"
@@ -953,7 +954,10 @@ async function saveTemplateItem() {
   if (!templateDetail.value) return;
   const capacityText = templateItemForm.capacity.trim();
   const capacityValue = capacityText === '' ? null : Number(capacityText);
-  if (capacityValue != null && (!Number.isInteger(capacityValue) || capacityValue < 1 || capacityValue > 1000)) {
+  if (
+    capacityValue != null &&
+    (!Number.isInteger(capacityValue) || capacityValue < 1 || capacityValue > 1000)
+  ) {
     ElMessage.warning('覆盖容量须为 1~1000 的整数，或留空回落条目容量');
     return;
   }

@@ -147,7 +147,9 @@
           </view>
 
           <view v-if="!loading && !items.length" class="card empty-inline">暂无商品库条目</view>
-          <view v-else class="card empty-inline">共 {{ itemTotal }} 条，已显示 {{ items.length }} 条</view>
+          <view v-else class="card empty-inline"
+            >共 {{ itemTotal }} 条，已显示 {{ items.length }} 条</view
+          >
           <view v-for="item in items" :key="item.itemId" class="card item-card">
             <view class="row-head">
               <view class="row-main">
@@ -252,7 +254,9 @@
           </view>
 
           <view v-if="!loading && !templates.length" class="card empty-inline">暂无铺货模板</view>
-          <view v-else class="card empty-inline">共 {{ templateTotal }} 条，已显示 {{ templates.length }} 条</view>
+          <view v-else class="card empty-inline"
+            >共 {{ templateTotal }} 条，已显示 {{ templates.length }} 条</view
+          >
           <view v-for="tpl in templates" :key="tpl.templateId" class="card item-card">
             <view class="row-head">
               <view class="row-main">

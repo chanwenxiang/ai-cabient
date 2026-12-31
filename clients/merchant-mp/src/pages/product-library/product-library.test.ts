@@ -54,7 +54,7 @@ describe('商户端商品库/铺货模板（CB-109，2026-12-31）', () => {
     expect(pageSource).toContain('!templateForm.id');
     expect(pageSource).not.toContain("status: row?.status || 'ACTIVE'");
     expect(pageSource).toContain('status: itemForm.status || null');
-    expect(pageSource).toContain('ownerMerchantId: row?.ownerMerchantId || \'\'');
+    expect(pageSource).toContain("ownerMerchantId: row?.ownerMerchantId || ''");
   });
 
   it('导航与权限包映射同批接线', () => {

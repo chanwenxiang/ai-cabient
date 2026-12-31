@@ -229,7 +229,12 @@
       </el-form>
       <template #footer>
         <el-button @click="configVisible = false">取消</el-button>
-        <el-button type="primary" :loading="configSaving" :disabled="!slowConfig" @click="saveConfig">
+        <el-button
+          type="primary"
+          :loading="configSaving"
+          :disabled="!slowConfig"
+          @click="saveConfig"
+        >
           保存
         </el-button>
       </template>

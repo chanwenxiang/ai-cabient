@@ -33,43 +33,43 @@
       title="当前账号无排行榜查看权限"
     />
     <template v-else>
-    <el-tabs v-model="dimension" @tab-change="load">
-      <el-tab-pane label="商品" name="products" />
-      <el-tab-pane label="货柜" name="cabinets" />
-      <el-tab-pane label="商户" name="merchants" />
-    </el-tabs>
+      <el-tabs v-model="dimension" @tab-change="load">
+        <el-tab-pane label="商品" name="products" />
+        <el-tab-pane label="货柜" name="cabinets" />
+        <el-tab-pane label="商户" name="merchants" />
+      </el-tabs>
 
-    <InlineNotice v-if="error" type="error" :closable="false" show-icon :title="error">
-      <el-button link type="primary" @click="load">重试</el-button>
-    </InlineNotice>
-    <div v-loading="loading" class="rankings-table">
-      <el-table :data="rows" size="small" empty-text="暂无数据">
-        <el-table-column label="排名" width="80" align="center" class-name="col-status">
-          <template #default="{ $index }">
-            <span :class="{ 'rank-top': $index < 3 }">{{ $index + 1 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="名称" min-width="220" class-name="col-text">
-          <template #default="{ row }">
-            <div>{{ row.dimLabel }}</div>
-            <small class="muted">{{ row.dimKey }}</small>
-          </template>
-        </el-table-column>
-        <el-table-column
-          prop="qty"
-          label="销量"
-          width="110"
-          align="center"
-          class-name="col-status"
-        />
-        <el-table-column label="净营收" width="140" align="right" class-name="col-money">
-          <template #default="{ row }">{{ yuanText(row.netRevenueCents) }}</template>
-        </el-table-column>
-        <el-table-column label="毛利" width="140" align="right" class-name="col-money">
-          <template #default="{ row }">{{ yuanText(row.marginCents) }}</template>
-        </el-table-column>
-      </el-table>
-    </div>
+      <InlineNotice v-if="error" type="error" :closable="false" show-icon :title="error">
+        <el-button link type="primary" @click="load">重试</el-button>
+      </InlineNotice>
+      <div v-loading="loading" class="rankings-table">
+        <el-table :data="rows" size="small" empty-text="暂无数据">
+          <el-table-column label="排名" width="80" align="center" class-name="col-status">
+            <template #default="{ $index }">
+              <span :class="{ 'rank-top': $index < 3 }">{{ $index + 1 }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="名称" min-width="220" class-name="col-text">
+            <template #default="{ row }">
+              <div>{{ row.dimLabel }}</div>
+              <small class="muted">{{ row.dimKey }}</small>
+            </template>
+          </el-table-column>
+          <el-table-column
+            prop="qty"
+            label="销量"
+            width="110"
+            align="center"
+            class-name="col-status"
+          />
+          <el-table-column label="净营收" width="140" align="right" class-name="col-money">
+            <template #default="{ row }">{{ yuanText(row.netRevenueCents) }}</template>
+          </el-table-column>
+          <el-table-column label="毛利" width="140" align="right" class-name="col-money">
+            <template #default="{ row }">{{ yuanText(row.marginCents) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
     </template>
   </el-card>
 </template>
