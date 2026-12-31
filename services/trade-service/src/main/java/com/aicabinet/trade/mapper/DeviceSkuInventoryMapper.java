@@ -205,6 +205,63 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
         return entity;
     }
 
+    /**
+     * V677：商户端下架（CAS）。只在「当前在售」（off_shelf_at IS NULL）的行上置标记：
+     * 返回 1 = 本次实际下架；返回 0 = 行不存在或已下架（并发双提交只有一个赢）。
+     * 只写标记列，不动 quantity / 覆盖价 / 批次账本；version 同步递增（同 deductQuantityAtomic 口径）。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "UPDATE device_sku_inventory SET off_shelf_at = #{now}, off_shelf_scope = #{scope}, "
+                    + "off_shelf_by_user_id = #{userId}, version = version + 1, updated_at = NOW() "
+                    + "WHERE device_id = #{deviceId} AND sku_id = #{skuId} AND off_shelf_at IS NULL")
+    int markOffShelf(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                     @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                     @org.apache.ibatis.annotations.Param("scope") String scope,
+                     @org.apache.ibatis.annotations.Param("userId") Long userId,
+                     @org.apache.ibatis.annotations.Param("now") java.time.Instant now);
+
+    /**
+     * V677：商户端上架（CAS）。返回 1 = 本次实际恢复；0 = 未下架或行不存在。
+     * {@code onlyStore=true}（全店上架）只清 scope=STORE 的行 —— 此前单柜下架（CABINET）的柜不得被一并复活；
+     * {@code onlyStore=false}（单柜上架）清该行任意下架标记。
+     * 清标记即恢复下架前的账面数量与原售价（下架期间从未改过它们）。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "<script>UPDATE device_sku_inventory SET off_shelf_at = NULL, off_shelf_scope = NULL, "
+                    + "off_shelf_by_user_id = NULL, version = version + 1, updated_at = NOW() "
+                    + "WHERE device_id = #{deviceId} AND sku_id = #{skuId} AND off_shelf_at IS NOT NULL"
+                    + "<if test=\"onlyStore\"> AND off_shelf_scope = 'STORE'</if></script>")
+    int clearOffShelf(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                      @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                      @org.apache.ibatis.annotations.Param("onlyStore") boolean onlyStore);
+
+    /** V677：柜内已下架 SKU 集合（可售判定入口排除用）。 */
+    @org.apache.ibatis.annotations.Select(
+            "SELECT sku_id FROM device_sku_inventory WHERE device_id = #{deviceId} AND off_shelf_at IS NOT NULL")
+    List<String> findOffShelfSkuIds(@org.apache.ibatis.annotations.Param("deviceId") String deviceId);
+
+    /** V677：多柜批量取已下架行（只回 device_id/sku_id），供目录/补货建议等批量过滤，避免逐柜 N+1。空集合守卫 1=0，禁生成 IN ()。 */
+    @org.apache.ibatis.annotations.Select(
+            "<script>SELECT device_id AS deviceId, sku_id AS skuId FROM device_sku_inventory "
+                    + "WHERE off_shelf_at IS NOT NULL "
+                    + "<choose><when test=\"deviceIds != null and deviceIds.size() > 0\">AND device_id IN "
+                    + "<foreach collection=\"deviceIds\" item=\"id\" open=\"(\" separator=\",\" close=\")\">#{id}</foreach>"
+                    + "</when><otherwise>AND 1 = 0</otherwise></choose></script>")
+    List<DeviceSkuInventory> findOffShelfRowsByDeviceIds(
+            @org.apache.ibatis.annotations.Param("deviceIds") Collection<String> deviceIds);
+
+    /** V677：按柜集合 + 单 SKU 在 SQL 侧下推过滤（替代拉全量 SKU 台账再内存筛 SKU，STORE 范围用）。 */
+    @org.apache.ibatis.annotations.Select(
+            "<script>SELECT * FROM device_sku_inventory "
+                    + "WHERE sku_id = #{skuId} "
+                    + "<choose><when test=\"deviceIds != null and deviceIds.size() > 0\">AND device_id IN "
+                    + "<foreach collection=\"deviceIds\" item=\"id\" open=\"(\" separator=\",\" close=\")\">#{id}</foreach>"
+                    + "</when><otherwise>AND 1 = 0</otherwise></choose>"
+                    + " ORDER BY device_id ASC</script>")
+    List<DeviceSkuInventory> findRowsByDeviceIdsAndSkuId(
+            @org.apache.ibatis.annotations.Param("deviceIds") Collection<String> deviceIds,
+            @org.apache.ibatis.annotations.Param("skuId") String skuId);
+
     private static DeviceSkuInventoryId asCompositeId(Serializable id) {
         if (id instanceof DeviceSkuInventoryId cid) {
             return cid;

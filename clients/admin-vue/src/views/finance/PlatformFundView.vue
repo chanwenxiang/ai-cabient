@@ -288,6 +288,7 @@ import {
 import { errorMessage, isUserDismiss } from '@/utils/error-message';
 import { fundAccountToggleAction } from '@/utils/void-entries';
 import { fundBalanceFreshness } from '@/utils/platform-fund-freshness';
+import { fundChannelLabel, missingFundChannels } from '@/utils/platform-fund-channel';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
@@ -377,19 +378,14 @@ onMounted(() => {
 const accountKeyword = ref('');
 // 全量账户（未过滤）：未登记渠道判定不能用 displayItems，关键词筛选会误报缺失；null=尚未加载不提示
 const allAccounts = ref<FundAccount[] | null>(null);
-function channelLabel(channel?: string): string {
-  const labels: Record<string, string> = { WECHAT: '微信', ALIPAY: '支付宝', BANK: '银行' };
-  return channel ? labels[channel] || `未知渠道（${channel}）` : '未知渠道';
-}
-const missingChannels = computed(() => {
-  if (!allAccounts.value) return [];
+// A20：渠道存量值是中文（微信/支付宝/银行），码值 WECHAT/ALIPAY/BANK 亦兼容；
+// 归一与「未登记/停用 fail-closed」判定统一收口在 utils/platform-fund-channel.ts。
+const channelLabel = (channel?: string): string => fundChannelLabel(channel);
+const missingChannels = computed(() =>
   // 后端 gatePayout 对未登记与已停用（INACTIVE）同样 fail-closed 拦截：
   // 只有 ACTIVE 账户算「已就绪」，停用账户不能让横幅消失假装可打款。
-  const present = new Set(
-    allAccounts.value.filter((r) => r.status === 'ACTIVE').map((r) => channelLabel(r.channel))
-  );
-  return ['微信', '支付宝', '银行'].filter((ch) => !present.has(ch));
-});
+  allAccounts.value ? missingFundChannels(allAccounts.value) : []
+);
 const missingChannelsTitle = computed(
   () =>
     '未登记或已停用渠道：' +

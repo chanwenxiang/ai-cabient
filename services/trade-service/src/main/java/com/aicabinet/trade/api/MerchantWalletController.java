@@ -80,11 +80,16 @@ public class MerchantWalletController {
 
     /**
      * CB-086：欠款名单 CSV（线下追缴用）。管理端 token 在 sessionStorage，前端以 blob 下载。
+     *
+     * <p>安全路2：方法名含 export ⇒ 由 {@code ExportGuardAspect} 统一纳管限流 / 5000 行封顶 /
+     * EXPORT 审计（fail-closed）/ X-Export-Rows、X-Export-Truncated 响应头。
+     * 权限双码 AND：导出码 ops:finance:export + 列表码 ops:merchant-withdraw:list（service 层亦各查一次），
+     * 不再只凭列表 OR 码即可导出含联系电话的欠款名单。
      */
-    @RequiresPermissions(value = {"ops:merchant-withdraw:list", "ops:finance:view", "ops:merchant:list"},
-            logical = RequiresPermissions.Logical.OR)
+    @RequiresPermissions(value = {"ops:finance:export", "ops:merchant-withdraw:list"},
+            logical = RequiresPermissions.Logical.AND)
     @GetMapping("/arrears.csv")
-    public ResponseEntity<byte[]> arrearsCsv(HttpServletRequest request) {
+    public ResponseEntity<byte[]> exportArrearsCsv(HttpServletRequest request) {
         byte[] body = merchantWithdrawService.arrearsCsv(operator(request))
                 .getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()

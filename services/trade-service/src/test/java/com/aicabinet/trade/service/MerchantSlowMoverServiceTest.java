@@ -98,6 +98,34 @@ class MerchantSlowMoverServiceTest {
     }
 
     @Test
+    void slowMovers_excludesMerchantOffShelfRows_soNoFalseTodoOrPush() {
+        // V677：同柜两个压仓 SKU（账面量都足够触发滞销），OFF-1 已商户下架、ON-1 在售 ⇒ 只报 ON-1
+        DeviceSkuInventory off = inventory("CAB-A", "OFF-1", 140);
+        off.setOffShelfAt(java.time.Instant.now());
+        off.setOffShelfScope("STORE");
+        DeviceSkuInventory on = inventory("CAB-A", "ON-1", 140);
+        when(inventoryRepository.findByIdDeviceIdIn(Set.of("CAB-A"))).thenReturn(List.of(off, on));
+        SkuCatalog s1 = new SkuCatalog();
+        s1.setSkuId("OFF-1");
+        s1.setSkuName("已下架可乐");
+        s1.setStatus("ACTIVE");
+        SkuCatalog s2 = new SkuCatalog();
+        s2.setSkuId("ON-1");
+        s2.setSkuName("在售可乐");
+        s2.setStatus("ACTIVE");
+        when(skuCatalogRepository.findAllById(any())).thenReturn(List.of(s1, s2));
+        when(salesVelocityService.velocityBySku("CAB-A")).thenReturn(Map.of(
+                "OFF-1", new SalesVelocityService.SkuVelocity(7, 14, 1.0, 0),
+                "ON-1", new SalesVelocityService.SkuVelocity(7, 14, 1.0, 0)));
+        when(lotRepository.findByDeviceId(anyString())).thenReturn(List.of());
+
+        List<MerchantSlowMoverService.SlowMoverItem> items = service.slowMovers(Set.of("CAB-A"));
+
+        assertEquals(1, items.size(), "已下架行残留账面不得触发滞销假待办");
+        assertEquals("ON-1", items.get(0).skuId());
+    }
+
+    @Test
     void slowMovers_expiryRiskFromEarliestLot() {
         DeviceSkuInventory inv = inventory("CAB-A", "SKU-1", 50);
         when(inventoryRepository.findByIdDeviceIdIn(Set.of("CAB-A"))).thenReturn(List.of(inv));

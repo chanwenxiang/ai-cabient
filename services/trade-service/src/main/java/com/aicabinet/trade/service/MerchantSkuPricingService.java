@@ -314,6 +314,14 @@ public class MerchantSkuPricingService {
                 .filter(SkuOnShelf::isOnShelf)
                 .collect(Collectors.toMap(SkuCatalog::getSkuId, s -> s, (a, b) -> a, java.util.HashMap::new));
         Map<String, Integer> qtyBySku = resolveSellableQtyBySku(deviceId, invRows, skuIds);
+        // V677：商户端下架标记（off_shelf_at 非空）——已下架行仍留在定价页（可改价、可上架），
+        // 但带状态徽标；可售判定入口（消费者目录/补货建议等）另行排除，不靠本列表。
+        Map<String, String> offShelfScopeBySku = new HashMap<>();
+        for (DeviceSkuInventory inv : invRows) {
+            if (inv != null && inv.isOffShelf() && inv.getSkuId() != null) {
+                offShelfScopeBySku.put(inv.getSkuId(), inv.getOffShelfScope());
+            }
+        }
         Map<String, DeviceSkuPrice> overrides = overrideByDevice.getOrDefault(deviceId, Map.of());
         // MA-523：列表「现价」必须与保存响应同源走 resolveUnitPriceCents——过滤 enabled=false
         // 的覆盖价、并计入临期/时段/清仓折扣；旧口径只取 override?.priceCents:sku.priceCents，
@@ -347,7 +355,9 @@ public class MerchantSkuPricingService {
                     sku.getBarcode(),
                     override != null ? override.getVersion() : 0L,
                     // 第六轮路B：每支成本（purchaseCostCents 为每件价，必须折支，见 SkuCatalog 注释）
-                    sku.unitCostPerPieceCents()
+                    sku.unitCostPerPieceCents(),
+                    offShelfScopeBySku.containsKey(skuId),
+                    offShelfScopeBySku.get(skuId)
             )); 
         }
         return rows;
@@ -382,6 +392,19 @@ public class MerchantSkuPricingService {
     @Transactional
     public MerchantSkuPricingDto updatePricing(Long userId, String skuId,
                                              UpdateMerchantSkuPriceRequest request) {
+        return updatePricing(userId, skuId, request, false);
+    }
+
+    /**
+     * V677 批量改价专用入口（经 {@code self} Spring 代理调用，独立事务）：
+     * {@code skipIfOffShelf=true} 时在<b>事务内</b>复核柜×SKU 下架标记，已下架则返回 {@code null}
+     * （未改价、未写审计、无副作用），消除批前快照到落库之间的并发窗口。
+     * 单行 {@link #updatePricing(Long, String, UpdateMerchantSkuPriceRequest)} 传 false，仍允许改已下架行（为上架做准备）。
+     */
+    @Transactional
+    public MerchantSkuPricingDto updatePricing(Long userId, String skuId,
+                                             UpdateMerchantSkuPriceRequest request,
+                                             boolean skipIfOffShelf) {
         permissionService.requirePermission(userId, "merchant:pricing:edit");
         merchantPortalGuard.requireAccess(userId);
         merchantSelfServiceGate.requirePricingEdit(userId);
@@ -389,7 +412,8 @@ public class MerchantSkuPricingService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备 ID 不能为空");
         }
         String deviceId = request.deviceId().trim();
-        return runWithSkuPriceLock(deviceId, skuId, () -> doUpdatePricing(userId, skuId, deviceId, request));
+        return runWithSkuPriceLock(deviceId, skuId,
+                () -> doUpdatePricing(userId, skuId, deviceId, request, skipIfOffShelf));
     }
 
     /** 批量调价单批上限：勾选多柜同价的正常量级，防一次请求放大成无界写。 */
@@ -422,6 +446,7 @@ public class MerchantSkuPricingService {
         List<BatchMerchantSkuPriceResultDto.ItemResult> results = new ArrayList<>(items.size());
         Set<String> seen = new HashSet<>();
         int success = 0;
+        int skipped = 0;
         for (BatchUpdateMerchantSkuPriceRequest.Item item : items) {
             String deviceId = item == null ? null : normalize(item.deviceId());
             String skuId = item == null ? null : normalize(item.skuId());
@@ -436,8 +461,17 @@ public class MerchantSkuPricingService {
                 continue;
             }
             try {
+                // V677：已下架行跳过批量改价（下架态允许单行改价为上架做准备，但批量同价不覆盖已下架行）。
+                // 跳过复核下沉在 self.updatePricing 的独立事务内（doUpdatePricing skipIfOffShelf 分支）：
+                // 批前快照与落库之间被并发下架的行同样会被跳过；归属校验在事务内先验 fail-closed。
                 MerchantSkuPricingDto updated = self.updatePricing(userId, skuId,
-                        new UpdateMerchantSkuPriceRequest(deviceId, item.priceCents(), item.expectedVersion()));
+                        new UpdateMerchantSkuPriceRequest(deviceId, item.priceCents(), item.expectedVersion()),
+                        true);
+                if (updated == null) {
+                    results.add(BatchMerchantSkuPriceResultDto.ItemResult.skippedOffShelf(deviceId, skuId));
+                    skipped++;
+                    continue;
+                }
                 results.add(BatchMerchantSkuPriceResultDto.ItemResult.ok(deviceId, skuId, updated));
                 success++;
             } catch (ResponseStatusException e) {
@@ -449,11 +483,12 @@ public class MerchantSkuPricingService {
                         deviceId, skuId, HttpStatus.INTERNAL_SERVER_ERROR.value(), "保存失败，请重试"));
             }
         }
-        return new BatchMerchantSkuPriceResultDto(results, success, results.size() - success);
+        return new BatchMerchantSkuPriceResultDto(results, success, results.size() - success - skipped, skipped);
     }
 
     private MerchantSkuPricingDto doUpdatePricing(Long userId, String skuId, String deviceId,
-                                                  UpdateMerchantSkuPriceRequest request) {
+                                                  UpdateMerchantSkuPriceRequest request,
+                                                  boolean skipIfOffShelf) {
         merchantFeaturePackService.requireDevicePack(userId, deviceId, MerchantFeaturePacks.BIZ);
         SkuCatalog sku = skuCatalogRepository.findById(skuId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.SKU_NOT_FOUND));
@@ -462,6 +497,16 @@ public class MerchantSkuPricingService {
         // M2：入口 any-商户开关只作早失败；落库前按该柜所属商户复核开关，
         // 防多商户账号借已开启商户的开关改未开启商户柜机的价（批量逐条同此路径）。
         merchantSelfServiceGate.requirePricingEditForMerchant(userId, device.getMerchantId());
+
+        // V677：定价响应与批量跳过同一份真实台账标记（不能恒 false 把「已下架」徽标刷没）；
+        // 批量 skipIfOffShelf 在归属/商户开关校验之后、任何改价写入之前复核，跳过则零写入零审计返回 null。
+        DeviceSkuInventory invRow = inventoryRepository
+                .findById(new com.aicabinet.trade.domain.DeviceSkuInventoryId(deviceId, skuId))
+                .orElse(null);
+        if (skipIfOffShelf && invRow != null && invRow.isOffShelf()) {
+            return null;
+        }
+        boolean offShelf = invRow != null && invRow.isOffShelf();
 
         Integer newPrice = request.priceCents();
         DeviceSkuPriceId priceId = new DeviceSkuPriceId(deviceId, skuId);
@@ -525,7 +570,9 @@ public class MerchantSkuPricingService {
                 sku.getImageUrl(),
                 sku.getBarcode(),
                 saved.map(DeviceSkuPrice::getVersion).orElse(0L),
-                sku.unitCostPerPieceCents()
+                sku.unitCostPerPieceCents(),
+                offShelf,
+                offShelf ? invRow.getOffShelfScope() : null
         );
     }
 

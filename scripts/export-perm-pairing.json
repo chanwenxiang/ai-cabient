@@ -91,5 +91,11 @@
     "listCodes": ["merchant:product-library:view"],
     "why": "安全路2：merchant:product-library:export + merchant:product-library:view 双码 AND（注解+service，V682 新增导出码）；service 再验门户/组织范围闸；统一经 ExportGuardAspect 限流/行数封顶/审计留痕 + 业务审计 DISTRIBUTION_TEMPLATES_EXPORT。"
   },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantWalletController.java::exportArrearsCsv": {
+    "listCodes": [
+      "ops:merchant-withdraw:list"
+    ],
+    "why": "安全路2：欠款名单 CSV 导出：ops:finance:export + ops:merchant-withdraw:list 双码 AND（注解+service）；含联系电话故不得只凭列表码导出。统一经 ExportGuardAspect 限流/5000 行封顶/EXPORT 审计留痕。"
+  },
   "exemptions": {}
 }

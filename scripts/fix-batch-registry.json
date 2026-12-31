@@ -7094,6 +7094,22 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "1a8364f2",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "A20-平台资金池渠道口径归一-中文存量与码值映射-fail-closed缺失判定",
+          "files": [
+            "clients/admin-vue/src/views/finance/PlatformFundView.vue",
+            "clients/admin-vue/src/utils/platform-fund-channel.ts",
+            "clients/admin-vue/src/utils/platform-fund-channel.test.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
@@ -8189,6 +8205,10 @@
     {
       "commit": "358628146148bdad4654c190b0a9202bfb6ebb35",
       "why": "本轮推送前预检修复：consumer-mp 授权页 onCloseAuthorization 提前 return 使 TS 收窄 authState 类型、await 后与 closed 比对被判无重叠（TS2367）；改为经局部常量取当前态，单文件类型修复、不挂审计条目，故入白名单带理由；验证 vue-tsc 0 错 + consumer-mp vitest 690 绿"
+    },
+    {
+      "commit": "fc91cfdc7cd8634620050c8dc00ca42a3815721c",
+      "why": "低成本高风险三小修合并提交：欠款名单 CSV 导出纳管 ExportGuardAspect 与双码 AND、商户门户保存配置后端忽略 stockoutThresholdPct、催缴短信以 notification_log 真实投递为准打标。属多源审查小项合并修复，不挂单一审计报告条目号，无法按「条目→文件+totalItems」对账，故入白名单带理由（验证：相关 5 个测试类 58 例本地 mvn 全绿）。"
     }
   ]
 }

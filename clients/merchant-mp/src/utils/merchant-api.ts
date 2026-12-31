@@ -6,6 +6,8 @@ import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { withQuery } from '@aicabinet/shared-uni/query';
 import { clearPreferredDeviceId } from '@/utils/preferred-device';
+import { clearFilterMemory } from '@/utils/filter-memory';
+import { PRICING_FILTER_KEY } from '@/utils/pricing-shelf';
 import { getOrgFilter, resolveExportMerchantId, setOrgFilter } from '@/utils/org-filter';
 import {
   mpRequest,
@@ -194,6 +196,12 @@ export function clearSession() {
   }
   try {
     setOrgFilter('');
+  } catch {
+    /* ignore */
+  }
+  try {
+    // 定价页筛选（柜机/关键词/上下架状态）同样按 merchant_user_id 拼键，须在删 USER_KEY 前清
+    clearFilterMemory(PRICING_FILTER_KEY);
   } catch {
     /* ignore */
   }
@@ -921,6 +929,20 @@ export const merchantApi = {
     request<import('@aicabinet/shared-types').MerchantSkuPricing>(
       MerchantEndpoints.pricingSku(skuId),
       'PATCH',
+      body
+    ),
+  /** V677：商户端商品下架（scope=CABINET 仅本柜 / STORE 全店；deviceId 为锚点柜机） */
+  offShelfPricing: (skuId: string, body: { scope: 'CABINET' | 'STORE'; deviceId: string }) =>
+    request<import('@aicabinet/shared-types').MerchantSkuShelfResult>(
+      MerchantEndpoints.pricingSkuOffShelf(skuId),
+      'POST',
+      body
+    ),
+  /** V677：商户端商品上架/恢复（STORE 只恢复全店下架带走的柜机，不复活此前单柜下架的柜） */
+  onShelfPricing: (skuId: string, body: { scope: 'CABINET' | 'STORE'; deviceId: string }) =>
+    request<import('@aicabinet/shared-types').MerchantSkuShelfResult>(
+      MerchantEndpoints.pricingSkuOnShelf(skuId),
+      'POST',
       body
     ),
   /** 第四轮 B2：勾选多柜同价批量保存，逐条回结果（单条失败不整批回滚） */

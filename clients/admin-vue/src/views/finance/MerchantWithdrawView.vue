@@ -93,7 +93,12 @@
             <el-button type="primary" @click="walletsCrud.search()">查询</el-button>
           </el-form-item>
           <el-form-item>
-            <el-button plain :loading="arrearsExporting" @click="exportArrearsCsv"
+            <!-- 后端双码 AND（ops:finance:export + ops:merchant-withdraw:list），按钮同口径 -->
+            <el-button
+              v-hasPermi.all="['ops:finance:export', 'ops:merchant-withdraw:list']"
+              plain
+              :loading="arrearsExporting"
+              @click="exportArrearsCsv"
               >导出欠款名单</el-button
             >
           </el-form-item>
