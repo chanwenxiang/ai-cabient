@@ -1401,6 +1401,11 @@ export const merchantApi = {
         ? `${MerchantEndpoints.replenishmentPrepPreview}?includeZero=true`
         : MerchantEndpoints.replenishmentPrepPreview
     ),
+  /** 商品库/模板导出（CB-109）：返回绝对 URL，交给 downloadAuthedFile 鉴权下载；query 为 toQuery 纯字符串（不传 page/size） */
+  productLibraryItemsExportUrl: (query: string = '') =>
+    merchantAbsUrl(MerchantEndpoints.productLibraryExport(query)),
+  distributionTemplatesExportUrl: (query: string = '') =>
+    merchantAbsUrl(MerchantEndpoints.distributionTemplatesExport(query)),
   /** 备货单列表（CB-104）：status=DRAFT 待锁定 / LOCKED 已锁定；返回信封带 total/truncated */
   prepOrders: (status?: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderListDto>(

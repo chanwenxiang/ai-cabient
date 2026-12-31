@@ -31,6 +31,36 @@ public interface DeviceSkuInventoryMapper extends BaseTradeMapper<DeviceSkuInven
     }
 
     /**
+     * 铺货幂等建库存行（CB-109）：缺行时新建 quantity=0 / capacity=生效容量 / low_threshold=2；
+     * 已有行不动（返回 0），后续只同步容量，绝不动 quantity。返回 1=本次新建。
+     */
+    @org.apache.ibatis.annotations.Insert("""
+            INSERT INTO device_sku_inventory (device_id, sku_id, quantity, capacity, low_threshold, updated_at, version)
+            VALUES (#{deviceId}, #{skuId}, 0, #{capacity}, 2, now(), 0)
+            ON CONFLICT (device_id, sku_id) DO NOTHING
+            """)
+    int insertInventoryRowIfAbsent(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                                   @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                                   @org.apache.ibatis.annotations.Param("capacity") int capacity);
+
+    /**
+     * 铺货同步容量（CB-109）：只改 capacity 与 version/updated_at，不动 quantity；
+     * 容量已一致时 0 行（重复铺货幂等）。
+     */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE device_sku_inventory
+               SET capacity = #{capacity},
+                   updated_at = now(),
+                   version = version + 1
+             WHERE device_id = #{deviceId}
+               AND sku_id = #{skuId}
+               AND capacity <> #{capacity}
+            """)
+    int updateCapacityIfDifferent(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                                  @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                                  @org.apache.ibatis.annotations.Param("capacity") int capacity);
+
+    /**
      * 开门柜「台账口径」低库存行，返回的 {@code quantity} 是**可售量**。
      *
      * <p>判据/数量源与 {@code SkuStockLevel.of(sellable, low_threshold).warning()}、

@@ -30,5 +30,13 @@
   "services/trade-service/src/main/java/com/aicabinet/trade/service/WarehouseBinService.java#listBinStockPage": {
     "count": 1,
     "reason": "buildBinStockList 全量货位库存（含 SKU 展开）后才切片；需把货位/SKU 过滤下推到查询"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsStockRiskService.java#slowMovers": {
+    "count": 1,
+    "reason": "滞销判定需先在柜×SKU 全量库存上联合批次效期与窗口销量聚合，再按覆盖天数/级别排序；分页切片只作用于最终判定结果，SQL 需先物化同口径判定视图"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/service/OpsStockRiskService.java#riskCabinets": {
+    "count": 1,
+    "reason": "风险货柜需聚合离线/停售状态、临期批次与滞销 SKU 数四类信号后再按风险等级排序；分页切片只作用于最终风险集合，SQL 需先物化同口径风险视图"
   }
 }

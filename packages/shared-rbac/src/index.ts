@@ -90,6 +90,7 @@ const BIZ_PREFIXES = [
   'merchant:splits:',
   'merchant:settlements:',
   'merchant:pricing:',
+  'merchant:product-library:',
   'merchant:disputes:',
   'merchant:reports:',
   'merchant:trend:',

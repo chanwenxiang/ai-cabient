@@ -239,6 +239,12 @@ public class SystemConfigService {
     /** 滞销待办覆盖天数阈值（V626，默认 30：柜×SKU 覆盖超阈生成待办；0=关闭阈值腿，效期腿不受影响）。 */
     public static final String MERCHANT_SLOW_MOVER_COVER_DAYS =
             "merchant.slow_mover.cover_days_threshold";
+    /** 滞销判定观察窗口天数（CB-110，默认 14 天含今日；1-90，越界回落默认）。 */
+    public static final String SLOW_MOVER_WINDOW_DAYS = "slow_mover.window_days";
+    /** 滞销判定覆盖天数阈值（CB-110，默认 30 天；0=关闭覆盖天数腿）。 */
+    public static final String SLOW_MOVER_COVER_DAYS = "slow_mover.cover_days_threshold";
+    /** 滞销判定窗口内销量阈值（CB-110，默认 0：窗口内零销量即判滞销；-1=关闭销量腿）。 */
+    public static final String SLOW_MOVER_MAX_SOLD_QTY = "slow_mover.max_sold_qty";
     /** 旧统一 SLA 小时数：V625 起仅作未知优先级兜底，现行分档 P0 4h/P1 24h/P2 48h/P3 72h。 */
     public static final String DISPUTE_SLA_HOURS = "dispute.sla.hours";
     /** 客服动钱单笔免审批额度（分，默认 10000=¥100，V637 放宽）。 */

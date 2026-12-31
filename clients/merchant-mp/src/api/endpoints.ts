@@ -138,6 +138,36 @@ export const MerchantEndpoints = {
   replenishmentPrepList: `${API_PREFIX}/merchant/replenishment/prep-list`,
   /** 手动生成备货单预览（A 方案）：按柜分组、按「补满」口径（上限−实际−已领未上柜） */
   replenishmentPrepPreview: `${API_PREFIX}/merchant/replenishment/prep-preview`,
+  /** 商品库 + 铺货模板（CB-109，商户端）；query 为 toQuery 生成的纯字符串（mp 运行时无 URLSearchParams） */
+  productLibrary: `${API_PREFIX}/merchant/product-library`,
+  productLibraryList: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/product-library?${query}`
+      : `${API_PREFIX}/merchant/product-library`,
+  productLibraryItem: (id: number | string) =>
+    `${API_PREFIX}/merchant/product-library/${encodeURIComponent(String(id))}`,
+  productLibraryExport: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/product-library/export?${query}`
+      : `${API_PREFIX}/merchant/product-library/export`,
+  distributionTemplates: `${API_PREFIX}/merchant/distribution-templates`,
+  distributionTemplatesList: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/distribution-templates?${query}`
+      : `${API_PREFIX}/merchant/distribution-templates`,
+  distributionTemplate: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}`,
+  distributionTemplateItems: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}/items`,
+  distributionTemplateItem: (templateId: number | string, itemId: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(templateId))}/items/${encodeURIComponent(String(itemId))}`,
+  distributionTemplateDistribute: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}/distribute`,
+  distributionTemplatesExport: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/distribution-templates/export?${query}`
+      : `${API_PREFIX}/merchant/distribution-templates/export`,
+
   /** 备货单（CB-104）：独立单据，生成 DRAFT → 改量/加品 → 锁定才建补货任务 */
   prepOrders: `${API_PREFIX}/merchant/prep-orders`,
   prepOrdersByStatus: (status: string) =>
