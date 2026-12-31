@@ -10379,7 +10379,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["arrearsCsv"];
+        get: operations["exportArrearsCsv"];
         put?: never;
         post?: never;
         delete?: never;
@@ -50648,7 +50648,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    arrearsCsv: {
+    exportArrearsCsv: {
         parameters: {
             query?: never;
             header?: never;

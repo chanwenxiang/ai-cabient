@@ -727,6 +727,13 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-31（低成本高风险三小修：欠款 CSV 纳管 / 商户缺货阈值后端忽略 / 催缴打标以真实投递为准）
+
+- ✅ **欠款名单 CSV 导出纳管**：`MerchantWalletController.arrearsCsv` 改名 `exportArrearsCsv` 命中 `ExportGuardAspect`（限流 / 5000 行封顶 / EXPORT 审计 fail-closed / `X-Export-Rows`、`X-Export-Truncated`）；权限改双码 AND `ops:finance:export + ops:merchant-withdraw:list`（复用既有导出码，免新增迁移；注解 + service 双检），登记 `scripts/export-perm-pairing.json`；前端按钮 `v-hasPermi.all` 同口径，截断提示沿用 `notifyExportResult`。
+- ✅ **商户门户保存配置显式忽略 `stockoutThresholdPct`**：`CompetitiveGapService.saveOpsConfigInternal`（商户路径）不再采信入参，仅保留库中现值（首次默认 50），口径按 2026-10-28 拍板「按后台阈值为准统一」；运营 `saveOpsConfig` 路径不受影响。
+- ✅ **催缴短信打标以真实投递结果为准**：`UnpaidDunningService.remindBySms` 总闸关闭时不投递、不写节流时刻；投递后以 `notification_log` 的 `SMS/SENT` 行判定成功（新增 `NotificationService.isSmsDelivered`），失败/无手机号/总闸关闭均返回未成功；`UnpaidOrderService.dunningHandled` 只认 `SMS`（不再把 `IN_APP` 算已处理）⇒ 不打标下轮重试；V572 标记只写 `dun_sms_at`，不动订单 `status/updated_at`。
+- 🧪 测试：`MerchantWalletArrearsExportTest`（5 例）、`ExportGuardAspectTest`（+2：欠款 CSV 超限截断头+审计、审计失败 fail-closed）、`CompetitiveGapConcurrencyTest`（+2：商户传值不生效 / 运营传值生效）、`UnpaidDunningServiceTest`（+2：总闸关闭/未送达不打标）、`UnpaidOrderConcurrencyTest`（+1：IN_APP/NONE 不打标且不触碰订单）及前端 `MerchantWithdrawView.arrears-export.test.ts`。
+
 ### 2026-12-31（商户端商品下架/上架 V677：柜×商品下架标记 + 定价页入口）
 
 - **迁移 V677**（backfill）：`device_sku_inventory` 加 `off_shelf_at / off_shelf_scope(CABINET|STORE) / off_shelf_by_user_id` + 部分索引；新增权限码 `merchant:pricing:off-shelf` / `merchant:pricing:on-shelf`，SQL 按 `role_key IN ('merchant','merchant_admin')` 授权（新库 `ops_role` 实际只有 `merchant`，IT 按 `perm_code` 分组断言每码授权角色恰为 `{merchant}` 且非空）。**不删库存行、不改 `sku_catalog.status`**（商品档案全平台共享，改它会波及其他商户）。三列不加 DB CHECK 为**接受风险**（标记值域由 service 常量约束，与 `expiry_sale_blocked_at` 标记模式一致，不改迁移避免 checksum 漂移）。

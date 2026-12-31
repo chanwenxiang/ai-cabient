@@ -196,6 +196,64 @@ class UnpaidOrderConcurrencyTest {
     }
 
     /**
+     * 🔴 催缴打标三态口径：总闸关闭（旧实现返回 IN_APP）与无手机号（NONE）都不得打标，
+     * 下一轮必须重扫重试；只有 SMS 真实投递成功才打标，且打标只写 dun_sms_at，不动订单 status/updated_at。
+     */
+    @Test
+    void autoRemind_smsBand_nonSmsOutcomes_neverMarkDunned() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        java.time.Instant base = java.time.Instant.now()
+                .minus(12, java.time.temporal.ChronoUnit.HOURS)
+                .minus(30, java.time.temporal.ChronoUnit.MINUTES);
+        List<CabinetOrder> page = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            CabinetOrder o = new CabinetOrder();
+            java.time.Instant createdAt = base.plus(i, java.time.temporal.ChronoUnit.MINUTES);
+            o.setOrderId(createdAt.toEpochMilli() + "00000000" + i);
+            o.setStatus("PENDING");
+            o.setCreatedAt(createdAt);
+            o.setTotalAmountCents(5000);
+            o.setUserId(10001L);
+            page.add(o);
+        }
+        CabinetOrder ok = page.get(0);
+        CabinetOrder switchOff = page.get(1);
+        CabinetOrder noPhone = page.get(2);
+        when(orderRepository.findPendingForSmsDunning(any(), any(), any(), eq(200)))
+                .thenAnswer(inv -> {
+                    java.time.Instant to = inv.getArgument(1);
+                    long ageHours = java.time.Duration.between(to, java.time.Instant.now()).toHours();
+                    return ageHours < 20 ? page : List.of();
+                });
+        when(orderRepository.findPendingForCallTodo(any(), any(), any(), eq(200))).thenReturn(List.of());
+        when(unpaidDunningService.remindBySms(any(), eq(false))).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (ok.getOrderId().equals(o.getOrderId())) {
+                return new UnpaidDunningService.DunningResult(true, "SMS", "催缴短信已发送");
+            }
+            if (switchOff.getOrderId().equals(o.getOrderId())) {
+                return new UnpaidDunningService.DunningResult(false, "IN_APP", "短信通道未开启");
+            }
+            return new UnpaidDunningService.DunningResult(false, "NONE", "用户无手机号");
+        });
+
+        assertEquals(1, service.autoRemindUnpaidOrders());
+
+        verify(orderRepository, times(1)).markSmsDunned(eq(ok.getOrderId()), any());
+        verify(orderRepository, never()).markSmsDunned(eq(switchOff.getOrderId()), any());
+        verify(orderRepository, never()).markSmsDunned(eq(noPhone.getOrderId()), any());
+        // 非 FAILED 的未送达不打失败卡（总闸关闭/无手机号不是通道故障）；订单状态/updated_at 未被催缴触碰
+        verify(opsExceptionService, never()).report(
+                eq("UNPAID_DUNNING_ACTION_FAILED"), eq("MEDIUM"),
+                any(OpsExceptionService.ExceptionReport.ExceptionRefs.class),
+                eq("SMS"), anyString(), anyString());
+        verify(orderRepository, never()).updateById(any());
+        verify(orderRepository, never()).save(any());
+    }
+
+    /**
      * 🔴 V572：电话档建卡成功才打标；建卡抛错不打标（下一轮重试）并升级运营卡。
      */
     @Test
