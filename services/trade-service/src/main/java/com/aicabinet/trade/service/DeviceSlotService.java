@@ -150,8 +150,10 @@ public class DeviceSlotService {
                 }
             }
         }
+        // V677：商户端已下架（off_shelf_at 非空）的行不算在售——从「已上架商品」移到下方「已下架残留台账」，
+        // 后台/商户柜机详情都不再把下架品显示为在架；账面行本身保留（上架清标记即恢复）。
         List<DeviceInventoryDto> skuInventory = inventoryRows.stream()
-                .filter(inv -> activeSkuIds.contains(inv.getSkuId()))
+                .filter(inv -> activeSkuIds.contains(inv.getSkuId()) && !inv.isOffShelf())
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
                         skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
                         skuUnitById.get(inv.getSkuId()), pendingDocBySku.get(inv.getSkuId()),
@@ -161,7 +163,7 @@ public class DeviceSlotService {
         // 会账面凭空 0 ⇒ 过量补货；竞品口径下架只收敛补货面、库存真相靠盘点纠偏）。残留行此前
         // 在详情页完全不可见，死账只能 SQL 手删——单独出一份给 admin 端可见可清，小程序端忽略。
         List<DeviceInventoryDto> delistedInventory = inventoryRows.stream()
-                .filter(inv -> !activeSkuIds.contains(inv.getSkuId()))
+                .filter(inv -> !activeSkuIds.contains(inv.getSkuId()) || inv.isOffShelf())
                 .map(inv -> toInventoryDto(inv, sellableBySku, lotLedgerSkus,
                         skuNameById.get(inv.getSkuId()), skuImageById.get(inv.getSkuId()),
                         skuUnitById.get(inv.getSkuId()), pendingDocBySku.get(inv.getSkuId()),
@@ -211,16 +213,23 @@ public class DeviceSlotService {
                 , java.util.HashMap::new));
     }
 
+    /**
+     * 柜内当前可售库存快照（排除商户端已下架行，V677）。
+     * 唯一生产调用方定性：{@code DemoDataService.resolveFallbackSku}（演示/模拟下单 {@code CommercialFlowService}
+     * 未传 skuId 时的兜底选品），其契约明确要求「柜内首个有可售库存、可视觉结算的 SKU」，因此下架行不应入选；
+     * 真实订单结算扣减链不经过本方法，不受下架标记拦截。
+     */
     public List<SkuQuantityDto> inventorySnapshot(String deviceId) {
         requireDevice(deviceId);
+        Set<String> offShelfSkus = new java.util.HashSet<>(inventoryRepository.findOffShelfSkuIds(deviceId));
         if (inventoryLotService.deviceUsesLotLedger(deviceId)) {
             return inventoryLotService.sellableQtyBySku(deviceId).entrySet().stream()
-                    .filter(e -> e.getValue() != null && e.getValue() > 0)
+                    .filter(e -> e.getValue() != null && e.getValue() > 0 && !offShelfSkus.contains(e.getKey()))
                     .map(e -> new SkuQuantityDto(e.getKey(), e.getValue()))
                     .toList();
         }
         return inventoryRepository.findByIdDeviceId(deviceId).stream()
-                .filter(inv -> inv.getQuantity() > 0)
+                .filter(inv -> inv.getQuantity() > 0 && !inv.isOffShelf())
                 .map(inv -> new SkuQuantityDto(inv.getId().getSkuId(), inv.getQuantity()))
                 .toList();
     }
@@ -313,15 +322,22 @@ public class DeviceSlotService {
         return Math.max(0, cap - book);
     }
 
-    /** 按货道陈列图 + 动销 ROP 计算补货建议（仅低于 minLevel / ROP 时触发）。 */
+    /**
+     * 按货道陈列图 + 动销 ROP 计算补货建议（仅低于 minLevel / ROP 时触发）。
+     * V677：本方法及两个 OutboundFill 入口直接按柜×SKU 剔除已下架行（不依赖调用方记得过 onlyOnShelf）。
+     * 调用方核查（controller 无绕过直达）：{@code ReplenishmentService.suggestSlotsForDevice} 纯委托本方法；
+     * {@code WarehouseService.buildSuggestionsFromSlots / prepRowsForDevice} 内部亦经本组方法，上层再过 onlyOnShelf。
+     */
     @Transactional(readOnly = true)
     public List<SlotReplenishmentSuggestDto> suggestSlotsForDevice(String deviceId) {
         requireDevice(deviceId);
+        Set<String> offShelfSkus = new java.util.HashSet<>(inventoryRepository.findOffShelfSkuIds(deviceId));
         Map<String, Integer> bookBySlot = self.loadBookQtyBySlot(deviceId);
         Map<String, SalesVelocityService.SkuVelocity> velocityBySku = salesVelocityService.velocityBySku(deviceId);
         return slotRepository.findByIdDeviceIdOrderByRowNoAscColNoAsc(deviceId).stream()
                 .filter(DeviceSlot::isEnabled)
                 .filter(s -> s.getAssignedSkuId() != null && !s.getAssignedSkuId().isBlank())
+                .filter(s -> !offShelfSkus.contains(s.getAssignedSkuId()))
                 .filter(s -> s.getParLevel() > 0)
                 .map(s -> buildSlotSuggest(deviceId, s, bookBySlot, velocityBySku, false))
                 .filter(s -> s.suggestQty() > 0)
@@ -330,6 +346,7 @@ public class DeviceSlotService {
 
     /**
      * 规划出库用：账面低于 PAR 即补到 PAR（不必跌破 minLevel），避免路线出库单无明细。
+     * V677：直接剔除已下架行（同 suggestSlotsForDevice 调用方证据与判据）。
      */
     @Transactional(readOnly = true)
     public List<SlotReplenishmentSuggestDto> suggestSlotsForOutboundFill(String deviceId) {
@@ -339,6 +356,7 @@ public class DeviceSlotService {
     /**
      * 全量视图（2026-10-30 用户拍板）：不筛 {@code suggestQty>0}——「生成备货单」要列出
      * 柜内所有在架商品，已满的行也要显示现状。其它调用方一律走上面两个触发型方法。
+     * V677：已下架行不属于「在架商品全集」，同样剔除。
      */
     @Transactional(readOnly = true)
     public List<SlotReplenishmentSuggestDto> suggestSlotsForOutboundFillAll(String deviceId) {
@@ -348,11 +366,13 @@ public class DeviceSlotService {
     private List<SlotReplenishmentSuggestDto> suggestSlotsForOutboundFill(String deviceId,
                                                                          boolean includeZero) {
         requireDevice(deviceId);
+        Set<String> offShelfSkus = new java.util.HashSet<>(inventoryRepository.findOffShelfSkuIds(deviceId));
         Map<String, Integer> bookBySlot = self.loadBookQtyBySlot(deviceId);
         Map<String, SalesVelocityService.SkuVelocity> velocityBySku = salesVelocityService.velocityBySku(deviceId);
         return slotRepository.findByIdDeviceIdOrderByRowNoAscColNoAsc(deviceId).stream()
                 .filter(DeviceSlot::isEnabled)
                 .filter(s -> s.getAssignedSkuId() != null && !s.getAssignedSkuId().isBlank())
+                .filter(s -> !offShelfSkus.contains(s.getAssignedSkuId()))
                 .filter(s -> s.getParLevel() > 0)
                 .map(s -> buildSlotSuggest(deviceId, s, bookBySlot, velocityBySku, true))
                 .filter(s -> includeZero || s.suggestQty() > 0)
@@ -564,7 +584,8 @@ public class DeviceSlotService {
         int lowCount = 0;
         int listedCount = 0;
         for (DeviceSkuInventory inv : rows) {
-            if (!activeSkuIds.contains(inv.getSkuId())) {
+            // V677：商户端已下架（off_shelf_at 非空）不算在售，不进缺货/低库存 KPI 与商户柜机卡片催补
+            if (!activeSkuIds.contains(inv.getSkuId()) || inv.isOffShelf()) {
                 continue;
             }
             listedCount++;

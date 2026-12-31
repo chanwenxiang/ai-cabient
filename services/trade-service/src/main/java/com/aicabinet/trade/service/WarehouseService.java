@@ -746,8 +746,22 @@ public class WarehouseService {
                 unitBySku.put(sku.getSkuId(), sku.getUnit().trim());
             }
         }
+        // V677：商户端已下架（柜×商品行 off_shelf_at 非空）不再进补货建议/备货全集——
+        // 判据是柜×SKU 粒度（同一商品在别柜在售仍可补），与 sku_catalog 档案态正交。
+        Set<String> deviceIds = rows.stream().map(ReplenishmentSuggestDto::deviceId)
+                .filter(d -> d != null && !d.isBlank())
+                .collect(Collectors.toSet());
+        Set<String> offShelfKeys = new java.util.HashSet<>();
+        if (!deviceIds.isEmpty()) {
+            for (DeviceSkuInventory off : deviceInventoryRepository.findOffShelfRowsByDeviceIds(deviceIds)) {
+                if (off != null && off.getDeviceId() != null && off.getSkuId() != null) {
+                    offShelfKeys.add(off.getDeviceId() + "::" + off.getSkuId());
+                }
+            }
+        }
         return rows.stream()
                 .filter(r -> onShelf.contains(r.skuId()))
+                .filter(r -> !offShelfKeys.contains(r.deviceId() + "::" + r.skuId()))
                 .map(r -> r.withUnit(unitBySku.get(r.skuId())))
                 .toList();
     }

@@ -97,8 +97,13 @@ public class JiangyiFloorGoodsService {
                         .in(SkuCatalog::getSkuId, skuIds))
                 .forEach(sku -> skus.put(sku.getSkuId(), sku));
         Map<String, Integer> stockBySku = new LinkedHashMap<>();
+        // V677：商户端已下架的柜×商品不下发到柜机在售面（设备屏/端侧在售清单不再出现）
+        java.util.Set<String> offShelfSkus = new java.util.HashSet<>();
         for (DeviceSkuInventory inventory : deviceSkuInventoryMapper.findByIdDeviceId(deviceId)) {
             stockBySku.merge(inventory.getSkuId(), inventory.getQuantity(), Integer::sum);
+            if (inventory.isOffShelf()) {
+                offShelfSkus.add(inventory.getSkuId());
+            }
         }
         PricingPromoPolicy promoPolicy = merchantSkuPricingService.loadPromoPolicy();
 
@@ -115,6 +120,11 @@ public class JiangyiFloorGoodsService {
             if (!SkuOnShelf.isOnShelf(sku)) {
                 log.info("jiangyi floor goods skip non-ACTIVE sku deviceId={} classId={} skuId={} status={}",
                         deviceId, mapping.getClassId(), skuId, sku.getStatus());
+                continue;
+            }
+            if (offShelfSkus.contains(skuId)) {
+                log.info("jiangyi floor goods skip merchant off-shelf sku deviceId={} classId={} skuId={}",
+                        deviceId, mapping.getClassId(), skuId);
                 continue;
             }
             rows.add(new FloorGoods(

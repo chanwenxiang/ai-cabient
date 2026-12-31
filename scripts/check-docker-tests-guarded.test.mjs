@@ -83,6 +83,14 @@ assert(
   /job:\s*'integration'/.test(mine[2]),
   'WalletArrearsSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
 );
+
+// V677 商户端下架标记真库 IT：退成未登记或写错 job 都要红
+const v677It = entries.find(([, rel]) => rel.endsWith('MerchantSkuShelfSqlIT.java'));
+assert(!!v677It, 'MerchantSkuShelfSqlIT 必须在 GUARDED 里登记');
+assert(
+  !!v677It && /job:\s*'integration'/.test(v677It[2]),
+  'MerchantSkuShelfSqlIT 属 *IT.java ⇒ job 必须是 integration（failsafe）'
+);
 assert(
   /CDATA/.test(mine[2]),
   'WalletArrearsSqlIT 的 why 必须写明它守的是 mapper XML 那类 mock 单测抓不到的缺陷'
