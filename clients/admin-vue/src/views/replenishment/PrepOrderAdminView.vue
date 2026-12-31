@@ -253,12 +253,12 @@ import { useRoute, useRouter } from 'vue-router';
 import { View } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import { dictOptions, displayLabel } from '@aicabinet/shared-dict';
 import { api, downloadAuthFile } from '@/api/client';
 import { AdminEndpoints } from '@/api/endpoints';
 import CrudTable, { type CrudRowAction } from '@/components/CrudTable.vue';
 import InlineNotice from '@/components/InlineNotice.vue';
 import { useCrudTable } from '@/composables/useCrudTable';
-import { useAuthStore } from '@/stores/auth';
 import { notifyExportResult } from '@/utils/export-result';
 import { csvFileName } from '@/utils/csv';
 import { errorMessage } from '@/utils/error-message';
@@ -308,21 +308,13 @@ interface BatchResult {
   results: Array<{ prepOrderId: number; ok: boolean; message: string; affectedItems: number }>;
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  DRAFT: '待确认',
-  LOCKED: '已生成',
-  COMPLETED: '已完成',
-  CANCELLED: '已撤销'
-};
-
 const route = useRoute();
 const router = useRouter();
-const auth = useAuthStore();
 const status = ref('DRAFT');
 const keyword = ref('');
 
 function statusLabel(value: string) {
-  return STATUS_LABELS[value] || value;
+  return displayLabel('prep_order_status', value, value);
 }
 
 function statusTagType(value: string): 'warning' | 'success' | 'info' | 'danger' {
@@ -484,7 +476,9 @@ async function submitBatch() {
 
 onMounted(async () => {
   const qStatus = String(route.query.status || '').toUpperCase();
-  if (qStatus && STATUS_LABELS[qStatus]) status.value = qStatus;
+  if (qStatus && dictOptions('prep_order_status').some((o) => o.value === qStatus)) {
+    status.value = qStatus;
+  }
   keyword.value = String(route.query.keyword || '');
   const focusId = Number(route.query.prepOrderId);
   if (Number.isFinite(focusId) && focusId > 0) await loadDetail(focusId, false);
