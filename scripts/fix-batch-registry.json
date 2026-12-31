@@ -7094,6 +7094,22 @@
         }
       ],
       "notAdopted": []
+    },
+    {
+      "commit": "1a8364f2",
+      "report": "docs/PROJECT_KNOWLEDGE.md",
+      "totalItems": 1,
+      "items": [
+        {
+          "id": "A20-平台资金池渠道口径归一-中文存量与码值映射-fail-closed缺失判定",
+          "files": [
+            "clients/admin-vue/src/views/finance/PlatformFundView.vue",
+            "clients/admin-vue/src/utils/platform-fund-channel.ts",
+            "clients/admin-vue/src/utils/platform-fund-channel.test.ts"
+          ]
+        }
+      ],
+      "notAdopted": []
     }
   ],
   "unregisteredAllowlist": [
