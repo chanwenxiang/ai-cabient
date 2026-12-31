@@ -193,6 +193,9 @@ class UnpaidDunningServiceTest {
         user.setPhoneNumber("13800000000");
         when(userInfoRepository.findById(1001L)).thenReturn(Optional.of(user));
         when(dunningRepository.findByUserId(1001L)).thenReturn(Optional.empty());
+        // 真实投递结果由 notification_log 的 SMS/SENT 行给出
+        when(notificationService.isSmsDelivered(1001L, "unpaid_order_dunning", "ORDER", "ORD-1"))
+                .thenReturn(true);
 
         CabinetOrder order = new CabinetOrder();
         order.setOrderId("ORD-1");
@@ -245,7 +248,59 @@ class UnpaidDunningServiceTest {
         order.setUserId(1001L);
         order.setTotalAmountCents(1334);
 
+        when(notificationService.isSmsDelivered(1001L, "unpaid_order_dunning", "ORDER", "ORD-1"))
+                .thenReturn(true);
+
         assertTrue(service().remindBySms(order, true).smsSent());
+    }
+
+    @Test
+    @DisplayName("🔴 短信总闸关闭 ⇒ 不发、不打节流时刻、返回未成功（下轮重试）")
+    void remindBySms_smsSwitchOff_doesNotNotifyOrMark() {
+        UserInfo user = new UserInfo();
+        user.setUserId(1001L);
+        user.setPhoneNumber("13800000000");
+        when(userInfoRepository.findById(1001L)).thenReturn(Optional.of(user));
+        when(dunningRepository.findByUserId(1001L)).thenReturn(Optional.empty());
+        UnpaidDunningService svc = service();
+        when(notifyChannelSwitch.smsEnabled()).thenReturn(false);
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("ORD-1");
+        order.setUserId(1001L);
+        order.setTotalAmountCents(1334);
+
+        UnpaidDunningService.DunningResult r = svc.remindBySms(order, false);
+
+        assertFalse(r.smsSent());
+        assertFalse("SMS".equals(r.channel()));
+        verify(notificationService, never()).notifyConsumer(anyLong(), any(), any(), any(), any());
+        verify(dunningRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("🔴 真实投递失败（outbox 无 SMS/SENT）⇒ 返回 FAILED、不写节流时刻（下轮重试）")
+    void remindBySms_notDelivered_returnsFailedAndDoesNotMarkReminded() {
+        UserInfo user = new UserInfo();
+        user.setUserId(1001L);
+        user.setPhoneNumber("13800000000");
+        when(userInfoRepository.findById(1001L)).thenReturn(Optional.of(user));
+        when(dunningRepository.findByUserId(1001L)).thenReturn(Optional.empty());
+        when(notificationService.isSmsDelivered(1001L, "unpaid_order_dunning", "ORDER", "ORD-1"))
+                .thenReturn(false);
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("ORD-1");
+        order.setUserId(1001L);
+        order.setTotalAmountCents(1334);
+
+        UnpaidDunningService.DunningResult r = service().remindBySms(order, false);
+
+        assertFalse(r.smsSent());
+        assertEquals("FAILED", r.channel());
+        verify(notificationService).notifyConsumer(eq(1001L), eq("unpaid_order_dunning"),
+                eq(Map.of("orderId", "ORD-1", "amount", "13.34")), eq("ORDER"), eq("ORD-1"));
+        verify(dunningRepository, never()).save(any());
     }
 
     @Test
@@ -265,6 +320,7 @@ class UnpaidDunningServiceTest {
         assertFalse(r.smsSent());
         assertTrue(r.message().contains("手机号"));
         verify(notificationService, never()).notifyConsumer(anyLong(), any(), any(), any(), any());
+        verify(dunningRepository, never()).save(any());
     }
 
     @Test
