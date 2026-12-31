@@ -32,7 +32,7 @@ import java.util.Set;
  * <p>两条触发腿：① <b>效期腿</b>：覆盖天数 &gt; 剩余保质期（批次最早效期），
  * 即按当前速度卖不完就会过期，提前预警（HIGH）；14 天零销量且有效期批次
  * 同属此腿。② <b>阈值腿</b>：覆盖天数超配置阈值（默认 30 天，0=关此腿）。
- * 只看在架 SKU（下架品不清账面库存，催它无意义，与低库存面同判据）。</p>
+ * 只看在架且未商户下架的 SKU（档案非 ACTIVE 或柜×SKU off_shelf_at 非空均不催，账面不清）。</p>
  */
 @Service
 public class MerchantSlowMoverService {
@@ -115,7 +115,8 @@ public class MerchantSlowMoverService {
         Map<String, Boolean> ledgerByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         for (DeviceSkuInventory inv : inventoryRepository.findByIdDeviceIdIn(deviceIds)) {
-            if (inv.getDeviceId() == null || inv.getSkuId() == null) {
+            // V677：商户端已下架（off_shelf_at 非空）行不进滞销/覆盖天数待办与订阅推送（只跳过取数，账面不动）
+            if (inv.getDeviceId() == null || inv.getSkuId() == null || inv.isOffShelf()) {
                 continue;
             }
             boolean ledger = ledgerByDevice.computeIfAbsent(

@@ -6770,6 +6770,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/pricing/skus/{skuId}/on-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["onShelfSku"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/pricing/skus/{skuId}/off-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["offShelfSku"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/pricing/skus/batch": {
         parameters: {
             query?: never;
@@ -20216,6 +20248,29 @@ export interface components {
             legalPerson?: string;
             businessLicenseUrl?: string;
         };
+        MerchantSkuShelfRequest: {
+            scope?: string;
+            deviceId?: string;
+        };
+        ApiResponseMerchantSkuShelfResultDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantSkuShelfResultDto"];
+        };
+        MerchantSkuShelfResultDto: {
+            skuId?: string;
+            scope?: string;
+            targetState?: string;
+            changed?: boolean;
+            alreadyOffShelf?: boolean;
+            alreadyOnShelf?: boolean;
+            affectedDeviceIds?: string[];
+            /** Format: int32 */
+            affectedCount?: number;
+            message?: string;
+            scopeLimited?: boolean;
+        };
         BatchMerchantSkuPriceItem: {
             deviceId?: string;
             skuId?: string;
@@ -20241,6 +20296,7 @@ export interface components {
             statusCode?: number;
             message?: string;
             pricing?: components["schemas"]["MerchantSkuPricingDto"];
+            skipped?: boolean;
         };
         BatchMerchantSkuPriceResultDto: {
             results?: components["schemas"]["BatchMerchantSkuPriceItemResult"][];
@@ -20248,6 +20304,8 @@ export interface components {
             successCount?: number;
             /** Format: int32 */
             failureCount?: number;
+            /** Format: int32 */
+            skippedCount?: number;
         };
         MerchantSkuPricingDto: {
             deviceId?: string;
@@ -20274,6 +20332,8 @@ export interface components {
             priceVersion?: number;
             /** Format: int32 */
             unitCostCents?: number;
+            offShelf?: boolean;
+            offShelfScope?: string;
         };
         BatchLockRequest: {
             prepOrderIds?: number[];
@@ -43289,6 +43349,74 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    onShelfSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantSkuShelfRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSkuShelfResultDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    offShelfSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantSkuShelfRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSkuShelfResultDto"];
                 };
             };
             400: components["responses"]["ApiError400"];

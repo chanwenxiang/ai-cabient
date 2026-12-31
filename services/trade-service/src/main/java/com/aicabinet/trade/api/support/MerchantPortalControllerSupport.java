@@ -9,6 +9,7 @@ import com.aicabinet.trade.service.MerchantFinanceService;
 import com.aicabinet.trade.service.MerchantNotifyService;
 import com.aicabinet.trade.service.MerchantReplenishmentService;
 import com.aicabinet.trade.service.MerchantSkuPricingService;
+import com.aicabinet.trade.service.MerchantSkuShelfService;
 import com.aicabinet.trade.service.MerchantWithdrawService;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,10 @@ public class MerchantPortalControllerSupport {
 
     public MerchantSkuPricingService skuPricingService() {
         return finance.skuPricingService();
+    }
+
+    public MerchantSkuShelfService skuShelfService() {
+        return finance.skuShelfService();
     }
 
     public DisputeService disputeService() {

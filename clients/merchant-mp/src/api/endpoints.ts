@@ -291,6 +291,11 @@ export const MerchantEndpoints = {
   pricingSku: (skuId: string) => `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}`,
   /** 第四轮 B2：勾选多柜同价批量保存（逐条独立落库、逐条回结果） */
   pricingSkuBatch: `${API_PREFIX}/merchant/pricing/skus/batch`,
+  /** V677：商户端商品下架/上架（scope=CABINET 仅本柜 / STORE 全店） */
+  pricingSkuOffShelf: (skuId: string) =>
+    `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}/off-shelf`,
+  pricingSkuOnShelf: (skuId: string) =>
+    `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}/on-shelf`,
   pricingHistory: `${API_PREFIX}/merchant/pricing/history`,
   workbench: `${API_PREFIX}/merchant/workbench`,
   opsConfig: `${API_PREFIX}/merchant/ops-config`,

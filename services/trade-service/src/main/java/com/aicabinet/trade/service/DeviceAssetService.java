@@ -538,6 +538,10 @@ public class DeviceAssetService {
             if (!SkuOnShelf.isOnShelf(catalog)) {
                 continue;
             }
+            // V677：商户端已下架（off_shelf_at 非空）的柜×商品不进缺货/低库存面
+            if (row.isOffShelf()) {
+                continue;
+            }
             if (device != null) {
                 int qty = effectiveSellableQty(row, lotSkusByDevice, sellableByDevice);
                 // 两档判定单源（CB-076）：缺货=可售≤0；低库存=0<可售≤阈值。

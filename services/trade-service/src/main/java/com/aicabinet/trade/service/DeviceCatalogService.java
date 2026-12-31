@@ -69,10 +69,14 @@ public class DeviceCatalogService {
         if (!useLots) {
             qtyBySku = inventoryQtyBySku(dev);
         }
+        // V677：商户端已下架（device_sku_inventory.off_shelf_at 非空）的柜×商品不进消费者目录。
+        // 批次口径的 qtyBySku 来自 device_sku_lot，不含台账标记 ⇒ 必须单独按柜×SKU 剔除。
+        java.util.Set<String> offShelfSkus = new java.util.HashSet<>(inventoryRepository.findOffShelfSkuIds(dev));
 
         List<String> skuIds = qtyBySku.entrySet().stream()
                 .filter(e -> e.getValue() != null && e.getValue() > 0)
                 .map(Map.Entry::getKey)
+                .filter(skuId -> !offShelfSkus.contains(skuId))
                 .toList();
         if (skuIds.isEmpty()) {
             return List.of();
@@ -171,10 +175,22 @@ public class DeviceCatalogService {
         if (!legacy.isEmpty()) {
             for (DeviceSkuInventory inv : inventoryRepository.findByIdDeviceIdIn(legacy)) {
                 // V599：已自动停售的无批次效期品不进附近柜预览（与 listProducts 同口径）
-                if (inv.getQuantity() > 0 && inv.getExpirySaleBlockedAt() == null) {
+                // V677：商户端已下架（off_shelf_at 非空）同样不进预览
+                if (inv.getQuantity() > 0 && inv.getExpirySaleBlockedAt() == null && !inv.isOffShelf()) {
                     qtyByDevice.computeIfAbsent(inv.getId().getDeviceId(), k -> new HashMap<>())
                             .put(inv.getId().getSkuId(), inv.getQuantity());
                 }
+            }
+        }
+
+        // V677：批次口径的可售量来自 device_sku_lot，不含台账下架标记 ⇒ 批量按柜×SKU 剔除已下架行
+        for (DeviceSkuInventory off : inventoryRepository.findOffShelfRowsByDeviceIds(ids)) {
+            if (off == null || off.getDeviceId() == null || off.getSkuId() == null) {
+                continue;
+            }
+            Map<String, Integer> m = qtyByDevice.get(off.getDeviceId());
+            if (m != null) {
+                m.remove(off.getSkuId());
             }
         }
 
@@ -240,7 +256,8 @@ public class DeviceCatalogService {
         Map<String, Integer> map = new HashMap<>();
         for (DeviceSkuInventory row : inventoryRepository.findByIdDeviceId(deviceId)) {
             // V599：无批次账本效期品已自动停售 ⇒ 消费者不可见（扣减入口另有守卫）
-            if (row.getQuantity() > 0 && row.getExpirySaleBlockedAt() == null) {
+            // V677：商户端已下架（off_shelf_at 非空）⇒ 消费者不可见
+            if (row.getQuantity() > 0 && row.getExpirySaleBlockedAt() == null && !row.isOffShelf()) {
                 map.put(row.getId().getSkuId(), row.getQuantity());
             }
         }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { teamStatusLabel } from './team-display';
+import { computeBatchPricingOutcome } from './pricing-shelf';
 
 /** 2026-12-27 小程序深扫（商户端）回归钉。 */
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -53,7 +54,12 @@ describe('钱包/定价', () => {
     expect(wallet).toContain('确认框期间先占位');
   });
   it('批量未回结果按失败计，批量期禁切柜', () => {
-    expect(pricing).toContain('targets.length - successCount');
+    // V677 起汇总下沉 computeBatchPricingOutcome：未回结果仍按失败计，但已下架 skipped 行不计失败
+    expect(pricing).toContain('computeBatchPricingOutcome(result, targets.length)');
+    expect(
+      computeBatchPricingOutcome({ results: [{ success: true, pricing: {} }], failureCount: 0 }, 3)
+        .failureCount
+    ).toBe(2);
     expect(pricing).toContain('批量调价进行中');
   });
 });

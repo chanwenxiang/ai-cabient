@@ -654,6 +654,32 @@ public class MerchantPortalController {
         return ApiResponse.ok(support.skuPricingService().updatePricingBatch(userId(request), body));
     }
 
+    /**
+     * V677：商户端商品下架。scope=CABINET 仅本柜 / scope=STORE 该柜所属商户全部柜机。
+     * 权限码独立（merchant:pricing:off-shelf），只授商户管理员/店主类角色；归属与范围校验在 service 层 fail-closed。
+     */
+    @RequiresPermissions("merchant:pricing:off-shelf")
+    @PostMapping("/pricing/skus/{skuId}/off-shelf")
+    public ApiResponse<MerchantSkuShelfResultDto> offShelfSku(
+            HttpServletRequest request,
+            @PathVariable String skuId,
+            @RequestBody MerchantSkuShelfRequest body) {
+        return ApiResponse.ok(support.skuShelfService().offShelf(userId(request), skuId, body));
+    }
+
+    /**
+     * V677：商户端商品上架/恢复。scope=CABINET 仅本柜 / scope=STORE 只恢复全店下架带走的柜机
+     * （此前单柜下架的柜不会被一并复活）。
+     */
+    @RequiresPermissions("merchant:pricing:on-shelf")
+    @PostMapping("/pricing/skus/{skuId}/on-shelf")
+    public ApiResponse<MerchantSkuShelfResultDto> onShelfSku(
+            HttpServletRequest request,
+            @PathVariable String skuId,
+            @RequestBody MerchantSkuShelfRequest body) {
+        return ApiResponse.ok(support.skuShelfService().onShelf(userId(request), skuId, body));
+    }
+
     @RequiresPermissions("merchant:pricing:view")
     @GetMapping("/pricing/history")
     public ApiResponse<List<MerchantSkuPriceChangeDto>> pricingHistory(

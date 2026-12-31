@@ -320,7 +320,22 @@ public class ReplenishmentService {
                 .filter(SkuOnShelf::isOnShelf)
                 .map(com.aicabinet.trade.domain.SkuCatalog::getSkuId)
                 .collect(Collectors.toSet());
-        return rows.stream().filter(d -> onShelf.contains(d.skuId())).toList();
+        // V677：商户端已下架（柜×商品行 off_shelf_at 非空）同样不进低库存/缺货待办
+        Set<String> deviceIds = rows.stream().map(DeviceInventoryDto::deviceId)
+                .filter(d -> d != null && !d.isBlank())
+                .collect(Collectors.toSet());
+        Set<String> offShelfKeys = new java.util.HashSet<>();
+        if (!deviceIds.isEmpty()) {
+            for (DeviceSkuInventory off : inventoryRepository.findOffShelfRowsByDeviceIds(deviceIds)) {
+                if (off != null && off.getDeviceId() != null && off.getSkuId() != null) {
+                    offShelfKeys.add(off.getDeviceId() + "::" + off.getSkuId());
+                }
+            }
+        }
+        return rows.stream()
+                .filter(d -> onShelf.contains(d.skuId()))
+                .filter(d -> !offShelfKeys.contains(d.deviceId() + "::" + d.skuId()))
+                .toList();
     }
 
 
