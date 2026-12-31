@@ -1,1 +1,0 @@
-import{i as n}from"./ui-vendor-C7Vm9H8S.js";function c(s,o="已导出"){s.truncated?n.warning(`${o} ${s.rows??""} 条（已达导出上限，其余未导出，请缩小筛选范围后分批导出）`):s.rows!=null?n.success(`${o}全部 ${s.rows} 条`):n.success(o)}export{c as n};
