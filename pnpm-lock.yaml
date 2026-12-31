@@ -17,7 +17,7 @@ overrides:
   semver@^7: 7.8.6
   postcss-selector-parser@>=6.0.0 <6.1.6: 6.1.6
   postcss-selector-parser@>=7.0.0 <7.1.8: 7.1.8
-  ws@^8: 8.23.2
+  ws@^8: 8.23.4
 
 importers:
 
@@ -5311,8 +5311,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6271,7 +6271,7 @@ snapshots:
       merge: 2.1.1
       qrcode-reader: 1.0.4
       qrcode-terminal: 0.12.0
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - '@nuxt/kit'
       - '@vueuse/core'
@@ -6495,7 +6495,7 @@ snapshots:
       licia: 1.48.1
       qrcode-reader: 1.0.4
       qrcode-terminal: 0.12.0
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - '@nuxt/kit'
       - '@vueuse/core'
@@ -11184,7 +11184,7 @@ snapshots:
 
   ws@7.5.13: {}
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   xhr@2.6.0:
     dependencies:
