@@ -923,6 +923,8 @@ const gainCrud = useCrudTable<GainExpiryDoc>({
       const byDoc = new Map<string, GainExpiryDoc>();
       for (const r of rows || []) {
         if (Number(r.delta) <= 0 || r.expiryVerifiedAt || !r.docNo) continue;
+        // V690：显式待核标记 false=已可售（含小额免审已入可售），不得混进待核效期列表
+        if (r.expiryPendingVerify === false) continue;
         const doc = byDoc.get(String(r.docNo)) || {
           docNo: String(r.docNo),
           summary: '',

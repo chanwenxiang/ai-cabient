@@ -454,12 +454,23 @@ class MerchantDevicePortalServiceTest {
 
         service.submitDoorStocktake(1L, "EG-DOOR", new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
                 List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("SKU-1", 2, 4)),
-                null, null, null));
+                null, null, null, null, null, "MERCHANT"));
 
-        org.mockito.Mockito.verify(inventoryLotService).stocktakeAdjust(
-                org.mockito.ArgumentMatchers.eq("EG-DOOR"), org.mockito.ArgumentMatchers.eq("SKU-1"),
-                org.mockito.ArgumentMatchers.eq(2), org.mockito.ArgumentMatchers.eq(1L),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(4));
+        org.mockito.Mockito.verify(inventoryAdjustmentService).requestLoss(
+                org.mockito.ArgumentMatchers.eq("EG-DOOR"),
+                org.mockito.ArgumentMatchers.eq(InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq("MERCHANT"),
+                org.mockito.ArgumentMatchers.eq(com.aicabinet.common.constants.WriteOffReasonCategory.SHRINKAGE),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("OTHER"),
+                org.mockito.ArgumentMatchers.eq(List.of(
+                        new InventoryAdjustmentService.LossLine("SKU-1", 2, 4, null))));
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never()).stocktakeAdjust(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
         org.mockito.Mockito.verify(inventoryAdjustmentService, org.mockito.Mockito.never())
                 .requestGains(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
@@ -509,7 +520,7 @@ class MerchantDevicePortalServiceTest {
 
         var request = new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
                 List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine("100013", 1)),
-                null, null, null);
+                null, null, null, null, null, "MERCHANT");
 
         var result = service.submitDoorStocktake(1L, deviceId, request);
 
@@ -536,7 +547,7 @@ class MerchantDevicePortalServiceTest {
                 new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
                         List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
                                 "SKU-OLD", 1, 3)),
-                        null, null, null));
+                        null, null, null, null, null, "MERCHANT"));
 
         assertEquals(1, result.lines().size());
         assertEquals(3, result.lines().get(0).quantityBefore(), "裸库存 SKU 应按汇总台账 3 为基准");
@@ -617,5 +628,125 @@ class MerchantDevicePortalServiceTest {
         String second = captor.getAllValues().get(1).getStocktakePayloadFingerprint();
         assertTrue(first != null && second != null && !first.equals(second),
                 "异责任方指纹必须不同");
+    }
+
+    /** 2026-12-31 盘亏治理：有盘亏行但未选责任方 ⇒ 400 fail-closed，任何调账/事件都不发生。 */
+    @Test
+    void submitDoorStocktake_lossWithoutResponsibleParty_rejects400() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        com.aicabinet.trade.domain.DeviceSkuInventory beforeRow = new com.aicabinet.trade.domain.DeviceSkuInventory();
+        beforeRow.setSkuId("SKU-1");
+        beforeRow.setQuantity(4);
+        when(inventoryRepository.findByIdDeviceId("EG-DOOR")).thenReturn(List.of(beforeRow));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.submitDoorStocktake(1L, "EG-DOOR",
+                        new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                                List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-1", 2, 4)),
+                                null, null, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("责任方"));
+        org.mockito.Mockito.verify(inventoryAdjustmentService, org.mockito.Mockito.never())
+                .requestLoss(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(opsEventRepository, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 2026-12-31 盘亏治理：超阈值转审批时库存未动，回执拆出待审批盘亏行与单号。 */
+    @Test
+    void submitDoorStocktake_lossOverThreshold_returnsPendingLossLines() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        com.aicabinet.trade.domain.DeviceSkuInventory beforeRow = new com.aicabinet.trade.domain.DeviceSkuInventory();
+        beforeRow.setSkuId("SKU-1");
+        beforeRow.setQuantity(4);
+        when(inventoryRepository.findByIdDeviceId("EG-DOOR")).thenReturn(List.of(beforeRow));
+        when(inventoryAdjustmentService.requestLoss(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(new InventoryAdjustmentService.LossRequestResult(
+                        "IL-STK-1", List.of(), true, 5000L, List.of()));
+
+        var result = service.submitDoorStocktake(1L, "EG-DOOR",
+                new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                        List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                "SKU-1", 2, 4)),
+                        null, null, null, null, null, "MERCHANT"));
+
+        assertTrue(result.lines().isEmpty(), "待审批盘亏不得出现在即时调账结果");
+        assertEquals("IL-STK-1", result.lossDocNo());
+        assertTrue(result.lossPendingApproval());
+        assertEquals(1, result.pendingLossLines().size());
+        assertEquals("IL-STK-1", result.pendingLossLines().get(0).docNo());
+        assertEquals(-2, result.pendingLossLines().get(0).delta());
+        org.mockito.Mockito.verify(inventoryLotService, org.mockito.Mockito.never())
+                .stocktakeAdjust(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /** 2026-12-31 盘盈保质期：生产/到期日原样进调整单，回执区分小额免审与待核保质期。 */
+    @Test
+    void submitDoorStocktake_gainWithDates_classifiesAutoApprovedAndBlockedExpiry() {
+        when(jiangyiDeviceDirectory.isJiangyi("EG-DOOR")).thenReturn(true);
+        com.aicabinet.trade.domain.DeviceSkuInventory beforeRow = new com.aicabinet.trade.domain.DeviceSkuInventory();
+        beforeRow.setSkuId("SKU-1");
+        beforeRow.setQuantity(4);
+        com.aicabinet.trade.domain.DeviceSkuInventory beforeRow2 = new com.aicabinet.trade.domain.DeviceSkuInventory();
+        beforeRow2.setSkuId("SKU-2");
+        beforeRow2.setQuantity(1);
+        when(inventoryRepository.findByIdDeviceId("EG-DOOR")).thenReturn(List.of(beforeRow, beforeRow2));
+        var okDto = new com.aicabinet.common.dto.InventoryAdjustmentDto(
+                11L, "IA-STK-2", "EG-DOOR", "SKU-1", 4, 7, 3, "MERCHANT_STOCKTAKE", "APPROVED",
+                "开门柜盘点盘盈", null, null, "GAIN-IA-STK-2-11", 1L, 1L, "小额盘盈免审自审留痕",
+                null, null, null, java.time.LocalDate.now().minusDays(1),
+                java.time.LocalDate.now().plusDays(30), null, null, null, false);
+        var blockedDto = new com.aicabinet.common.dto.InventoryAdjustmentDto(
+                12L, "IA-STK-2", "EG-DOOR", "SKU-2", 1, 3, 2, "MERCHANT_STOCKTAKE", "APPROVED",
+                "开门柜盘点盘盈", null, null, "GAIN-IA-STK-2-12", 1L, 1L, "小额盘盈免审自审留痕",
+                null, null, null, null, null, null, null, null, true);
+        when(inventoryAdjustmentService.requestGains(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(new InventoryAdjustmentService.GainRequestResult(
+                        "IA-STK-2", List.of(okDto, blockedDto), true));
+
+        var result = service.submitDoorStocktake(1L, "EG-DOOR",
+                new com.aicabinet.common.dto.MerchantDoorStocktakeRequest(
+                        List.of(new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                "SKU-1", 7, 4, java.time.LocalDate.of(2026, 12, 1),
+                                java.time.LocalDate.of(2027, 1, 1)),
+                                new com.aicabinet.common.dto.MerchantDoorStocktakeRequest.StocktakeLine(
+                                        "SKU-2", 3, 1, null, null)),
+                        null, null, null, null, null, null));
+
+        assertEquals(1, result.autoApprovedGainLines().size());
+        assertEquals("SKU-1", result.autoApprovedGainLines().get(0).skuId());
+        assertEquals("IA-STK-2", result.autoApprovedGainLines().get(0).docNo());
+        assertEquals(1, result.blockedExpiryGainLines().size());
+        assertEquals("SKU-2", result.blockedExpiryGainLines().get(0).skuId());
+        assertEquals(null, result.pendingApprovalDocNo());
+        assertTrue(result.pendingGainLines().isEmpty());
+        org.mockito.Mockito.verify(inventoryAdjustmentService).requestGains(
+                org.mockito.ArgumentMatchers.eq("EG-DOOR"),
+                org.mockito.ArgumentMatchers.eq(InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.argThat(lines -> lines != null && lines.size() == 2
+                        && "SKU-1".equals(lines.get(0).skuId())
+                        && java.time.LocalDate.of(2026, 12, 1).equals(lines.get(0).productionDate())
+                        && java.time.LocalDate.of(2027, 1, 1).equals(lines.get(0).expiryDate())));
     }
 }

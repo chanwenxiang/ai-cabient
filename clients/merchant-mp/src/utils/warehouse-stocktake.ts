@@ -262,7 +262,7 @@ export function stocktakeSubmitGateForRows(rows: Pick<StocktakeDraftRow, 'counte
       unentered: 0,
       invalid: 0,
       message:
-        '该盘点单没有盘点明细（该仓暂无有货批次），不能提交；请取消本单，采购收货入库后再新建盘点单'
+        '该盘点单没有盘点明细；现场有账外实物请先添加盘盈行，无实物请取消本单'
     };
   }
   const parts: string[] = [];

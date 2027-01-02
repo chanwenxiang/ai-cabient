@@ -508,17 +508,37 @@ public class AdminDashboardService {
                     device.getSceneType(), body.skuId(), body.capacity());
         }
         // 复合主键实体无 @TableId，selectById/updateById 不可用（Invalid bound statement）——走 wrapper
-        // CONCURRENCY: 正向盘盈只落调整单（审批侧条件终态写入），负向 pullOff 走设备批次锁 + FEFO 原子扣减；
+        // CONCURRENCY: 正向盘盈只落调整单（审批侧条件终态写入），负向走盘亏治理（设备批次锁 + 审批/报损台账）；
         // 库存行按 device+sku 定位后由账本同步回写，不直改数量。
         // 2026-12-23 混合模式：正向差额/负向差额/持平的统一判定收敛到 applyManualTargetQuantity（m-1），
         // 后台手工调库不再各自实现一份。
-        // V600：后台手工调库页面无责任方字段，负向调库统一记 UNDETERMINED（待认定，落账后进待认定异常卡）
+        // 2026-12-31 盘点闭环补充：运营纠错调账——数量变化必填原因；调减必须显式责任方并落库
+        // （此前前端透传 responsibleParty 被服务端丢弃、统一硬编码 UNDETERMINED）。
+        String adjustReason = body.reason() == null ? null : body.reason().trim();
+        String adjustParty = null;
+        if (body.quantity() != null) {
+            int currentQty = inventoryLotService.hasLotForSku(deviceId, body.skuId())
+                    ? inventoryLotService.sellableQuantity(deviceId, body.skuId())
+                    : inventoryRepository.findById(
+                            new com.aicabinet.trade.domain.DeviceSkuInventoryId(deviceId, body.skuId()))
+                            .map(DeviceSkuInventory::getQuantity).orElse(0);
+            if (body.quantity() != currentQty) {
+                if (adjustReason == null || adjustReason.isEmpty()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "运营纠错调账必须填写原因（说明为何修正库存）");
+                }
+                if (body.quantity() < currentQty) {
+                    adjustParty = InventoryAdjustmentService.requireResponsibleParty(
+                            body.responsibleParty());
+                }
+            }
+        }
         InventoryAdjustmentService.ManualTargetResult target =
                 InventoryAdjustmentService.applyManualTargetQuantity(
                         deviceId, body.skuId(), body.quantity(),
                         InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY, operatorId,
                         "ADMIN-INV-ADJ-", inventoryAdjustmentService, inventoryLotService, inventoryRepository,
-                        InventoryAdjustmentService.PARTY_UNDETERMINED);
+                        adjustParty, adjustReason);
         DeviceSkuInventory inv = target.inventory();
         String pendingApprovalDocNo = target.pendingApprovalDocNo();
         boolean isNew = inv == null;
@@ -563,6 +583,9 @@ public class AdminDashboardService {
         auditService.appendLog(operatorId, isNew ? "DEVICE_SKU_INVENTORY_CREATE" : "DEVICE_SKU_INVENTORY_UPDATE",
                 "DEVICE", deviceId, "skuId=" + body.skuId() + ",qty=" + inv.getQuantity()
                         + ",cap=" + inv.getCapacity() + ",low=" + inv.getLowThreshold()
+                        + (adjustReason != null && !adjustReason.isEmpty()
+                                ? ",reason=" + adjustReason : "")
+                        + (adjustParty != null ? ",responsibleParty=" + adjustParty : "")
                         + (pendingApprovalDocNo != null
                                 ? ",pendingApprovalDocNo=" + pendingApprovalDocNo : ""));
         return new DeviceInventoryDto(deviceId, body.skuId(), inv.getQuantity(), inv.getCapacity(),

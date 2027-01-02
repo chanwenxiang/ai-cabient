@@ -24,6 +24,7 @@ import { absoluteImageUrl } from '@/composables/useReplenishmentDisplay';
 import { scanCabinetDeviceId } from '@/utils/scan-cabinet';
 import { secureRandomToken } from '@/utils/secure-id';
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
+import { shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
   safeChooseImageWithReason,
@@ -58,12 +59,35 @@ interface DoorStocktakePendingGainLine {
   delta: number;
 }
 
+interface DoorStocktakeGainLineResult {
+  skuId: string;
+  skuName?: string;
+  quantityBefore: number;
+  countedQuantity: number;
+  delta: number;
+  docNo?: string | null;
+}
+
+interface DoorStocktakePendingLossLine {
+  skuId: string;
+  skuName?: string;
+  quantityBefore: number;
+  countedQuantity: number;
+  delta: number;
+  docNo?: string | null;
+}
+
 interface DoorStocktakeApiResult {
   deviceId?: string;
   refId?: string;
   lines?: DoorStocktakeLineResult[];
   pendingApprovalDocNo?: string | null;
   pendingGainLines?: DoorStocktakePendingGainLine[];
+  autoApprovedGainLines?: DoorStocktakeGainLineResult[];
+  blockedExpiryGainLines?: DoorStocktakeGainLineResult[];
+  lossDocNo?: string | null;
+  lossPendingApproval?: boolean;
+  pendingLossLines?: DoorStocktakePendingLossLine[];
 }
 
 const { me, meFromServer, refresh: refreshMerchantMe } = useMerchantMe();
@@ -89,6 +113,21 @@ const doorResult = ref<DoorStocktakeLineResult[] | null>(null);
 /** 2026-12-23 混合模式：盘盈行提交后进入调整单待平台审批，不即时入可售库存 */
 const doorPendingResult = ref<DoorStocktakePendingGainLine[] | null>(null);
 const doorPendingDocNo = ref('');
+/** 2026-12-31 盘点闭环：盘盈按后端实际落账结果分三类展示 + 盘亏治理结果 */
+const doorAutoGainResult = ref<DoorStocktakeGainLineResult[] | null>(null);
+const doorBlockedGainResult = ref<DoorStocktakeGainLineResult[] | null>(null);
+const doorPendingLossResult = ref<DoorStocktakePendingLossLine[] | null>(null);
+const doorLossDocNo = ref('');
+const doorLossPending = ref(false);
+/** 盘盈行实物生产/到期日期（按 skuId 暂存；未录或效期不可售 → 审批/免审后入待核保质期） */
+const gainProductionDates = ref<Record<string, string>>({});
+const gainExpiryDates = ref<Record<string, string>>({});
+const todayText = shanghaiDateKey();
+function onGainDateChange(g: StocktakeGoodsRow, kind: 'production' | 'expiry', e: { detail: { value: string } }) {
+  const value = String(e?.detail?.value || '');
+  if (kind === 'production') gainProductionDates.value = { ...gainProductionDates.value, [g.skuId]: value };
+  else gainExpiryDates.value = { ...gainExpiryDates.value, [g.skuId]: value };
+}
 /** E-02：服务端设备详情下发的待审批盘盈（刷新/重进页面后仍保留，不依赖提交当次响应） */
 const persistedPendingGoods = computed(() =>
   goods.value.filter((g) => g.pendingApproval && g.pendingApprovalDocNo)
@@ -281,14 +320,26 @@ async function loadDevice(autoOpen = false, keepResult = false, keepEvidence = f
     isDoorCabinet.value = false;
     responsibleParty.value = '';
     evidenceUrl.value = '';
+    gainProductionDates.value = {};
+    gainExpiryDates.value = {};
     doorResult.value = null;
     doorPendingResult.value = null;
     doorPendingDocNo.value = '';
+    doorAutoGainResult.value = null;
+    doorBlockedGainResult.value = null;
+    doorPendingLossResult.value = null;
+    doorLossDocNo.value = '';
+    doorLossPending.value = false;
   }
   if (!keepResult) {
     doorResult.value = null;
     doorPendingResult.value = null;
     doorPendingDocNo.value = '';
+    doorAutoGainResult.value = null;
+    doorBlockedGainResult.value = null;
+    doorPendingLossResult.value = null;
+    doorLossDocNo.value = '';
+    doorLossPending.value = false;
   }
   // R2-B4：凭证是「本次盘点」的证据，换柜/重盘/提交成功后必须清 —— 全仓只有上传成功一处赋值，
   // 否则上一柜（或上一次盘点）的照片会静默满足「必须拍照」（后端只判 URL 非空）。
@@ -484,7 +535,13 @@ async function submitDoorStocktake() {
    * 现按「未填写 ≠ 填 0」处理：空值行跳过；非整数/负数阻断并指名到行。
    */
   const invalid: string[] = [];
-  const changed: { skuId: string; countedQuantity: number; expectedQuantity: number }[] = [];
+  const changed: {
+    skuId: string;
+    countedQuantity: number;
+    expectedQuantity: number;
+    productionDate?: string;
+    expiryDate?: string;
+  }[] = [];
   let blankRows = 0;
   for (const g of goods.value) {
     if (g.quantity == null) {
@@ -504,11 +561,37 @@ async function submitDoorStocktake() {
     const book = g.quantity ?? 0;
     // 2026-12-15 审查 P2：带上「看到台账那一刻」的账面快照，服务端在锁内核对；
     // 期间若发生销售扣减/补货，整单 409 让商户重新核对（否则实盘绝对值会把那笔变动抹掉）。
-    if (n !== book) changed.push({ skuId: g.skuId, countedQuantity: n, expectedQuantity: book });
+    if (n !== book) {
+      if (n > book) {
+        const productionDate = String(gainProductionDates.value[g.skuId] || '').trim() || undefined;
+        const expiryDate = String(gainExpiryDates.value[g.skuId] || '').trim() || undefined;
+        if (productionDate && productionDate > todayText) {
+          invalid.push(`${g.skuName || g.skuId}（生产日期不能晚于今天）`);
+          continue;
+        }
+        if (expiryDate && expiryDate < todayText) {
+          invalid.push(`${g.skuName || g.skuId}（到期日期不能早于今天）`);
+          continue;
+        }
+        if (productionDate && expiryDate && expiryDate <= productionDate) {
+          invalid.push(`${g.skuName || g.skuId}（到期日期须晚于生产日期）`);
+          continue;
+        }
+        changed.push({
+          skuId: g.skuId,
+          countedQuantity: n,
+          expectedQuantity: book,
+          productionDate,
+          expiryDate
+        });
+      } else {
+        changed.push({ skuId: g.skuId, countedQuantity: n, expectedQuantity: book });
+      }
+    }
   }
   if (invalid.length) {
     showError(
-      `实盘数量须为不小于 0 的整数：${invalid.slice(0, 3).join('、')}${
+      `实盘数量/日期不合法：${invalid.slice(0, 3).join('、')}${
         invalid.length > 3 ? ` 等 ${invalid.length} 行` : ''
       }`
     );
@@ -553,8 +636,8 @@ async function submitDoorStocktake() {
     title: `提交盘点（${changed.length} 行）`,
     content: `柜机：${deviceName.value || snapshot.deviceId}。差值：${diffText}${blankHint}${snapshot.evidenceUrl ? '（含凭证）' : ''}。${
       hasGain
-        ? '盘亏即时调账；盘盈将提交调整单，平台审批通过后才入可售库存。'
-        : '系统将按实盘调账。'
+        ? '盘亏按阈值即时落报损台账或转审批；盘盈按小额免审/待审批/待核保质期处理（未录或效期不可售将入待核保质期，核实后才可售）。'
+        : '盘亏按阈值即时落报损台账或转审批。'
     }确认提交？`,
     success: (res) => {
       submitConfirming = false;
@@ -567,7 +650,13 @@ async function submitDoorStocktake() {
 }
 
 async function doSubmitDoor(
-  lines: { skuId: string; countedQuantity: number; expectedQuantity: number }[],
+  lines: {
+    skuId: string;
+    countedQuantity: number;
+    expectedQuantity: number;
+    productionDate?: string;
+    expiryDate?: string;
+  }[],
   snapshot: { deviceId: string; evidenceUrl: string; responsibleParty: ResponsibleParty | '' }
 ) {
   if (submittingDoor.value) return;
@@ -616,11 +705,36 @@ async function doSubmitDoor(
       delta: Number(r.delta ?? 0)
     }));
     doorPendingDocNo.value = String(result.pendingApprovalDocNo || '');
-    const hasPending = (doorPendingResult.value?.length ?? 0) > 0;
+    const mapGain = (r: DoorStocktakeGainLineResult): DoorStocktakeGainLineResult => ({
+      skuId: String(r.skuId ?? ''),
+      skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
+      quantityBefore: Number(r.quantityBefore ?? 0),
+      countedQuantity: Number(r.countedQuantity ?? 0),
+      delta: Number(r.delta ?? 0),
+      docNo: r.docNo ? String(r.docNo) : ''
+    });
+    doorAutoGainResult.value = (result.autoApprovedGainLines ?? []).map(mapGain);
+    doorBlockedGainResult.value = (result.blockedExpiryGainLines ?? []).map(mapGain);
+    doorPendingLossResult.value = (result.pendingLossLines ?? []).map((r) => ({
+      skuId: String(r.skuId ?? ''),
+      skuName: nameOf.get(String(r.skuId ?? '')) || String(r.skuId ?? ''),
+      quantityBefore: Number(r.quantityBefore ?? 0),
+      countedQuantity: Number(r.countedQuantity ?? 0),
+      delta: Number(r.delta ?? 0),
+      docNo: r.docNo ? String(r.docNo) : ''
+    }));
+    doorLossDocNo.value = String(result.lossDocNo || '');
+    doorLossPending.value = !!result.lossPendingApproval;
+    const pendingGainCount = doorPendingResult.value?.length ?? 0;
+    const pendingLossCount = doorPendingLossResult.value?.length ?? 0;
+    const blockedCount = doorBlockedGainResult.value?.length ?? 0;
+    const pendingTotal = pendingGainCount + pendingLossCount;
     showSuccess(
-      hasPending
-        ? `盘点已提交，已转审批${doorPendingDocNo.value ? `（单号 ${doorPendingDocNo.value}）` : ''}`
-        : '盘点已提交，账面已按实盘调整'
+      pendingTotal
+        ? `盘点已提交，${pendingTotal} 项待审批${doorPendingDocNo.value ? `（单号 ${doorPendingDocNo.value}）` : ''}`
+        : blockedCount
+          ? `盘点已提交，${blockedCount} 项盘盈待核保质期`
+          : '盘点已提交'
     );
     // keepResult=true：否则这里把刚拿到的调账结果清空，商户永远看不到本次改了哪几项
     await loadDevice(false, true);
@@ -730,7 +844,7 @@ async function doSubmitDoor(
             </view>
           </view>
           <text class="op-hint"
-            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。盘亏须选责任方，超阈值转审批；盘盈提交后需平台审批通过才入可售库存。</text
+            >扫柜机码即自动开门，此按钮为手动兜底（带确认）；凭证需拍到柜内商品。盘亏须选责任方，超阈值转审批、阈值内落报损台账；盘盈可录生产/到期日，按小额免审/待审批/待核保质期处理，待核批次核实效期后才可售。</text
           >
 
           <view v-if="hasLossDiff" class="card">
@@ -798,6 +912,55 @@ async function doSubmitDoor(
                 <text class="result-delta is-up">{{ r.delta > 0 ? '+' : '' }}{{ r.delta }}</text>
               </view>
             </view>
+            <!-- 2026-12-31：盘盈三类区分（小额免审已入账 / 待核保质期） -->
+            <view v-if="doorAutoGainResult?.length" class="result-box">
+              <view class="result-head">
+                <text class="result-title">小额免审已入账</text>
+                <text class="result-count">{{ doorAutoGainResult.length }} 项</text>
+              </view>
+              <text class="pending-tip">小额盘盈免审通过，效期可售，已生成可售批次。</text>
+              <view v-for="r in doorAutoGainResult" :key="'ag-' + r.skuId" class="result-row">
+                <text class="result-name">{{ r.skuName || r.skuId }}</text>
+                <text class="result-flow">{{ r.quantityBefore }} → {{ r.countedQuantity }}</text>
+                <text class="result-delta is-up">+{{ r.delta }}</text>
+              </view>
+            </view>
+            <view v-if="doorBlockedGainResult?.length" class="result-box pending-box">
+              <view class="result-head">
+                <text class="result-title">盘盈待核保质期</text>
+                <text class="result-count"
+                  >{{ doorBlockedGainResult.length }} 项{{
+                    doorBlockedGainResult[0]?.docNo ? ` · ${doorBlockedGainResult[0].docNo}` : ''
+                  }}</text
+                >
+              </view>
+              <text class="pending-tip"
+                >盘盈已入账但批次已冻结（未录效期或效期不可售），需运营在后台核实效期放行后才可售。</text
+              >
+              <view v-for="r in doorBlockedGainResult" :key="'bg-' + r.skuId" class="result-row">
+                <text class="result-name">{{ r.skuName || r.skuId }}</text>
+                <text class="result-flow">{{ r.quantityBefore }} → {{ r.countedQuantity }}</text>
+                <text class="result-delta is-up">待核保质期</text>
+              </view>
+            </view>
+            <view v-if="doorPendingLossResult?.length" class="result-box pending-box">
+              <view class="result-head">
+                <text class="result-title">盘亏待审批</text>
+                <text class="result-count"
+                  >{{ doorPendingLossResult.length }} 项{{
+                    doorLossDocNo ? ` · ${doorLossDocNo}` : ''
+                  }}</text
+                >
+              </view>
+              <text class="pending-tip"
+                >盘亏超过审批阈值，库存暂未变动；平台审批通过后落报损台账。</text
+              >
+              <view v-for="r in doorPendingLossResult" :key="'pl-' + r.skuId" class="result-row">
+                <text class="result-name">{{ r.skuName || r.skuId }}</text>
+                <text class="result-flow">{{ r.quantityBefore }} → {{ r.countedQuantity }}</text>
+                <text class="result-delta is-down">{{ r.delta }}</text>
+              </view>
+            </view>
             <!-- E-02：服务端下发的在途盘盈单（刷新/重进页面仍可见，审批通过后自动消失） -->
             <view v-if="persistedPendingGoods.length" class="result-box pending-box">
               <view class="result-head">
@@ -820,7 +983,11 @@ async function doSubmitDoor(
             <view v-if="doorResult?.length" class="result-box">
               <view class="result-head">
                 <text class="result-title">本次已调账</text>
-                <text class="result-count">{{ doorResult.length }} 项</text>
+                <text class="result-count"
+                  >{{ doorResult.length }} 项{{
+                    doorLossDocNo && !doorLossPending ? ` · 报损台账 ${doorLossDocNo}` : ''
+                  }}</text
+                >
               </view>
               <view v-for="r in doorResult" :key="r.skuId" class="result-row">
                 <text class="result-name">{{ r.skuName || r.skuId }}</text>
@@ -861,6 +1028,25 @@ async function doSubmitDoor(
                   >
                     差 {{ (diffMap[g.skuId] ?? 0) > 0 ? '+' : '' }}{{ diffMap[g.skuId] }}
                   </text>
+                </view>
+                <!-- 盘盈行录实物生产/到期日期（未录或效期不可售 → 待核保质期） -->
+                <view v-if="(diffMap[g.skuId] ?? 0) > 0" class="gain-dates">
+                  <picker
+                    mode="date"
+                    :value="gainProductionDates[g.skuId] || todayText"
+                    @change="onGainDateChange(g, 'production', $event)"
+                  >
+                    <text class="date-pill"
+                      >生产 {{ gainProductionDates[g.skuId] || '选填' }}</text
+                    >
+                  </picker>
+                  <picker
+                    mode="date"
+                    :value="gainExpiryDates[g.skuId] || todayText"
+                    @change="onGainDateChange(g, 'expiry', $event)"
+                  >
+                    <text class="date-pill">到期 {{ gainExpiryDates[g.skuId] || '选填' }}</text>
+                  </picker>
                 </view>
               </view>
               <view class="stepper">
@@ -1286,5 +1472,18 @@ async function doSubmitDoor(
   min-width: 88rpx;
   min-height: 88rpx;
   line-height: 88rpx;
+}
+.gain-dates {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 8rpx;
+  flex-wrap: wrap;
+}
+.date-pill {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  border: 1rpx solid var(--surface-muted);
+  border-radius: 999rpx;
+  padding: 4rpx 14rpx;
 }
 </style>

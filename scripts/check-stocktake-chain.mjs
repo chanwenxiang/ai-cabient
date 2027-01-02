@@ -25,9 +25,8 @@
  * C 前端入口
  *   - device-stocktake.vue 必须调用 openStocktakeDoor / submitDoorStocktake；
  *   - 首页快捷入口（home.vue）留「柜机盘点」——不带 deviceId，到盘点页再扫码选柜；
- *   - 柜机详情（device-detail.vue）**不得**提供盘点入口：开门柜盘点要求「人在柜边」，
- *     入口统一留在首页（扫码选柜）/盘点页扫码；详情页再放入口等于多一条远程开门路径
- *     （2026-10-28 起按柜型隐藏，弹簧柜退场后彻底移除）。
+ *   - 柜机详情（device-detail.vue）提供「去盘点」入口但必须**带当前 deviceId** 跳盘点页；
+ *     详情页不得直接调用 openStocktakeDoor（开门仍必须到柜边由盘点页发起，扫码/开门/凭证留痕不变）。
  *
  * 永远 fail-closed：锚点找不到一律 FAIL。
  *   node scripts/check-stocktake-chain.mjs
@@ -151,11 +150,25 @@ const homeNav = src.home.match(/goDeviceStocktake\(\)\s*\{[\s\S]{0,300}?\}/);
 if (!homeNav || !homeNav[0].includes('/pages/device-stocktake/device-stocktake')) {
   fail('home.vue 的 goDeviceStocktake 未跳盘点页');
 }
-// 盘点入口二（2026-11-04 退场）：柜机详情**不得**提供盘点入口——开门柜要求人在柜边，
-// 入口只在首页扫码选柜；详情页入口等于可远程点开的开门路径。
-if (src.deviceDetail.includes('goDeviceStocktake')) {
-  fail('device-detail.vue 又出现 goDeviceStocktake——详情页不应提供盘点开门入口（入口在首页扫码）');
+// 盘点入口二（2026-12-31 盘点闭环补充）：柜机详情提供「去盘点」但必须带当前柜机 id，
+// 且详情页不得直接调用 openStocktakeDoor（开门必须到柜边由盘点页发起）。
+function deviceDetailEntryErrors(detailSrc) {
+  const errs = [];
+  const nav = detailSrc.match(/function goDeviceStocktake\(\)\s*\{[\s\S]{0,400}?\}/);
+  if (!nav) {
+    errs.push('device-detail.vue 缺 goDeviceStocktake——柜机详情「去盘点」入口缺失');
+  } else if (
+    !nav[0].includes('/pages/device-stocktake/device-stocktake?deviceId=') ||
+    !nav[0].includes('encodeURIComponent(deviceId.value)')
+  ) {
+    errs.push('device-detail.vue 的 goDeviceStocktake 未带当前柜机 deviceId（须 ?deviceId=encodeURIComponent(deviceId.value)）');
+  }
+  if (detailSrc.includes('openStocktakeDoor')) {
+    errs.push('device-detail.vue 直接调用 openStocktakeDoor——详情页不得提供远程开门，开门只在盘点页到柜边发起');
+  }
+  return errs;
 }
+for (const msg of deviceDetailEntryErrors(src.deviceDetail)) fail(msg);
 
 // ── D 货道面已退场（防回潮）：契约里不得再出现任何 slots 端点 ─────────────
 // 2026-11-04 批 3b：ops 4 端点 + merchant 3 端点（GET|PUT /slots、POST /slots/stocktake）全删，
@@ -254,6 +267,27 @@ if (process.argv.includes('--selftest')) {
       want: 0,
       why: '只有 findById→save（更新）⇒ 放行',
       got: slotInvariantErrors(cleanSources, {}, guard).length
+    },
+    {
+      want: 0,
+      why: '柜机详情「去盘点」带当前 deviceId 且不直接开门 ⇒ 放行',
+      got: deviceDetailEntryErrors(
+        "function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); }"
+      ).length
+    },
+    {
+      want: 1,
+      why: '柜机详情「去盘点」不带当前 deviceId ⇒ 必须红',
+      got: deviceDetailEntryErrors(
+        "function goDeviceStocktake() { uni.navigateTo({ url: '/pages/device-stocktake/device-stocktake' }); }"
+      ).length
+    },
+    {
+      want: 1,
+      why: '柜机详情直接调 openStocktakeDoor ⇒ 必须红',
+      got: deviceDetailEntryErrors(
+        "function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); merchantApi.openStocktakeDoor(deviceId.value); }"
+      ).length
     },
     {
       want: 1,

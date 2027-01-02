@@ -6592,6 +6592,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/warehouse/stocktakes/{stocktakeId}/surplus-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addSurplusLine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/warehouse/stocktakes/{stocktakeId}/evidence": {
         parameters: {
             query?: never;
@@ -12842,6 +12858,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/warehouse/stocktakes/{stocktakeId}/bins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["surplusBins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/wallet": {
         parameters: {
             query?: never;
@@ -16399,6 +16431,8 @@ export interface components {
             capacity?: number;
             /** Format: int32 */
             lowThreshold?: number;
+            reason?: string;
+            responsibleParty?: string;
         };
         UpdateDeviceSkuPriceRequest: {
             /** Format: int32 */
@@ -19980,6 +20014,7 @@ export interface components {
             warehouseId?: string;
             /** Format: int64 */
             binId?: number;
+            expiryPendingVerify?: boolean;
         };
         VerifyGainExpiryRequest: {
             /** Format: date */
@@ -21301,6 +21336,16 @@ export interface components {
             message?: string;
             data?: components["schemas"]["MerchantDoorStocktakeResult"];
         };
+        GainLineResult: {
+            skuId?: string;
+            /** Format: int32 */
+            quantityBefore?: number;
+            /** Format: int32 */
+            countedQuantity?: number;
+            /** Format: int32 */
+            delta?: number;
+            docNo?: string;
+        };
         LineResult: {
             skuId?: string;
             /** Format: int32 */
@@ -21316,6 +21361,11 @@ export interface components {
             lines?: components["schemas"]["LineResult"][];
             pendingApprovalDocNo?: string;
             pendingGainLines?: components["schemas"]["PendingGainLine"][];
+            autoApprovedGainLines?: components["schemas"]["GainLineResult"][];
+            blockedExpiryGainLines?: components["schemas"]["GainLineResult"][];
+            lossDocNo?: string;
+            lossPendingApproval?: boolean;
+            pendingLossLines?: components["schemas"]["PendingLossLine"][];
         };
         PendingGainLine: {
             skuId?: string;
@@ -21325,6 +21375,16 @@ export interface components {
             countedQuantity?: number;
             /** Format: int32 */
             delta?: number;
+        };
+        PendingLossLine: {
+            skuId?: string;
+            /** Format: int32 */
+            quantityBefore?: number;
+            /** Format: int32 */
+            countedQuantity?: number;
+            /** Format: int32 */
+            delta?: number;
+            docNo?: string;
         };
         PointsRedeemRequest: {
             /** Format: int64 */
@@ -44360,6 +44420,40 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    addSurplusLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stocktakeId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SurplusLineRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseStocktakeLineDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     listEvidence: {
         parameters: {
             query?: never;
@@ -57120,6 +57214,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    surplusBins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stocktakeId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListWarehouseBinDto"];
+                };
             };
             400: components["responses"]["ApiError400"];
             401: components["responses"]["ApiError401"];

@@ -45,8 +45,16 @@
               v-if="canWarehouseEdit && tab === 'stocktakes'"
               type="primary"
               data-testid="create-stocktake"
-              @click="openStocktakeCreate"
+              @click="openStocktakeCreate()"
               >新建盘点</el-button
+            >
+            <el-button
+              v-if="canWarehouseEdit && tab === 'inventory' && filterWarehouseId"
+              type="primary"
+              plain
+              data-testid="stocktake-current-warehouse"
+              @click="openStocktakeCreate(filterWarehouseId)"
+              >盘点当前仓</el-button
             >
             <el-button
               v-if="canWarehouseEdit && tab === 'bins'"
@@ -696,8 +704,90 @@
         @save-stocktake-lines="saveStocktakeLines"
         @complete-stocktake="completeStocktakeAction"
         @cancel-stocktake="cancelStocktakeAction"
+        @open-surplus-line="openSurplusLineDialog(stocktakeDetail.warehouseId)"
         @adjust-stocktake="adjustStocktakeAction"
       />
+
+      <!-- 盘盈加行：账外实物（空仓建单后入口）；数量/日期按整数与自然日校验，服务端再兜底 -->
+      <el-dialog
+        v-model="surplusDialogVisible"
+        title="添加盘盈行（账外实物）"
+        width="520px"
+        destroy-on-close
+      >
+        <el-form label-width="100px">
+          <el-form-item label="商品" required>
+            <el-select v-model="surplusForm.skuId" filterable placeholder="选择商品" style="width: 100%">
+              <el-option
+                v-for="sku in skus"
+                :key="sku.skuId"
+                :label="`${sku.skuName || sku.skuId} (${sku.skuId})`"
+                :value="sku.skuId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="批次号" required>
+            <el-input v-model="surplusForm.batchNo" maxlength="64" placeholder="实物批次号" />
+          </el-form-item>
+          <el-form-item label="货位" required>
+            <el-select
+              v-model="surplusForm.binId"
+              :loading="surplusBinsLoading"
+              placeholder="选择该仓启用货位"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="b in surplusBins"
+                :key="b.binId"
+                :label="`${b.binCode || b.binId}${b.binName ? ` · ${b.binName}` : ''}`"
+                :value="b.binId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="实盘数量" required>
+            <el-input-number v-model="surplusForm.countedQty" :min="1" :precision="0" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="生产日期">
+            <el-date-picker
+              v-model="surplusForm.productionDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="可选"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="到期日期" required>
+            <el-date-picker
+              v-model="surplusForm.expiryDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="不得早于今日"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item
+            v-if="!(stocktakeDetail.mode === 'BLIND' && ['DRAFT', 'IN_PROGRESS'].includes(String(stocktakeDetail.status || '')))"
+            label="差异原因"
+            required
+          >
+            <el-select v-model="surplusForm.diffReason" placeholder="盘盈类原因" style="width: 100%">
+              <el-option
+                v-for="o in STOCKTAKE_GAIN_REASONS"
+                :key="o.value"
+                :label="o.label"
+                :value="o.value"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="备注">
+            <el-input v-model="surplusForm.notes" maxlength="200" placeholder="可选" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="surplusDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="saveSurplusLine">添加</el-button>
+        </template>
+      </el-dialog>
 
       <WarehouseBinDialogs
         v-model:bin-dialog="binDialog"
@@ -912,6 +1002,12 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const canWarehouseEdit = computed(() => auth.hasPerm('ops:warehouse:edit'));
+const STOCKTAKE_GAIN_REASONS = [
+  { value: 'MISENTRY_GAIN', label: '错记（少记）' },
+  { value: 'UNRECORDED_RETURN', label: '退货未登记' },
+  { value: 'SKU_MIXUP', label: '串货' },
+  { value: 'OTHER', label: '其他' }
+];
 const canWarehouseList = computed(() => auth.hasPerm('ops:warehouse:list'));
 const canProcurementEdit = computed(() => auth.hasPerm('ops:procurement:edit'));
 const canProcurementList = computed(() => auth.hasPerm('ops:procurement:list'));
@@ -1689,12 +1785,18 @@ const {
 /** 仓库主列表行操作（CrudTable rowActions）：perm 与原 canEdit（warehouses tab）等价 */
 function warehouseRowActions(_row: Row): CrudRowAction[] {
   return [
+    { key: 'stocktake', label: '盘点', icon: EditPen, type: 'primary', perm: 'ops:warehouse:edit' },
     { key: 'edit', label: '编辑', icon: EditPen, type: 'primary', perm: 'ops:warehouse:edit' }
   ];
 }
 
 function onWarehouseAction({ key, row }: { key: string; row: Row }) {
   if (key === 'edit') openWarehouse(row);
+  if (key === 'stocktake') {
+    // 一键盘点带当前仓：直接打开建单弹窗并预选该仓
+    tab.value = 'stocktakes';
+    void openStocktakeCreate(String(row.warehouseId || ''));
+  }
 }
 
 function outboundSecondaryActions(row: Row): TableAction[] {
@@ -1865,7 +1967,13 @@ const {
   saveStocktakeLines,
   completeStocktakeAction,
   adjustStocktakeAction,
-  cancelStocktakeAction
+  cancelStocktakeAction,
+  surplusDialogVisible,
+  surplusBins,
+  surplusBinsLoading,
+  surplusForm,
+  openSurplusLineDialog,
+  saveSurplusLine
 } = useWarehouseStocktakes({
   saving,
   loadedTabs,

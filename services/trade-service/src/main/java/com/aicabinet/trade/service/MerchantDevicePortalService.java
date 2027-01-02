@@ -297,9 +297,11 @@ public class MerchantDevicePortalService {
             }
         }
         String refId = com.aicabinet.trade.util.BizIds.nextNumeric();
-        List<MerchantDoorStocktakeResult.LineResult> results = new java.util.ArrayList<>(request.lines().size());
-        List<InventoryAdjustmentService.GainLine> gainLines = new java.util.ArrayList<>();
-        List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines = new java.util.ArrayList<>();
+        // 先全量计算账面/差值（不落任何库存写），再按责任方/盘亏治理/盘盈分级统一分流，
+        // 避免边算边写导致校验失败时已调账行无法回滚到「未发生」语义（事务仍整体回滚，但入口 fail-closed 更早）。
+        record PlannedLine(MerchantDoorStocktakeRequest.StocktakeLine line, int beforeQty,
+                           int delta, boolean skuHasLots) {}
+        List<PlannedLine> plans = new java.util.ArrayList<>(request.lines().size());
         for (MerchantDoorStocktakeRequest.StocktakeLine line : request.lines()) {
             // 2026-12-23 审查：批次判据必须贴「柜+SKU」——有批次账本的柜里仍可能存在
             // 尚未建批次的裸库存 SKU（历史行），按设备级 lotLedger 读 sellable 会把它误判为 0，
@@ -313,48 +315,129 @@ public class MerchantDevicePortalService {
             } else {
                 beforeQty = before.getOrDefault(line.skuId(), 0);
             }
-            int delta = line.countedQuantity() - beforeQty;
-            if (delta > 0) {
-                // 2026-12-23 混合模式：盘盈不即时加可售库存，统一进入调整单待审批
+            plans.add(new PlannedLine(line, beforeQty, line.countedQuantity() - beforeQty, skuHasLots));
+        }
+        boolean hasLoss = plans.stream().anyMatch(p -> p.delta() < 0);
+        // 盘亏治理 fail-closed：有盘亏行必须显式责任方（可填待认定），不再允许空值静默落库。
+        if (hasLoss && responsibleParty == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "存在盘亏行，必须选择责任方（可填待认定）");
+        }
+        List<MerchantDoorStocktakeResult.LineResult> results = new java.util.ArrayList<>(request.lines().size());
+        List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines = new java.util.ArrayList<>();
+        List<MerchantDoorStocktakeResult.GainLineResult> autoApprovedGainLines = new java.util.ArrayList<>();
+        List<MerchantDoorStocktakeResult.GainLineResult> blockedExpiryGainLines = new java.util.ArrayList<>();
+        List<MerchantDoorStocktakeResult.PendingLossLine> pendingLossLines = new java.util.ArrayList<>();
+        List<InventoryAdjustmentService.GainLine> gainLines = new java.util.ArrayList<>();
+        List<PlannedLine> gainPlans = new java.util.ArrayList<>();
+        List<InventoryAdjustmentService.LossLine> lossLines = new java.util.ArrayList<>();
+        List<PlannedLine> lossPlans = new java.util.ArrayList<>();
+        for (PlannedLine p : plans) {
+            MerchantDoorStocktakeRequest.StocktakeLine line = p.line();
+            if (p.delta() > 0) {
+                // 2026-12-23 混合模式：盘盈不即时加可售库存，统一进入调整单（小额免审/审批/待核效期由后端判定）
                 gainLines.add(new InventoryAdjustmentService.GainLine(
-                        line.skuId(), line.countedQuantity(), line.expectedQuantity(), line.productionDate(), line.expiryDate()));
-                pendingGainLines.add(new MerchantDoorStocktakeResult.PendingGainLine(
-                        line.skuId(), beforeQty, line.countedQuantity(), delta));
+                        line.skuId(), line.countedQuantity(), line.expectedQuantity(),
+                        line.productionDate(), line.expiryDate()));
+                gainPlans.add(p);
+                continue;
+            }
+            if (p.delta() < 0) {
+                // 2026-12-31 盘亏治理：统一走 InventoryAdjustmentService.requestLoss——
+                // 责任方必填、按阈值即时落报损台账或转审批，不再直接 stocktakeAdjust 绕过台账/审批。
+                lossLines.add(new InventoryAdjustmentService.LossLine(
+                        line.skuId(), line.countedQuantity(), p.beforeQty(), null));
+                lossPlans.add(p);
                 continue;
             }
             inventoryLotService.stocktakeAdjust(deviceId, line.skuId(), line.countedQuantity(), userId, refId,
                     line.expectedQuantity());
             // 覆盖式调账成功后该 SKU 可售/汇总恒等于实盘数；有批次时再读一次批次合计以回显真实值
-            int afterQty = skuHasLots
+            int afterQty = p.skuHasLots()
                     ? inventoryLotService.sellableQuantity(deviceId, line.skuId())
                     : line.countedQuantity();
-            results.add(new MerchantDoorStocktakeResult.LineResult(line.skuId(), beforeQty, afterQty,
-                    afterQty - beforeQty));
+            results.add(new MerchantDoorStocktakeResult.LineResult(line.skuId(), p.beforeQty(), afterQty,
+                    afterQty - p.beforeQty()));
+        }
+        String lossDocNo = null;
+        boolean lossPendingApproval = false;
+        if (!lossLines.isEmpty()) {
+            var lossResult = inventoryAdjustmentService.requestLoss(
+                    deviceId, InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE, userId,
+                    "开门柜盘点盘亏（ref=" + refId + "）", request.photoEvidenceUrl(), refId,
+                    responsibleParty, com.aicabinet.common.constants.WriteOffReasonCategory.SHRINKAGE,
+                    null, null, "OTHER", lossLines);
+            lossDocNo = lossResult == null ? null : lossResult.docNo();
+            lossPendingApproval = lossResult != null && lossResult.pendingApproval();
+            for (PlannedLine p : lossPlans) {
+                MerchantDoorStocktakeRequest.StocktakeLine line = p.line();
+                if (lossPendingApproval) {
+                    pendingLossLines.add(new MerchantDoorStocktakeResult.PendingLossLine(
+                            line.skuId(), p.beforeQty(), line.countedQuantity(), p.delta(), lossDocNo));
+                } else {
+                    results.add(new MerchantDoorStocktakeResult.LineResult(
+                            line.skuId(), p.beforeQty(), line.countedQuantity(), p.delta()));
+                }
+            }
         }
         String pendingDocNo = null;
         if (!gainLines.isEmpty()) {
             var gainResult = inventoryAdjustmentService.requestGains(
                     deviceId, InventoryAdjustmentService.SOURCE_MERCHANT_STOCKTAKE, userId,
                     "开门柜盘点盘盈（ref=" + refId + "）", request.photoEvidenceUrl(), refId, gainLines);
-            pendingDocNo = gainResult == null ? null : gainResult.docNo();
+            boolean autoApproved = gainResult != null && gainResult.autoApproved();
+            java.util.Map<String, InventoryAdjustmentDto> gainBySku = new java.util.HashMap<>();
+            if (gainResult != null && gainResult.lines() != null) {
+                for (InventoryAdjustmentDto dto : gainResult.lines()) {
+                    if (dto != null && dto.skuId() != null) gainBySku.put(dto.skuId(), dto);
+                }
+            }
+            for (PlannedLine p : gainPlans) {
+                MerchantDoorStocktakeRequest.StocktakeLine line = p.line();
+                if (autoApproved) {
+                    InventoryAdjustmentDto dto = gainBySku.get(line.skuId());
+                    var row = new MerchantDoorStocktakeResult.GainLineResult(
+                            line.skuId(), p.beforeQty(), line.countedQuantity(), p.delta(),
+                            gainResult.docNo());
+                    if (dto != null && dto.expiryPendingVerify()) {
+                        blockedExpiryGainLines.add(row);
+                    } else {
+                        autoApprovedGainLines.add(row);
+                    }
+                } else {
+                    pendingGainLines.add(new MerchantDoorStocktakeResult.PendingGainLine(
+                            line.skuId(), p.beforeQty(), line.countedQuantity(), p.delta()));
+                }
+            }
+            if (!autoApproved) {
+                pendingDocNo = gainResult == null ? null : gainResult.docNo();
+            }
         }
         try {
             opsEventRepository.insert(newStocktakeEvent(deviceId, refId, results, pendingGainLines,
-                    request.photoEvidenceUrl(), request.latitude(), request.longitude(),
+                    autoApprovedGainLines, blockedExpiryGainLines, pendingLossLines, lossDocNo,
+                    lossPendingApproval, request.photoEvidenceUrl(), request.latitude(), request.longitude(),
                     clientRequestNo.isEmpty() ? null : clientRequestNo, userId, payloadFingerprint,
                     responsibleParty));
         } catch (org.springframework.dao.DuplicateKeyException e) {
             // 并发同键（异柜/异人/同意图双提）越过预检后由 V652 唯一索引兜底：
-            // 整单事务回滚（含已调账行与盘盈单），转 409 明确拒绝，不以 500 冒充系统错误。
+            // 整单事务回滚（含已调账行与盘盈/盘亏单），转 409 明确拒绝，不以 500 冒充系统错误。
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该盘点提交已处理或 clientRequestNo 已被占用，请刷新台账核对后再提交");
         }
         auditService.appendLog(userId, "MERCHANT_DEVICE_STOCKTAKE", "DEVICE", deviceId,
                 "ref=" + refId + "；即时调账行数=" + results.size()
                         + "；待审批盘盈行数=" + pendingGainLines.size()
-                        + (pendingDocNo != null ? "；调整单=" + pendingDocNo : "")
+                        + "；小额免审盘盈行数=" + autoApprovedGainLines.size()
+                        + "；待核保质期盘盈行数=" + blockedExpiryGainLines.size()
+                        + "；待审批盘亏行数=" + pendingLossLines.size()
+                        + (pendingDocNo != null ? "；盘盈调整单=" + pendingDocNo : "")
+                        + (lossDocNo != null ? "；盘亏调整单=" + lossDocNo
+                                + (lossPendingApproval ? "（待审批）" : "（已落报损台账）") : "")
                         + (responsibleParty != null ? "；盘亏责任方=" + responsibleParty : ""));
-        return new MerchantDoorStocktakeResult(deviceId, refId, results, pendingDocNo, pendingGainLines);
+        return new MerchantDoorStocktakeResult(deviceId, refId, results, pendingDocNo, pendingGainLines,
+                autoApprovedGainLines, blockedExpiryGainLines, lossDocNo, lossPendingApproval,
+                pendingLossLines);
     }
 
     /**
@@ -465,6 +548,10 @@ public class MerchantDevicePortalService {
     private com.aicabinet.trade.domain.DeviceOpsEvent newStocktakeEvent(
             String deviceId, String refId, List<MerchantDoorStocktakeResult.LineResult> results,
             List<MerchantDoorStocktakeResult.PendingGainLine> pendingGainLines,
+            List<MerchantDoorStocktakeResult.GainLineResult> autoApprovedGainLines,
+            List<MerchantDoorStocktakeResult.GainLineResult> blockedExpiryGainLines,
+            List<MerchantDoorStocktakeResult.PendingLossLine> pendingLossLines,
+            String lossDocNo, boolean lossPendingApproval,
             String evidenceUrl, Double latitude, Double longitude,
             String clientRequestNo, Long operatorId, String payloadFingerprint,
             String responsibleParty) {
@@ -479,7 +566,22 @@ public class MerchantDevicePortalService {
                 .map(r -> "%s %d→%d（盘盈+%d 待审批）".formatted(r.skuId(), r.quantityBefore(),
                         r.countedQuantity(), r.delta()))
                 .collect(java.util.stream.Collectors.joining("；"));
-        String diffs = java.util.stream.Stream.of(appliedDiffs, pendingDiffs)
+        String autoDiffs = autoApprovedGainLines == null ? "" : autoApprovedGainLines.stream()
+                .map(r -> "%s %d→%d（盘盈+%d 小额免审）".formatted(r.skuId(), r.quantityBefore(),
+                        r.countedQuantity(), r.delta()))
+                .collect(java.util.stream.Collectors.joining("；"));
+        String blockedDiffs = blockedExpiryGainLines == null ? "" : blockedExpiryGainLines.stream()
+                .map(r -> "%s %d→%d（盘盈+%d 待核保质期）".formatted(r.skuId(), r.quantityBefore(),
+                        r.countedQuantity(), r.delta()))
+                .collect(java.util.stream.Collectors.joining("；"));
+        String pendingLossDiffs = pendingLossLines == null ? "" : pendingLossLines.stream()
+                .map(r -> "%s %d→%d（盘亏%d 待审批）".formatted(r.skuId(), r.quantityBefore(),
+                        r.countedQuantity(), Math.abs(r.delta())))
+                .collect(java.util.stream.Collectors.joining("；"));
+        String lossNote = lossDocNo == null ? "" : "；盘亏调整单=" + lossDocNo
+                + (lossPendingApproval ? "（待审批）" : "（已落报损台账）");
+        String diffs = java.util.stream.Stream.of(appliedDiffs, pendingDiffs, autoDiffs, blockedDiffs,
+                        pendingLossDiffs)
                 .filter(s -> s != null && !s.isBlank())
                 .collect(java.util.stream.Collectors.joining("；"));
         com.aicabinet.trade.domain.DeviceOpsEvent e = new com.aicabinet.trade.domain.DeviceOpsEvent();
@@ -490,6 +592,7 @@ public class MerchantDevicePortalService {
         // MA-516：凭证 URL 必须落进事件 detail —— 上传配额按「是否已被某次盘点引用」计，
         // 没有引用记录就分不清「历史凭证」与「只传不提交的孤儿」。
         e.setDetail(diffs
+                + lossNote
                 + (responsibleParty != null ? "；盘亏责任方=" + responsibleParty : "")
                 + (evidenceUrl != null && !evidenceUrl.isBlank()
                         ? "；凭证=有（" + evidenceUrl.trim() + "）"

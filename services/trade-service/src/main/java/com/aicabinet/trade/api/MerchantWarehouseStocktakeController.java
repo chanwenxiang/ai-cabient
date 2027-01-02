@@ -7,6 +7,7 @@ import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.StocktakeDto;
 import com.aicabinet.common.dto.StocktakeLineDto;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
+import com.aicabinet.common.dto.WarehouseBinDto;
 import com.aicabinet.common.dto.WarehouseDto;
 import com.aicabinet.trade.auth.AuthInterceptor;
 import com.aicabinet.trade.auth.RequiresPermissions;
@@ -117,6 +118,32 @@ public class MerchantWarehouseStocktakeController {
         auditService.appendLog(userId, "MERCHANT_STOCKTAKE_UPDATE_LINE", "WAREHOUSE_STOCKTAKE",
                 String.valueOf(stocktakeId), "lineId=" + lineId);
         return ApiResponse.ok(dto);
+    }
+
+    /** 盘盈加行：账外实物补录（空仓建单后入口）；货位可选范围限本人分仓启用货位。 */
+    @RequiresPermissions("merchant:replenishment:view")
+    @GetMapping("/{stocktakeId}/bins")
+    public ApiResponse<java.util.List<WarehouseBinDto>> surplusBins(
+            HttpServletRequest request, @PathVariable Long stocktakeId) {
+        Long userId = userId(request);
+        portalGuard.requireAccess(userId);
+        return ApiResponse.ok(stocktakeService.listActiveBins(userId, stocktakeId));
+    }
+
+    @RequiresPermissions("merchant:replenishment:request")
+    @PostMapping("/{stocktakeId}/surplus-lines")
+    public ApiResponse<StocktakeLineDto> addSurplusLine(
+            HttpServletRequest request,
+            @PathVariable Long stocktakeId,
+            @RequestBody WarehouseStocktakeService.SurplusLineRequest body) {
+        Long userId = userId(request);
+        portalGuard.requireAccess(userId);
+        stocktakeService.requireManagedWarehouseId(userId, stocktakeId);
+        StocktakeLineDto added = stocktakeService.addSurplusLine(userId, stocktakeId, body);
+        auditService.appendLog(userId, "MERCHANT_STOCKTAKE_SURPLUS_LINE_ADD", "WAREHOUSE_STOCKTAKE",
+                String.valueOf(stocktakeId),
+                "行=" + (added == null ? "无返回" : added.lineId()));
+        return ApiResponse.ok(added);
     }
 
     @RequiresPermissions("merchant:replenishment:request")

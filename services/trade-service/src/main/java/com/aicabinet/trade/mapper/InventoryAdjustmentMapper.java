@@ -162,6 +162,13 @@ public interface InventoryAdjustmentMapper extends BaseTradeMapper<InventoryAdju
      * 条件终态写入（2026-12-23）：仅当行仍为 PENDING 才更新，避免并发/重复审批重复入账。
      * @return 更新行数；0=已被他人处理或状态不符
      */
+    /** V690 盘盈待核效期标记落库（仅写标记列，不触碰数量/状态/金额）。 */
+    default int markExpiryPendingVerify(Long adjustmentId, boolean pending) {
+        return update(null, Wrappers.<InventoryAdjustment>lambdaUpdate()
+                .eq(InventoryAdjustment::getAdjustmentId, adjustmentId)
+                .set(InventoryAdjustment::getExpiryPendingVerify, pending));
+    }
+
     default int markReviewed(Long adjustmentId, String status, Long approverId, String approvalRemark,
                              String batchNo, Instant finishedAt) {
         return update(null, Wrappers.<InventoryAdjustment>lambdaUpdate()

@@ -148,7 +148,9 @@
             />
           </view>
 
-          <text class="field-hint">按库存批次逐批盘点；有货批次才会生成盘点行。</text>
+          <text class="field-hint"
+            >按库存批次逐批盘点；空仓也可先建单，再在详情里点「添加盘盈行」录入账外实物（不再要求先采购入库）。</text
+          >
         </view>
       </template>
 
@@ -193,7 +195,7 @@
               v-if="detail.status === 'COMPLETED' && (detail.diffLineCount ?? 0) > 0"
               class="hint"
             >
-              该单已完成，商户端不能再过账；差异落库存请联系运营在后台「完成并过账」
+              该单已提交待复核，商户端不能过账；差异落库存须由运营在后台「复盘调整」过账
             </text>
           </view>
 
@@ -206,6 +208,20 @@
                   · 未录入 {{ unenteredCount }} 行</template
                 ></text
               >
+            </view>
+            <view
+              v-if="canRequest && (detail.status === 'DRAFT' || detail.status === 'IN_PROGRESS')"
+              class="st-tools"
+              style="margin: 8rpx 0 12rpx"
+            >
+              <app-button
+                variant="outline"
+                size="sm"
+                shape="pill"
+                :block="false"
+                label="添加盘盈行"
+                @click="openSurplusForm"
+              />
             </view>
             <!-- B9：一键一致/只看差异仅明盘；盲盘给「只看未录入」，绝不泄露账面方向 -->
             <view
@@ -231,7 +247,12 @@
                 @click="diffOnly = !diffOnly"
               />
             </view>
-            <empty-state v-if="!editRows.length" compact title="该仓暂无有货批次，无需盘点" />
+            <empty-state
+              v-if="!editRows.length"
+              compact
+              title="该仓暂无账面批次"
+              hint="现场有账外实物请点「添加盘盈行」录入；无实物可取消本单"
+            />
             <empty-state
               v-else-if="diffOnly && !visibleEditRows.length"
               compact
@@ -297,6 +318,111 @@
             </view>
           </view>
 
+          <!-- 盘盈加行（账外实物）：空仓建单后唯一入口，不再提示先采购入库 -->
+          <view v-if="surplusOpen" class="card">
+            <view class="list-head">
+              <text class="section">添加盘盈行</text>
+              <text class="list-stat">账外实物</text>
+            </view>
+            <view class="field">
+              <text class="field-label">商品</text>
+              <picker
+                :range="surplusSkuOptions"
+                range-key="label"
+                :value="surplusSkuIndex"
+                @change="onSurplusSkuPick"
+              >
+                <view class="line-reason">{{
+                  surplusForm.skuLabel || '选择商品（仅可采购在售商品）'
+                }}</view>
+              </picker>
+            </view>
+            <view class="field">
+              <text class="field-label">批次号</text>
+              <input
+                v-model="surplusForm.batchNo"
+                class="input"
+                placeholder="实物批次号（必填）"
+                maxlength="64"
+              />
+            </view>
+            <view class="field">
+              <text class="field-label">货位</text>
+              <picker
+                :range="surplusBinOptions"
+                range-key="label"
+                :value="surplusBinIndex"
+                @change="onSurplusBinPick"
+              >
+                <view class="line-reason">{{
+                  surplusForm.binLabel || (surplusBins.length ? '选择货位（必填）' : '该仓暂无启用货位，请联系运营维护')
+                }}</view>
+              </picker>
+            </view>
+            <view class="field">
+              <text class="field-label">实盘数量</text>
+              <input
+                v-model="surplusForm.countedQty"
+                class="input"
+                type="number"
+                placeholder="账外实物数量（必填）"
+              />
+            </view>
+            <view class="field">
+              <text class="field-label">生产日期（选填）</text>
+              <picker
+                mode="date"
+                :value="surplusForm.productionDate || todayText"
+                @change="onSurplusDatePick('production', $event)"
+              >
+                <view class="line-reason">{{
+                  surplusForm.productionDate || '选择生产日期'
+                }}</view>
+              </picker>
+            </view>
+            <view class="field">
+              <text class="field-label">到期日期（必填）</text>
+              <picker
+                mode="date"
+                :value="surplusForm.expiryDate || todayText"
+                @change="onSurplusDatePick('expiry', $event)"
+              >
+                <view class="line-reason">{{ surplusForm.expiryDate || '选择到期日期' }}</view>
+              </picker>
+            </view>
+            <view v-if="!isBlindActive" class="field">
+              <text class="field-label">盘盈原因</text>
+              <picker
+                :range="surplusReasonOptions"
+                range-key="label"
+                :value="surplusReasonIndex"
+                @change="onSurplusReasonPick"
+              >
+                <view class="line-reason">{{ surplusForm.reasonLabel || '选择盘盈类原因（必填）' }}</view>
+              </picker>
+            </view>
+            <view class="field">
+              <text class="field-label">备注（选填）</text>
+              <input v-model="surplusForm.notes" class="input" maxlength="80" placeholder="如：货架后发现" />
+            </view>
+            <view style="display: flex; gap: var(--gap-sm); margin-top: 12rpx">
+              <app-button
+                variant="outline"
+                size="sm"
+                :block="false"
+                label="取消"
+                @click="surplusOpen = false"
+              />
+              <app-button
+                size="sm"
+                :block="false"
+                :loading="surplusSubmitting"
+                label="确认添加"
+                @click="submitSurplusLine"
+              />
+            </view>
+          </view>
+
           <!-- ③ 凭证：空格子提示还差几张，点图可放大核对 -->
           <view class="card">
             <view class="list-head">
@@ -343,7 +469,7 @@
       </template>
     </view>
 
-    <!-- 吸底操作：列表=发起盘点，建单=创建，详情=仅完成/完成并过账 -->
+    <!-- 吸底操作：列表=发起盘点，建单=创建，详情=提交待后台复盘过账 -->
     <view v-if="showDock" class="dock">
       <template v-if="mode === 'list'">
         <view class="dock-stat"
@@ -386,7 +512,7 @@ import { showError, showSuccess, showLongError } from '@/utils/notify';
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app';
 import { hasPerm, merchantApi, isMerchantLoggedIn } from '@/utils/merchant-api';
 import { useMerchantMe, seedMerchantMeDisplayCache } from '@/composables/useMerchantMe';
-import { formatDateTimeMinute } from '@aicabinet/shared-uni/format';
+import { formatDateTimeMinute, shanghaiDateKey } from '@aicabinet/shared-uni/format';
 import EmptyState from '@aicabinet/shared-uni/components/empty-state.vue';
 import { assertLocalImageSize } from '@aicabinet/shared-uni/upload-limits';
 import {
@@ -472,6 +598,44 @@ const uploadingPhoto = ref(false);
 const createMode = ref('OPEN');
 const createNotes = ref('');
 const creating = ref(false);
+
+// ── 盘盈加行（账外实物） ──
+type SurplusSkuOption = { skuId: string; skuName?: string; label: string };
+type SurplusBinOption = { binId: number; binCode?: string; binName?: string; label: string };
+const surplusOpen = ref(false);
+const surplusSubmitting = ref(false);
+const surplusSkuOptions = ref<SurplusSkuOption[]>([]);
+const surplusBinOptions = ref<SurplusBinOption[]>([]);
+const surplusBins = ref<Array<{ binId: number; binCode?: string; binName?: string }>>([]);
+const surplusForm = ref({
+  skuId: '',
+  skuLabel: '',
+  batchNo: '',
+  binId: 0,
+  binLabel: '',
+  countedQty: '',
+  productionDate: '',
+  expiryDate: '',
+  diffReason: '',
+  reasonLabel: '',
+  notes: ''
+});
+const surplusSkuIndex = computed(() =>
+  Math.max(0, surplusSkuOptions.value.findIndex((x) => x.skuId === surplusForm.value.skuId))
+);
+const surplusBinIndex = computed(() =>
+  Math.max(0, surplusBinOptions.value.findIndex((x) => x.binId === surplusForm.value.binId))
+);
+const surplusReasonOptions = computed(() =>
+  diffReasonOptionsFor(1).filter((o) => !!o.value)
+);
+const surplusReasonIndex = computed(() =>
+  Math.max(
+    0,
+    surplusReasonOptions.value.findIndex((x) => x.value === surplusForm.value.diffReason)
+  )
+);
+const todayText = shanghaiDateKey();
 
 // ── 详情 ──
 const detail = ref<Stocktake | null>(null);
@@ -732,7 +896,132 @@ async function openDetail(stocktakeId: number) {
 
 function backToList() {
   mode.value = 'list';
+  surplusOpen.value = false;
   void loadList();
+}
+
+function resetSurplusForm() {
+  surplusForm.value = {
+    skuId: '',
+    skuLabel: '',
+    batchNo: '',
+    binId: 0,
+    binLabel: '',
+    countedQty: '',
+    productionDate: '',
+    expiryDate: '',
+    diffReason: '',
+    reasonLabel: '',
+    notes: ''
+  };
+}
+
+async function openSurplusForm() {
+  if (!detail.value || !canRequest.value) return;
+  if (!['DRAFT', 'IN_PROGRESS'].includes(String(detail.value.status || ''))) {
+    showError('当前盘点单状态不可添加盘盈行');
+    return;
+  }
+  resetSurplusForm();
+  surplusOpen.value = true;
+  try {
+    const [skus, bins] = await Promise.all([
+      merchantApi.satellitePurchaseSkus(),
+      merchantApi.warehouseStocktakeBins(detailId.value)
+    ]);
+    surplusSkuOptions.value = (skus || []).map((x) => ({
+      skuId: String(x.skuId),
+      skuName: x.skuName,
+      label: `${x.skuName || x.skuId}（${x.skuId}）`
+    }));
+    surplusBins.value = bins || [];
+    surplusBinOptions.value = (bins || []).map((b) => ({
+      binId: Number(b.binId),
+      binCode: b.binCode,
+      binName: b.binName,
+      label: `${b.binCode || b.binId}${b.binName ? ` · ${b.binName}` : ''}`
+    }));
+  } catch (e) {
+    showLongError(e, '加载商品/货位选项失败');
+  }
+}
+
+function onSurplusSkuPick(e: { detail: { value: number } }) {
+  const opt = surplusSkuOptions.value[Number(e.detail.value) || 0];
+  if (!opt) return;
+  surplusForm.value.skuId = opt.skuId;
+  surplusForm.value.skuLabel = opt.label;
+}
+function onSurplusBinPick(e: { detail: { value: number } }) {
+  const opt = surplusBinOptions.value[Number(e.detail.value) || 0];
+  if (!opt) return;
+  surplusForm.value.binId = opt.binId;
+  surplusForm.value.binLabel = opt.label;
+}
+function onSurplusReasonPick(e: { detail: { value: number } }) {
+  const opt = surplusReasonOptions.value[Number(e.detail.value) || 0];
+  if (!opt) return;
+  surplusForm.value.diffReason = opt.value;
+  surplusForm.value.reasonLabel = opt.label;
+}
+function onSurplusDatePick(kind: 'production' | 'expiry', e: { detail: { value: string } }) {
+  const value = String(e?.detail?.value || '');
+  if (kind === 'production') surplusForm.value.productionDate = value;
+  else surplusForm.value.expiryDate = value;
+}
+
+async function submitSurplusLine() {
+  if (surplusSubmitting.value) return;
+  if (!canRequest.value) {
+    showError('当前账号无盘点操作权限');
+    return;
+  }
+  const f = surplusForm.value;
+  if (!f.skuId || !f.batchNo.trim() || !f.binId || !f.expiryDate) {
+    showError('请填写商品、批次号、货位与到期日期');
+    return;
+  }
+  const counted = Number(String(f.countedQty || '').trim());
+  if (!Number.isInteger(counted) || counted <= 0) {
+    showError('实盘数量须为正整数');
+    return;
+  }
+  if (f.productionDate && f.productionDate > todayText) {
+    showError('生产日期不得晚于今天');
+    return;
+  }
+  if (f.expiryDate < todayText) {
+    showError('到期日期不得早于今天');
+    return;
+  }
+  if (f.productionDate && f.expiryDate <= f.productionDate) {
+    showError('到期日期须晚于生产日期');
+    return;
+  }
+  if (!isBlindActive.value && !f.diffReason) {
+    showError('盘盈行须选择盘盈类原因');
+    return;
+  }
+  surplusSubmitting.value = true;
+  try {
+    await merchantApi.warehouseStocktakeSurplusLine(detailId.value, {
+      skuId: f.skuId,
+      batchNo: f.batchNo.trim(),
+      binId: f.binId,
+      countedQty: counted,
+      productionDate: f.productionDate || null,
+      expiryDate: f.expiryDate,
+      diffReason: isBlindActive.value ? null : f.diffReason,
+      notes: f.notes.trim() || null
+    });
+    showSuccess('盘盈行已添加');
+    surplusOpen.value = false;
+    await loadDetail();
+  } catch (e) {
+    showLongError(e, '添加盘盈行失败');
+  } finally {
+    surplusSubmitting.value = false;
+  }
 }
 
 async function loadDetail() {
@@ -1061,7 +1350,7 @@ function doComplete() {
   if (acting.value) return;
   if (!editRows.value.length) {
     showLongError(
-      '该盘点单没有盘点明细（该仓暂无有货批次），不能提交；请取消本单，采购收货入库后再新建盘点单',
+      '该盘点单没有盘点明细；现场有账外实物请先点「添加盘盈行」，无实物请取消本单',
       '无法提交盘点'
     );
     return;
@@ -1089,7 +1378,7 @@ function doComplete() {
       try {
         if (!(await persistUnsavedLines(targetDetailId))) return;
         const done = await merchantApi.warehouseStocktakeComplete(targetDetailId);
-        showSuccess('盘点已完成');
+        showSuccess('已提交，待后台复盘过账');
         if (targetDetailId === detailId.value) {
           detail.value = done;
           await loadDetail();
@@ -1101,7 +1390,7 @@ function doComplete() {
       }
     },
     '提交待复核',
-    `${diffText}${photos.value.length ? `已上传现场照片 ${photos.value.length} 张。` : '未上传现场照片（可选，不影响提交）。'}提交后本单不可再修改，须由运营在后台复盘调整。确认提交？`,
+    `${diffText}${photos.value.length ? `已上传现场照片 ${photos.value.length} 张。` : '未上传现场照片（可选，不影响提交）。'}提交后本单不可再修改，将转运营后台复盘过账（差异由运营复盘调整落库存）。确认提交？`,
     '确认提交'
   );
 }

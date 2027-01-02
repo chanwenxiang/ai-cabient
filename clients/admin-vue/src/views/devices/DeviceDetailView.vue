@@ -549,7 +549,7 @@
               </div>
               <div class="sku-card-actions">
                 <el-button v-hasPermi="['ops:device:edit']" size="small" @click="openInvEdit(card)"
-                  >编辑库存</el-button
+                  >运营纠错调账</el-button
                 >
                 <el-button
                   v-hasPermi="['ops:device:edit']"
@@ -597,9 +597,13 @@
           <!-- CB-051：上架/编辑库存弹窗（SKU 级） -->
           <el-dialog
             v-model="invDialogVisible"
-            :title="invMode === 'create' ? '上架商品' : '编辑库存'"
-            width="440px"
+            :title="invMode === 'create' ? '上架商品' : '运营纠错调账'"
+            width="480px"
           >
+            <div v-if="invMode === 'edit'" class="scene-limit-hint" style="margin-bottom: 12px">
+              <strong>运营纠错调账不能替代现场盘点</strong>：本入口仅用于运营更正台账错账/录入差错并留痕；
+              柜内实物数量核对请走柜机盘点流程（到柜盘点开门+逐商品实盘）。数量变化必须填写原因，调减须选择责任方。
+            </div>
             <el-form label-width="90px">
               <el-form-item v-if="invMode === 'create'" label="商品">
                 <el-select
@@ -616,14 +620,28 @@
                   />
                 </el-select>
               </el-form-item>
-              <el-form-item label="当前库存">
+              <el-form-item :label="invMode === 'create' ? '当前库存' : '目标库存'">
                 <el-input-number v-model="invForm.quantity" :min="0" style="width: 100%" />
                 <div class="scene-limit-hint">
-                  增加库存将提交盘盈调整单待审批；减少库存须填责任方，超阈值转盘亏审批、阈值内即时报损。
+                  增加库存提交盘盈调整单（小额免审/待审批/待核保质期由后端判定）；减少库存须填责任方，超阈值转盘亏审批、阈值内即时报损入台账。
                 </div>
               </el-form-item>
               <el-form-item
-                v-if="invMode === 'edit' && invForm.quantity < invOriginalQty"
+                v-if="invMode === 'edit' && invQuantityChanged"
+                label="调账原因"
+                required
+              >
+                <el-input
+                  v-model="invForm.reason"
+                  type="textarea"
+                  :rows="2"
+                  maxlength="200"
+                  show-word-limit
+                  placeholder="必填：说明为何修正库存（如：录入错误、串码纠错等）"
+                />
+              </el-form-item>
+              <el-form-item
+                v-if="invMode === 'edit' && invQuantityChanged && invForm.quantity < invOriginalQty"
                 label="责任方"
                 required
               >
@@ -1260,7 +1278,8 @@ const invForm = reactive({
   quantity: 0,
   capacity: 0,
   lowThreshold: 2,
-  responsibleParty: ''
+  responsibleParty: '',
+  reason: ''
 });
 const RESPONSIBLE_PARTIES = [
   { value: 'MERCHANT', label: '商户' },
@@ -1272,6 +1291,9 @@ const RESPONSIBLE_PARTIES = [
 
 /** E-03：编辑时打开弹窗那一刻的库存——目标值更小（含清零）保存前必须二次确认（即时 FEFO 报损、不可撤回） */
 const invOriginalQty = ref(0);
+const invQuantityChanged = computed(
+  () => invMode.value === 'edit' && Number(invForm.quantity) !== invOriginalQty.value
+);
 
 /** 当前选中商品的场景限额提示与实时校验（口径同后端 assertCapacityWithinSceneLimit） */
 const invSelectedSku = computed(() => skus.value.find((k) => k.skuId === invForm.skuId) || null);
@@ -1308,6 +1330,7 @@ function openInvCreate() {
   invForm.capacity = 0;
   invForm.lowThreshold = 2;
   invForm.responsibleParty = '';
+  invForm.reason = '';
   invOriginalQty.value = 0;
   invDialogVisible.value = true;
 }
@@ -1319,6 +1342,7 @@ function openInvEdit(card: SkuCard) {
   invForm.capacity = card.capacity;
   invForm.lowThreshold = card.lowThreshold;
   invForm.responsibleParty = '';
+  invForm.reason = '';
   invOriginalQty.value = card.quantity;
   invDialogVisible.value = true;
 }
@@ -1338,6 +1362,10 @@ async function submitInventory() {
   }
   // E-03：减库存/清零会立即按 FEFO 报损且不可撤回（不走审批），误填 0 代价极高 ⇒ 保存前二次确认
   const targetQty = Number(invForm.quantity) || 0;
+  if (invMode.value === 'edit' && targetQty !== invOriginalQty.value && !invForm.reason.trim()) {
+    ElMessage.warning('数量变化必须填写调账原因');
+    return;
+  }
   if (invMode.value === 'edit' && targetQty < invOriginalQty.value && !invForm.responsibleParty) {
     ElMessage.warning('减少库存必须选择责任方（可填待认定）');
     return;
@@ -1370,6 +1398,10 @@ async function submitInventory() {
         quantity: invForm.quantity,
         capacity: invForm.capacity,
         lowThreshold: invForm.lowThreshold,
+        reason:
+          invMode.value === 'edit' && targetQty !== invOriginalQty.value
+            ? invForm.reason.trim()
+            : undefined,
         responsibleParty:
           invMode.value === 'edit' && targetQty < invOriginalQty.value
             ? invForm.responsibleParty

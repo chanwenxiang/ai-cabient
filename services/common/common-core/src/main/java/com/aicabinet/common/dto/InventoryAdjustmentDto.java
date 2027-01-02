@@ -34,7 +34,9 @@ public record InventoryAdjustmentDto(
         /** V637 仓库侧报损单的仓库ID（与 deviceId 恰好一边非空；设备侧为 null）。 */
         String warehouseId,
         /** V637 仓库侧报损单货位ID（可空）。 */
-        Long binId
+        Long binId,
+        /** V690 盘盈待核效期标记：true=已批盘盈入 BLOCKED 待核实实际效期（仅此类可走 verify-expiry 放行）。 */
+        boolean expiryPendingVerify
 ) {
     /** 兼容 V637 前构造（无 warehouseId/binId，设备侧单）。 */
     public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
@@ -47,7 +49,7 @@ public record InventoryAdjustmentDto(
         this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
                 status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
                 approvalRemark, createdAt, finishedAt, responsibleParty, productionDate,
-                expiryDate, expiryVerifiedAt, null, null);
+                expiryDate, expiryVerifiedAt, null, null, false);
     }
 
     /** 兼容旧构造（盘盈路径/存量调用方）。 */
@@ -58,7 +60,7 @@ public record InventoryAdjustmentDto(
                                   String approvalRemark, Instant createdAt, Instant finishedAt) {
         this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
                 status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
-                approvalRemark, createdAt, finishedAt, null, null, null, null, null, null);
+                approvalRemark, createdAt, finishedAt, null, null, null, null, null, null, false);
     }
 
     public InventoryAdjustmentDto(Long adjustmentId, String docNo, String deviceId, String skuId,
@@ -70,6 +72,6 @@ public record InventoryAdjustmentDto(
         this(adjustmentId, docNo, deviceId, skuId, quantityBefore, countedQuantity, delta, source,
                 status, reason, evidenceUrl, costCents, batchNo, submitterId, approverId,
                 approvalRemark, createdAt, finishedAt, responsibleParty, null, null, null,
-                null, null);
+                null, null, false);
     }
 }

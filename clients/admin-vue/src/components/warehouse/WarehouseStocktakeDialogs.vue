@@ -25,6 +25,9 @@
       <el-form-item label="备注"
         ><el-input v-model="stocktakeForm.notes" maxlength="200"
       /></el-form-item>
+      <div class="scene-limit-hint">
+        按库存批次生成盘点行；空仓也可先建单，再在盘点详情里添加盘盈行录入账外实物。
+      </div>
     </el-form>
     <template #footer>
       <el-button @click="emit('update:stocktakeDialog', false)">取消</el-button>
@@ -67,6 +70,7 @@
       border
       max-height="420"
       class="line-table"
+      empty-text="暂无明细；空仓可先建单，再点下方「添加盘盈行」录入账外实物"
     >
       <el-table-column label="商品" min-width="170">
         <template #default="{ row }">{{ row.skuName || row.skuId || '未登记商品' }}</template>
@@ -176,6 +180,7 @@
     <template #footer>
       <el-button @click="emit('update:stocktakeDetailDialog', false)">关闭</el-button>
       <template v-if="canEdit && ['DRAFT', 'IN_PROGRESS'].includes(stocktakeDetail.status)">
+        <el-button :loading="saving" @click="emit('openSurplusLine')">添加盘盈行</el-button>
         <el-button type="primary" :loading="saving" @click="emit('saveStocktakeLines')"
           >保存实盘</el-button
         >
@@ -300,6 +305,7 @@ const emit = defineEmits<{
   saveStocktakeLines: [];
   completeStocktake: [];
   cancelStocktake: [];
+  openSurplusLine: [];
   adjustStocktake: [responsibleParty?: string, lossDiffReason?: string];
 }>();
 const hasLossLines = computed(() =>

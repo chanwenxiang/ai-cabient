@@ -30,12 +30,16 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
   });
   const stocktakeDetail = ref<WarehouseStocktakeRow>({});
 
-  async function openStocktakeCreate() {
-    Object.assign(stocktakeForm, { warehouseId: '', mode: 'OPEN', notes: '' });
+  async function openStocktakeCreate(presetWarehouseId?: string) {
+    Object.assign(stocktakeForm, {
+      warehouseId: presetWarehouseId ? String(presetWarehouseId) : '',
+      mode: 'OPEN',
+      notes: ''
+    });
     stocktakeDialog.value = true;
     try {
       await deps.loadWarehousesSoft();
-      // 用户已快速选仓时不覆盖其选择
+      // 用户已快速选仓（含当前仓带入）时不覆盖其选择
       if (!stocktakeForm.warehouseId) {
         stocktakeForm.warehouseId = deps.activeWarehouses.value[0]?.warehouseId || '';
       }
@@ -276,6 +280,99 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     await reloadStocktakeDetailSafely();
   }
 
+  // ── 盘盈加行（账外实物，空仓建单后入口） ──
+  const surplusDialogVisible = ref(false);
+  const surplusBinsLoading = ref(false);
+  const surplusBins = ref<WarehouseStocktakeRow[]>([]);
+  const surplusForm = reactive<WarehouseStocktakeRow>({
+    skuId: '',
+    batchNo: '',
+    binId: null,
+    countedQty: 1,
+    productionDate: '',
+    expiryDate: '',
+    diffReason: '',
+    notes: ''
+  });
+
+  async function openSurplusLineDialog(warehouseId?: string) {
+    const wh = String(warehouseId || '');
+    Object.assign(surplusForm, {
+      skuId: '',
+      batchNo: '',
+      binId: null,
+      countedQty: 1,
+      productionDate: '',
+      expiryDate: '',
+      diffReason: '',
+      notes: ''
+    });
+    surplusDialogVisible.value = true;
+    surplusBins.value = [];
+    if (!wh) return;
+    surplusBinsLoading.value = true;
+    try {
+      const rows = await api.request<WarehouseStocktakeRow[]>(AdminEndpoints.warehouseBins, 'GET');
+      surplusBins.value = (rows || []).filter(
+        (b) =>
+          String(b.warehouseId || '') === wh &&
+          (b.status == null || String(b.status).toUpperCase() === 'ACTIVE')
+      );
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '加载货位失败，请先在货位页维护该仓货位'));
+    } finally {
+      surplusBinsLoading.value = false;
+    }
+  }
+
+  async function saveSurplusLine() {
+    const id = stocktakeDetail.value.stocktakeId;
+    if (!id) return;
+    const f = surplusForm;
+    const blindActive =
+      String(stocktakeDetail.value.mode || '') === 'BLIND' &&
+      ['DRAFT', 'IN_PROGRESS'].includes(String(stocktakeDetail.value.status || ''));
+    if (
+      !f.skuId ||
+      !String(f.batchNo || '').trim() ||
+      !f.binId ||
+      !f.countedQty ||
+      Number(f.countedQty) <= 0 ||
+      !f.expiryDate
+    ) {
+      ElMessage.warning('盘盈行须填写商品、批次号、货位、实盘数量与到期日期');
+      return;
+    }
+    if (!blindActive && !f.diffReason) {
+      ElMessage.warning('盘盈行须选择盘盈类差异原因');
+      return;
+    }
+    if (f.productionDate && f.productionDate > f.expiryDate) {
+      ElMessage.warning('生产日期不得晚于到期日期');
+      return;
+    }
+    deps.saving.value = true;
+    try {
+      await api.request(AdminEndpoints.warehouseStocktakeSurplusLine(id), 'POST', {
+        skuId: f.skuId,
+        batchNo: String(f.batchNo || '').trim(),
+        binId: f.binId,
+        countedQty: Number(f.countedQty),
+        productionDate: f.productionDate || null,
+        expiryDate: f.expiryDate,
+        diffReason: blindActive ? null : f.diffReason,
+        notes: f.notes || null
+      });
+      ElMessage.success('盘盈行已添加');
+      surplusDialogVisible.value = false;
+      await reloadStocktakeDetailSafely();
+    } catch (e) {
+      ElMessage.error(errorMessage(e, '添加盘盈行失败'));
+    } finally {
+      deps.saving.value = false;
+    }
+  }
+
   return {
     stocktakeDialog,
     stocktakeDetailDialog,
@@ -287,6 +384,12 @@ export function useWarehouseStocktakes(deps: UseWarehouseStocktakesDeps) {
     saveStocktakeLines,
     completeStocktakeAction,
     adjustStocktakeAction,
-    cancelStocktakeAction
+    cancelStocktakeAction,
+    surplusDialogVisible,
+    surplusBins,
+    surplusBinsLoading,
+    surplusForm,
+    openSurplusLineDialog,
+    saveSurplusLine
   };
 }

@@ -25,7 +25,7 @@ const emit = defineEmits<{
         row-key="warehouseId"
         selectable
         :actions="actions"
-        :action-width="88"
+        :action-width="150"
         sort-field-label="仓库编号"
         empty-text="暂无仓库"
         @action="emit('action', $event)"

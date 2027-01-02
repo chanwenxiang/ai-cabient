@@ -610,6 +610,9 @@ export const AdminEndpoints = {
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}`,
   warehouseStocktakeLine: (stocktakeId: string | number, lineId: string | number) =>
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/lines/${encodeURIComponent(String(lineId))}`,
+  /** 盘盈加行（账外实物，空仓建单后入口） */
+  warehouseStocktakeSurplusLine: (stocktakeId: string | number) =>
+    `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/surplus-lines`,
   warehouseStocktakeComplete: (stocktakeId: string | number) =>
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/complete`,
   /** P2-6：完成并过账（一个动作） */
