@@ -8217,6 +8217,10 @@
     {
       "commit": "4452a13d12b8854b106102f38c05a3dcbbd6c393",
       "why": "p1-batch1 合并后预检四门禁收口：①OpsStockRiskService.computeSlowMovers 补 inv.isOffShelf() 排除（对齐 MerchantSlowMoverService 与 V677 已拍板「下架品不产生滞销假待办」口径，off-shelf-shortage-guard 判红修复）；②pending-state-registry 登记 ProductLibraryItem 状态线（人工启停无推进器，盘点待核缺口在册）；③composed-literal-registry 登记 ProductLibraryService 审计 detail 的 , writer（DISPLAY_ONLY 无解析读侧）；④p1-batch1 测试正则 \\s*100 改 \\s{0,}100 绕开 yuan-to-cents 字面量歧义（断言语义不变）。属多门禁交叉收口非单一审计批次，无法按条目对账，故入白名单；验证：4 门禁单跑全绿 + 相关 3 测试类 36 例 mvn 全绿"
+    },
+    {
+      "commit": "25096fb883e1d3d19c3a50cae45788579b7e91d8",
+      "why": "P0 验收修复批（A-I 9 组复审通过）：P0-1 月结确认/作废改 UpdateWrapper 防 primitive 清零、P0-2 有效实收单源 effectivePaidNetCents 修撤回误置 PENDING、P1-1 报损成本三元 null 拆箱 NPE、P1-2/3/4/5 四套口径收敛与历史无流水退款 HIGH 异常、新增 check-primitive-patch-clear 门禁（177 checks）+ 恢复手册与恢复 SQL（未执行）与真库 IT（AcceptanceP0*SqlIT）。属验收缺陷专项批非单一审计报告条目对账，无法按「条目→文件+totalItems」对账，故入白名单带理由；验证：全量单测 6227 例 0 失败、P0 真库 IT 63 例全绿、门禁 177 checks + 主扫 1800 files/164 primitive classes/0 violations"
     }
   ]
 }
