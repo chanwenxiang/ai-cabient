@@ -164,8 +164,10 @@ export function evaluateOrderExtraRefundGuard(input) {
     // 🔴 复审⑤收紧：订单已 CANCELLED ⇒ 首次与同号重试一律 409 明示（关单动作未发生，
     //    标成功即假功；cancel 是单事务原子操作，无崩溃恢复对账分支）。文案在字符串
     //    字面量里，掩码体看不到，须查 rawBody。附带拉黑未执行不得报成功。
-    if (!close.rawBody.includes('"CANCELLED".equals(freshStatus)')
-            || !close.rawBody.includes('未执行任何关单或拉黑动作')) {
+    if (
+      !close.rawBody.includes('"CANCELLED".equals(freshStatus)') ||
+      !close.rawBody.includes('未执行任何关单或拉黑动作')
+    ) {
       problems.push(
         'closeOrder 缺「已 CANCELLED ⇒ 一律 409 明示（首次与同号重试都不得标 SUCCEEDED）」分支'
       );

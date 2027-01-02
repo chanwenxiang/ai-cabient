@@ -241,8 +241,7 @@ export function evaluatePayoutInflightGuard(input) {
     if (toDto.maskedBody.includes('getAccountNo()'))
       problems.push('toDto 禁止把实体 getAccountNo()（密文/明文源）放进响应');
     // 🔴 P1 审查修复：税号脱敏——toDto 必须经 maskTaxNo，禁止直接透传 getTaxNo()
-    if (!toDto.maskedBody.includes('maskTaxNo('))
-      problems.push('toDto 税号必须经 maskTaxNo 脱敏');
+    if (!toDto.maskedBody.includes('maskTaxNo(')) problems.push('toDto 税号必须经 maskTaxNo 脱敏');
     if (/getTaxNo\(\)\s*,/.test(toDto.maskedBody))
       problems.push('toDto 禁止直接透传 getTaxNo()（税号明文泄露）');
   }
@@ -250,10 +249,20 @@ export function evaluatePayoutInflightGuard(input) {
   if (!maskTaxNoFn) problems.push('找不到 maskTaxNo（税号脱敏辅助，禁止删除）');
 
   // ── 2b. list 管理员双查 + setDefault 行锁（P1 审查修复） ──
-  const listFn = needMethod(merchantPayoutService, 'list', problems, 'MerchantPayoutAccountService.list');
+  const listFn = needMethod(
+    merchantPayoutService,
+    'list',
+    problems,
+    'MerchantPayoutAccountService.list'
+  );
   if (listFn && !listFn.includes('requireMerchantAdmin('))
     problems.push('list 缺 requireMerchantAdmin 管理员双查（收款账户列表属敏感财务信息）');
-  const setDef = needMethod(payoutService, 'setDefault', problems, 'PayoutAccountService.setDefault');
+  const setDef = needMethod(
+    payoutService,
+    'setDefault',
+    problems,
+    'PayoutAccountService.setDefault'
+  );
   if (setDef && !setDef.includes('requireOwnedForUpdate('))
     problems.push('setDefault 未走 requireOwnedForUpdate 行锁（并发设默认互清默认标记）');
 
@@ -272,7 +281,9 @@ export function evaluatePayoutInflightGuard(input) {
   );
   if (snapAcc) {
     if (!snapAcc.includes('getPayeeAccountNoMask()'))
-      problems.push('P0：打款快照解析缺 payeeAccountNoMask 掩码复核（第二道防线，防未来编辑路径漏守卫）');
+      problems.push(
+        'P0：打款快照解析缺 payeeAccountNoMask 掩码复核（第二道防线，防未来编辑路径漏守卫）'
+      );
     if (!snapAcc.includes('getAccountNoMask()'))
       problems.push('P0：打款快照解析缺账户当前掩码比对');
   }
@@ -315,11 +326,15 @@ export function evaluatePayoutInflightGuard(input) {
   if (cntSlice && !cntSlice.includes('getChannelRejected, true'))
     problems.push('countInFlightByPayoutAccountId FAILED 必须只排除 channelRejected=true');
   if (cntSlice && cntSlice.includes('getLastPayoutBlockReason'))
-    problems.push('countInFlightByPayoutAccountId 禁止按 LastPayoutBlockReason 过滤（人工重试 FAILED 也算在途）');
+    problems.push(
+      'countInFlightByPayoutAccountId 禁止按 LastPayoutBlockReason 过滤（人工重试 FAILED 也算在途）'
+    );
   if (!sumRaw.includes('channel_rejected IS DISTINCT FROM TRUE'))
     problems.push('sumInTransitByMerchantAndChannel SQL 必须排除 channel_rejected=true');
   if (sumRaw.includes('last_payout_block_reason'))
-    problems.push('sumInTransitByMerchantAndChannel SQL 禁止按 last_payout_block_reason 过滤（与守卫同口径）');
+    problems.push(
+      'sumInTransitByMerchantAndChannel SQL 禁止按 last_payout_block_reason 过滤（与守卫同口径）'
+    );
   if (!/SUM\s*\(/i.test(sumRaw))
     problems.push('sumInTransitByMerchantAndChannel 未用 SQL SUM 下推聚合');
 
@@ -384,11 +399,15 @@ export function evaluatePayoutInflightGuard(input) {
     problems.push('onChannelChange 换渠道必须清空 formNo 强制重填账号（密文 AAD 绑定渠道）');
   // 🔴 复审⑦：管理员角色授权白名单——ADMIN_ROLE_KEYS 必须恰为 {merchant, merchant_admin}，
   // 误授普通店员（merchant_staff）等角色必须判红。
-  const adminKeysLine = (merchantPayoutService.match(/ADMIN_ROLE_KEYS\s*=\s*Set\.of\(([^)]*)\)/) || [])[1];
+  const adminKeysLine = (merchantPayoutService.match(/ADMIN_ROLE_KEYS\s*=\s*Set\.of\(([^)]*)\)/) ||
+    [])[1];
   if (!adminKeysLine) {
     problems.push('找不到 ADMIN_ROLE_KEYS 定义（fail-closed，禁止删除角色白名单）');
   } else {
-    const roles = adminKeysLine.split(',').map((x) => x.trim().replace(/"/g, '')).filter(Boolean);
+    const roles = adminKeysLine
+      .split(',')
+      .map((x) => x.trim().replace(/"/g, ''))
+      .filter(Boolean);
     const allowed = ['merchant', 'merchant_admin'];
     if (roles.length !== allowed.length || roles.some((r) => !allowed.includes(r))) {
       problems.push(

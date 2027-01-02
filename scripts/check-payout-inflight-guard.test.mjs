@@ -17,7 +17,7 @@ test('注入：P0 恢复「掩码变化」旧守卫判据（同尾号换账号�
     bad.payoutService,
     'update',
     '|| hasNewNo;',
-    "|| (hasNewNo && !nextMask.equals(account.getAccountNoMask()));"
+    '|| (hasNewNo && !nextMask.equals(account.getAccountNoMask()));'
   );
   const problems = evaluatePayoutInflightGuard(bad);
   assert.ok(
@@ -28,10 +28,14 @@ test('注入：P0 恢复「掩码变化」旧守卫判据（同尾号换账号�
 
 test('注入：打款快照解析去掉掩码复核（第二道防线）判红', () => {
   const bad = clone();
-  bad.withdrawService = bad.withdrawService.split('request.getPayeeAccountNoMask()')
+  bad.withdrawService = bad.withdrawService
+    .split('request.getPayeeAccountNoMask()')
     .join('request.getPayeeAccountNoMaskDisabled()');
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('掩码复核')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('掩码复核')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：countInFlight 去掉 FAILED 待重试口径判红', () => {
@@ -39,8 +43,10 @@ test('注入：countInFlight 去掉 FAILED 待重试口径判红', () => {
   // 全局移除 FAILED 状态字面量（等效恢复旧三态口径），任何兜底文本都拦不住判红
   bad.withdrawMapper = bad.withdrawMapper.split('"FAILED"').join('"FAIL_ED"');
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('FAILED 待重试口径') || x.includes('必须含 FAILED')),
-    JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('FAILED 待重试口径') || x.includes('必须含 FAILED')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：list 去掉管理员双查判红', () => {
@@ -52,7 +58,10 @@ test('注入：list 去掉管理员双查判红', () => {
     '// requireMerchantAdmin(userId);'
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('list 缺 requireMerchantAdmin')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('list 缺 requireMerchantAdmin')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：toDto 税号恢复明文透传判红', () => {
@@ -64,7 +73,10 @@ test('注入：toDto 税号恢复明文透传判红', () => {
     'a.getTaxNo()'
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('税号')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('税号')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：setDefault 回退无行锁判红', () => {
@@ -115,7 +127,10 @@ test('注入：复审⑦ 删 busy 门闩（saveForm 移除 busy.value = true）�
     '  if (!confirmOk) return;'
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('saveForm 缺 busy 门闩')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('saveForm 缺 busy 门闩')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：复审⑦ withConfirm 函数改名（定义消失）判红', () => {
@@ -125,14 +140,19 @@ test('注入：复审⑦ withConfirm 函数改名（定义消失）判红', () =
     'async function withConfirmRenamed('
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('找不到函数 withConfirm')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('找不到函数 withConfirm')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：复审⑦ 三处确认全部删除（保存/设默认/停用）各判红', () => {
   const bad = clone();
   bad.walletSettingsPage = bad.walletSettingsPage
-    .split('const confirmOk = await withConfirm({').join('const confirmOk = true; void 0;')
-    .split('const ok = await withConfirm({').join('const ok = true; void 0;');
+    .split('const confirmOk = await withConfirm({')
+    .join('const confirmOk = true; void 0;')
+    .split('const ok = await withConfirm({')
+    .join('const ok = true; void 0;');
   const problems = evaluatePayoutInflightGuard(bad);
   for (const frag of ['saveForm', 'onSetDefault', 'onDisable']) {
     assert.ok(
@@ -149,7 +169,10 @@ test('注入：复审⑦ ADMIN_ROLE_KEYS 误授店员角色判红', () => {
     'ADMIN_ROLE_KEYS = Set.of("merchant", "merchant_admin", "merchant_staff")'
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('ADMIN_ROLE_KEYS 白名单')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('ADMIN_ROLE_KEYS 白名单')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：复审⑦ onMerchantPick 去掉 busy 拦截判红', () => {
@@ -159,14 +182,17 @@ test('注入：复审⑦ onMerchantPick 去掉 busy 拦截判红', () => {
     'if (confirmPending.value) return;'
   );
   const problems = evaluatePayoutInflightGuard(bad);
-  assert.ok(problems.some((x) => x.includes('onMerchantPick 未拦 busy')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes('onMerchantPick 未拦 busy')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：onChannelChange 去掉强制清空账号判红', () => {
   const bad = clone();
   // onChannelChange 末尾的清空语句后紧跟函数结束（全文件唯一形态），删除它即变异
   const before = bad.walletSettingsPage;
-  bad.walletSettingsPage = bad.walletSettingsPage.replace("formNo.value = '';\n}", "}");
+  bad.walletSettingsPage = bad.walletSettingsPage.replace("formNo.value = '';\n}", '}');
   assert.notEqual(before, bad.walletSettingsPage, 'fixture must actually mutate');
   const problems = evaluatePayoutInflightGuard(bad);
   assert.ok(

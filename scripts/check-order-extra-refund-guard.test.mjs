@@ -46,7 +46,10 @@ test('注入：去掉剩余校验 remainingToRefund（拆腿重试卡死）判�
   // 全局改名将判据关键字移除（等效于恢复「原额直接与净额比较」的旧卡死写法）
   bad.serviceSrc = bad.serviceSrc.split('remainingToRefund').join('amountCents');
   const problems = evaluateOrderExtraRefundGuard(bad);
-  assert.ok(problems.some((p) => p.includes('remainingToRefund')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((p) => p.includes('remainingToRefund')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：成功判定恢复订单级 delta 误判（移除本键流水判定）判红', () => {
@@ -76,7 +79,10 @@ test('注入：extraRefund 去掉超管角色硬校验判红', () => {
     '// permissionService.requireSuperAdmin(operatorId);'
   );
   const problems = evaluateOrderExtraRefundGuard(bad);
-  assert.ok(problems.some((p) => p.includes('requireSuperAdmin')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((p) => p.includes('requireSuperAdmin')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：closeOrder 已 CANCELLED 改回对账放行（同号重试标成功）判红', () => {
@@ -99,7 +105,10 @@ test('注入：closeOrder 去掉附带拉黑未执行拦截判红', () => {
   // 全局改名移除判据关键字（等效删除「拉黑未执行 ⇒ 不记成功」分支）
   bad.serviceSrc = bad.serviceSrc.split('blacklistExecuted').join('blacklistRequested');
   const problems = evaluateOrderExtraRefundGuard(bad);
-  assert.ok(problems.some((p) => p.includes('附带拉黑未执行')), JSON.stringify(problems));
+  assert.ok(
+    problems.some((p) => p.includes('附带拉黑未执行')),
+    JSON.stringify(problems)
+  );
 });
 
 test('注入：addBlacklist 恢复直接覆盖到期日（缩短既有封禁）判红', () => {
@@ -249,15 +258,20 @@ test('注入：去掉异常订单处理入口跳 /exceptions 判红', () => {
 
 test('注入：复审⑦ V685 给额外退款码追加授权其他角色判红', () => {
   const bad = clone();
-  bad.migrationSql = bad.migrationSql + [
-    '',
-    'INSERT INTO ops_role_permission (role_id, permission_id)',
-    "SELECT (SELECT role_id FROM ops_role WHERE role_key='merchant_staff' LIMIT 1),",
-    "       (SELECT permission_id FROM ops_permission WHERE perm_code='ops:order-correction:refund' LIMIT 1);",
-    ''
-  ].join('\n');
+  bad.migrationSql =
+    bad.migrationSql +
+    [
+      '',
+      'INSERT INTO ops_role_permission (role_id, permission_id)',
+      "SELECT (SELECT role_id FROM ops_role WHERE role_key='merchant_staff' LIMIT 1),",
+      "       (SELECT permission_id FROM ops_permission WHERE perm_code='ops:order-correction:refund' LIMIT 1);",
+      ''
+    ].join('\n');
   const problems = evaluateOrderExtraRefundGuard(bad);
-  assert.ok(problems.some((x) => x.includes("role_key = 'admin'")), JSON.stringify(problems));
+  assert.ok(
+    problems.some((x) => x.includes("role_key = 'admin'")),
+    JSON.stringify(problems)
+  );
 });
 
 let passed = 0;
