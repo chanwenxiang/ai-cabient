@@ -477,6 +477,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "merchant_order_correction",
+      "policy": "RETAIN",
+      "why": "订单纠错审计台账（额外退款/关单/拉黑/催缴的幂等凭据与追溯，资金纠错凭证永不清理）"
+    },
+    {
       "table": "merchant_payment_onboarding",
       "policy": "RETAIN",
       "why": "业务/配置实体"
@@ -702,6 +707,31 @@
       "table": "prep_order_item",
       "policy": "RETAIN",
       "why": "备货单明细（CB-104）：随单保留，作为备货数量与锁定时点的证据"
+    },
+    {
+      "table": "product_library_item",
+      "policy": "RETAIN",
+      "why": "商品库条目（CB-109）：平台共享/商户自有商品配置实体，模板与铺货引用其 id"
+    },
+    {
+      "table": "product_library_org",
+      "policy": "RETAIN",
+      "why": "商品库组织关联（CB-109）：平台商品可见范围配置"
+    },
+    {
+      "table": "distribution_price_application",
+      "policy": "RETAIN",
+      "why": "铺货覆盖价应用台账（CB-109）：清除覆盖时判断设备价是否仍为模板写入价的来源凭证"
+    },
+    {
+      "table": "distribution_template",
+      "policy": "RETAIN",
+      "why": "铺货模板头（CB-109）：业务配置实体，可复用铺货"
+    },
+    {
+      "table": "distribution_template_item",
+      "policy": "RETAIN",
+      "why": "铺货模板商品行（CB-109）：随模板保留，含覆盖价/容量口径"
     },
     {
       "table": "promotion_activity",

@@ -23,6 +23,10 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -171,5 +175,60 @@ class ExportGuardAspectTest {
         assertTrue(targetId.getValue().length() <= 64,
                 "审计 target_id 列宽 64，实际: " + targetId.getValue());
         assertTrue(targetId.getValue().startsWith("exportReplenishmentRecords "));
+    }
+
+    /**
+     * 欠款名单导出（CB-086）：方法名 exportArrearsCsv 命中切面，超 5000 行必须截断并写响应头 + EXPORT 审计行。
+     */
+    @Test
+    void guard_arrearsCsvOverLimit_truncatesSetsHeadersAndAudits() throws Throwable {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(OPERATOR);
+        when(request.getRequestURI()).thenReturn("/api/v2/ops/admin/merchant-wallets/arrears.csv");
+        when(request.getQueryString()).thenReturn(null);
+        when(joinPoint.getSignature()).thenReturn(signature);
+        when(signature.getName()).thenReturn("exportArrearsCsv");
+        StringBuilder csv = new StringBuilder("\uFEFF商户编号,商户名称,联系电话\n");
+        for (int i = 0; i < ExportGuardAspect.MAX_EXPORT_ROWS + 1; i++) {
+            csv.append("M-").append(i).append(",商户,138****0000\n");
+        }
+        when(joinPoint.proceed()).thenReturn(ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv.toString().getBytes(StandardCharsets.UTF_8)));
+
+        Object result = aspect.guard(joinPoint);
+
+        ResponseEntity<?> entity = (ResponseEntity<?>) result;
+        assertEquals("5000", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_ROWS));
+        assertEquals("true", entity.getHeaders().getFirst(ExportGuardAspect.HEADER_EXPORT_TRUNCATED));
+        String body = new String((byte[]) entity.getBody(), StandardCharsets.UTF_8);
+        assertEquals(ExportGuardAspect.MAX_EXPORT_ROWS + 1, body.split("\n").length);
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(auditService).appendLogIndependent(
+                eq(OPERATOR), eq("EXPORT"), eq("EXPORT_CSV"),
+                org.mockito.ArgumentMatchers.contains("exportArrearsCsv"), detail.capture());
+        assertTrue(detail.getValue().contains("rows=5000"));
+        assertTrue(detail.getValue().contains("truncated=true"));
+    }
+
+    /** 审计写失败必须 fail-closed：整单抛错，不返回导出内容。 */
+    @Test
+    void guard_auditFailure_failsClosed() throws Throwable {
+        when(request.getAttribute(AuthInterceptor.ATTR_USER_ID)).thenReturn(OPERATOR);
+        when(request.getRequestURI()).thenReturn("/api/v2/ops/admin/merchant-wallets/arrears.csv");
+        when(request.getQueryString()).thenReturn(null);
+        when(joinPoint.getSignature()).thenReturn(signature);
+        when(signature.getName()).thenReturn("exportArrearsCsv");
+        byte[] csv = "a\n1\n".getBytes(StandardCharsets.UTF_8);
+        when(joinPoint.proceed()).thenReturn(ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv));
+        doThrow(new IllegalStateException("audit down")).when(auditService)
+                .appendLogIndependent(any(), anyString(), anyString(), anyString(), anyString());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> aspect.guard(joinPoint));
+
+        verify(auditService).appendLogIndependent(eq(OPERATOR), eq("EXPORT"), eq("EXPORT_CSV"),
+                anyString(), anyString());
     }
 }

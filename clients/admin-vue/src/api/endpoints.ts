@@ -95,6 +95,21 @@ export const AdminEndpoints = {
   orderRemind: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/remind`,
   orderCollect: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/collect`,
   orderCancel: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/cancel`,
+  /** ④ 订单纠错面（V685）：列表/明细与四类纠错动作；额外退款独立权限 ops:order-correction:refund */
+  orderCorrections: (query?: URLSearchParams | string) => {
+    if (!query) return `${ops}/order-corrections`;
+    return typeof query === 'string'
+      ? `${ops}/order-corrections?${query}`
+      : `${ops}/order-corrections?${query.toString()}`;
+  },
+  orderCorrectionExtraRefund: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/extra-refund`,
+  orderCorrectionClose: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/close`,
+  orderCorrectionRemind: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/remind`,
+  orderCorrectionBlacklist: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/blacklist`,
   /** 批量退款（V611）：按柜 + 时段预览/建批/执行/查批，权限 ops:order:refund */
   batchRefundPreview: `${ops}/batch-refunds/preview`,
   batchRefunds: `${ops}/batch-refunds`,
@@ -395,6 +410,38 @@ export const AdminEndpoints = {
   skusImage: `${ops}/skus/image`,
   merchantsLicenseUpload: `${ops}/merchants/license-upload`,
 
+  /** P1 第1批：商品库 + 铺货模板（CB-109） */
+  productLibraryItemsList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library?${query}`
+      : `${ops}/product-library?${query.toString()}`,
+  productLibraryItem: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}`,
+  productLibraryItemOrgs: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}/orgs`,
+  productLibraryItemOrgsGet: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}/orgs`,
+  productLibraryItemsExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/export?${query}`
+      : `${ops}/product-library/export?${query.toString()}`,
+  distributionTemplatesList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/templates?${query}`
+      : `${ops}/product-library/templates?${query.toString()}`,
+  distributionTemplate: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}`,
+  distributionTemplateItems: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/items`,
+  distributionTemplateItem: (templateId: string | number, itemId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/items/${encodeURIComponent(String(itemId))}`,
+  distributionTemplateDistribute: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/distribute`,
+  distributionTemplatesExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/templates/export?${query}`
+      : `${ops}/product-library/templates/export?${query.toString()}`,
+
   /** 外部渠道对账导入（CB-036） */
   externalImportTemplates: `${ops}/external-import/templates`,
   externalImportPreview: `${ops}/external-import/preview`,
@@ -411,6 +458,18 @@ export const AdminEndpoints = {
   skuBarcodeLookup: (code: string) => `${ops}/skus/barcode-lookup?code=${encodeURIComponent(code)}`,
 
   /** 补货 / 效期 */
+  /** P1 第1批：运营后台备货单管理（CB-104 后台页） */
+  prepOrdersList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/prep-orders?${query}`
+      : `${ops}/prep-orders?${query.toString()}`,
+  prepOrder: (prepOrderId: string | number) =>
+    `${ops}/prep-orders/${encodeURIComponent(String(prepOrderId))}`,
+  prepOrdersBatchUpdateItems: `${ops}/prep-orders/batch-update-items`,
+  prepOrdersExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/prep-orders/export?${query}`
+      : `${ops}/prep-orders/export?${query.toString()}`,
   replenishmentSummary: `${ops}/replenishment/summary`,
   replenishmentPlan: `${ops}/replenishment/plan`,
   // CB-018①：按补货建议直接生成补货任务（不经路线规划）；body 可空 { deviceId, assigneeUserId? }
@@ -551,6 +610,9 @@ export const AdminEndpoints = {
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}`,
   warehouseStocktakeLine: (stocktakeId: string | number, lineId: string | number) =>
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/lines/${encodeURIComponent(String(lineId))}`,
+  /** 盘盈加行（账外实物，空仓建单后入口） */
+  warehouseStocktakeSurplusLine: (stocktakeId: string | number) =>
+    `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/surplus-lines`,
   warehouseStocktakeComplete: (stocktakeId: string | number) =>
     `${ops}/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/complete`,
   /** P2-6：完成并过账（一个动作） */
@@ -1133,6 +1195,18 @@ export const AdminEndpoints = {
     typeof query === 'string'
       ? `${ops}/reports/stock-health/export?${query}`
       : `${ops}/reports/stock-health/export?${query.toString()}`,
+  /** P1 第1批：滞销/风险货柜 + 首页排行榜（CB-110） */
+  slowMoverConfig: `${ops}/reports/slow-mover-config`,
+  slowMoversList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/reports/slow-movers?${query}`
+      : `${ops}/reports/slow-movers?${query.toString()}`,
+  cabinetRiskList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/reports/cabinet-risk?${query}`
+      : `${ops}/reports/cabinet-risk?${query.toString()}`,
+  dashboardRankings: (days: number, limit = 5) =>
+    `${ops}/dashboard/rankings?days=${encodeURIComponent(String(days))}&limit=${encodeURIComponent(String(limit))}`,
   /** 补货记录明细导出（服务端整表，字段按系统实际补货行；query: fromDate/toDate=YYYY-MM-DD） */
   replenishmentRecordsExport: (query: URLSearchParams | string) =>
     typeof query === 'string'

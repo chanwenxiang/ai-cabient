@@ -80,6 +80,13 @@ function testSources() {
 // value = { job: 'build' | 'integration', why: 人话依据 }
 const GUARDED = new Map([
   [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/MerchantSkuShelfSqlIT.java',
+    {
+      job: 'integration',
+      why: 'V677 商户端下架标记真库实证：failsafe 跑（*IT.java）；Testcontainers 全新 PG 跑全量 Flyway 至 V677，钉三列与权限种子（按 perm_code 分组恰为 merchant）、CAS 并发双提交只生效一次、全店上架不复活单柜下架、低库存 SQL 排除下架行与空集合查询守卫'
+    }
+  ],
+  [
     'services/trade-service/src/test/java/com/aicabinet/trade/integration/PreauthStaleFrozenBackfillMigrationSqlIT.java',
     {
       job: 'integration',

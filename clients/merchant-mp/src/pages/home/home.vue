@@ -167,7 +167,13 @@
            本格只留非 Tab 的高频入口，权限仍与 merchant-nav 配置同源。 -->
       <view
         v-if="
-          canReplenishment || canBusiness || canStocktake || canOrders || canWallet || canPricing
+          canReplenishment ||
+          canBusiness ||
+          canStocktake ||
+          canWarehouseStocktake ||
+          canOrders ||
+          canWallet ||
+          canPricing
         "
         class="quick-row"
       >
@@ -212,6 +218,21 @@
             aria-hidden="true"
           />
           <text class="quick-label">柜机盘点</text>
+        </view>
+        <view
+          v-if="canWarehouseStocktake"
+          class="quick-item"
+          role="button"
+          aria-label="仓库盘点"
+          @click="goWarehouseStocktake"
+        >
+          <image
+            class="quick-icon"
+            :src="menuIcon('check-circle')"
+            mode="aspectFit"
+            aria-hidden="true"
+          />
+          <text class="quick-label">仓库盘点</text>
         </view>
         <!-- 竞品惯例：经营/营收入口应在首屏可及，而非只藏在页尾「经营工具」网格里 -->
         <view
@@ -485,6 +506,8 @@ function badgeText(count?: number | null) {
 }
 /** 盘点门（与盘点页、柜机详情同一条：merchant:slots:edit） */
 const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
+/** 仓库盘点入口：与 merchant-nav warehouse-stocktake 条目同权限码 */
+const canWarehouseStocktake = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
 
 /**
  * 今日补货按柜机聚合：同一台柜可能有多个进行中任务（运营按建议建一张 + 商户自主发起一张），
@@ -560,6 +583,10 @@ function goPrepList() {
 /** 不带 deviceId：盘点页到柜边扫码选柜（开错门风险由扫码兜住） */
 function goDeviceStocktake() {
   uni.navigateTo({ url: '/pages/device-stocktake/device-stocktake' });
+}
+
+function goWarehouseStocktake() {
+  uni.navigateTo({ url: '/pages/warehouse-stocktake/warehouse-stocktake' });
 }
 
 /** 新手入口显隐：未关闭且未全部完成才显示；无缓存（首次）默认显示。 */

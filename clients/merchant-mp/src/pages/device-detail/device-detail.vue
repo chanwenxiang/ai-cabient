@@ -172,6 +172,16 @@
             >
               <text>申请维修</text>
             </view>
+            <!-- 盘点入口可达：带当前柜机进入柜机盘点页（现场仍须扫码/开门核对实物） -->
+            <view
+              v-if="canStocktake"
+              class="action-cell"
+              role="button"
+              aria-label="去盘点"
+              @click="goDeviceStocktake"
+            >
+              <text>去盘点</text>
+            </view>
           </view>
         </view>
 
@@ -618,6 +628,7 @@ const canRequest = computed(() => hasPerm(me.value, 'merchant:replenishment:requ
 const canAnalytics = computed(() => hasPerm(me.value, 'merchant:analytics:view'));
 const canControl = computed(() => hasPerm(me.value, 'merchant:device:control'));
 const canRepairView = computed(() => hasPerm(me.value, 'merchant:repair:view'));
+const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
 
 /** CB-050 扩展：快捷操作入口 */
 function goTallyRecords() {
@@ -1045,6 +1056,12 @@ function goRequest() {
 function goRepair() {
   uni.navigateTo({
     url: `/pages/repair-requests/repair-requests?deviceId=${encodeURIComponent(deviceId.value)}`
+  });
+}
+
+function goDeviceStocktake() {
+  uni.navigateTo({
+    url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}`
   });
 }
 

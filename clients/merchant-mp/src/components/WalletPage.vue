@@ -118,6 +118,15 @@
           >
             <view class="picker">提现方式：{{ selectedPayoutAccountLabel }}</view>
           </picker>
+          <view
+            v-if="canManagePayoutAccounts"
+            class="payout-settings-link"
+            role="button"
+            aria-label="打开提现设置"
+            @click="goPayoutSettings"
+          >
+            <text>提现设置（收款账户管理）</text>
+          </view>
           <app-button
             :disabled="submitting || payoutPending"
             :loading="submitting"
@@ -486,7 +495,23 @@ const feePreview = computed(() => {
 });
 
 // H53：多商户绑定时的提现商户选择；单商户不渲染选择器、请求也不带 merchantId
-const { me, refresh: refreshMerchantMe } = useMerchantMe();
+const { me, meFromServer, refresh: refreshMerchantMe } = useMerchantMe();
+const canManagePayoutAccounts = computed(
+  () =>
+    props.role === 'merchant' &&
+    !!me.value &&
+    meFromServer.value &&
+    hasPerm(me.value, 'merchant:wallet:payout-account')
+);
+
+function goPayoutSettings() {
+  const mid =
+    selectedMerchantId.value ||
+    (multiMerchant.value ? '' : boundMerchants.value[0]?.merchantId || '');
+  uni.navigateTo({
+    url: `/pages/wallet/wallet-settings${mid ? `?merchantId=${encodeURIComponent(mid)}` : ''}`
+  });
+}
 const selectedMerchantId = ref('');
 const boundMerchants = computed(() => (props.role === 'merchant' ? me.value?.merchants || [] : []));
 const multiMerchant = computed(() => boundMerchants.value.length > 1);
@@ -1247,6 +1272,19 @@ defineExpose({ reload: load });
   font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--text-primary);
+}
+.payout-settings-link {
+  margin-bottom: var(--gap-sm);
+  min-height: 88rpx;
+  min-width: 88rpx;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  color: var(--brand);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 .tip {
   display: block;

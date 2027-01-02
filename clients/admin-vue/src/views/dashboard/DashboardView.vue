@@ -298,6 +298,8 @@
       </el-col>
     </el-row>
 
+    <RankingsPanel />
+
     <el-card ref="alertQueueRef" class="page-card queue-card" shadow="never">
       <template #header>
         <div class="page-card-head">
@@ -404,6 +406,7 @@ import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { buildTodayBandLinks, sumTodayBandLinks, type TodayBandLink } from './dashboardTodayBand';
 
 import InlineNotice from '@/components/InlineNotice.vue';
+import RankingsPanel from '@/components/dashboard/RankingsPanel.vue';
 interface OpsStats {
   deviceTotal?: number;
   deviceOnline?: number;

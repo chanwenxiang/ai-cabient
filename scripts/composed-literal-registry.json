@@ -602,6 +602,14 @@
       "count": 1,
       "classification": "internal",
       "why": "V668 采购退货幂等载荷指纹 purchaseReturnFingerprint：逐行意图串以 \\u0003 连接后与 \\u0001/\\u0002 分隔的规范串一并 SHA-256 落 payload_fingerprint，无 split 解析读侧；改分隔符/字段序会使存量指纹比对必失败（同键重试误判异载荷 409），须走迁移"
+    },
+    {
+      "file": "services/trade-service/src/main/java/com/aicabinet/trade/service/ProductLibraryService.java",
+      "sep": ",",
+      "kind": "writer",
+      "count": 1,
+      "classification": "DISPLAY_ONLY",
+      "why": "审计 detail 文案拼接（String.join(\",\", merchantIds) 组 orgs=商户ID列表）仅写入 admin_audit_log.detail 供后台回显，仓内无对应分隔符解析读侧（R22-1 无写读往返）"
     }
   ]
 }

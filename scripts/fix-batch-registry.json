@@ -8205,6 +8205,18 @@
     {
       "commit": "358628146148bdad4654c190b0a9202bfb6ebb35",
       "why": "本轮推送前预检修复：consumer-mp 授权页 onCloseAuthorization 提前 return 使 TS 收窄 authState 类型、await 后与 closed 比对被判无重叠（TS2367）；改为经局部常量取当前态，单文件类型修复、不挂审计条目，故入白名单带理由；验证 vue-tsc 0 错 + consumer-mp vitest 690 绿"
+    },
+    {
+      "commit": "fc91cfdc7cd8634620050c8dc00ca42a3815721c",
+      "why": "低成本高风险三小修合并提交：欠款名单 CSV 导出纳管 ExportGuardAspect 与双码 AND、商户门户保存配置后端忽略 stockoutThresholdPct、催缴短信以 notification_log 真实投递为准打标。属多源审查小项合并修复，不挂单一审计报告条目号，无法按「条目→文件+totalItems」对账，故入白名单带理由（验证：相关 5 个测试类 58 例本地 mvn 全绿）。"
+    },
+    {
+      "commit": "eaace9964aa5d0bd8fe5b3bbe07c4596d62436a3",
+      "why": "p1-batch1 合并收口：PrepOrderAdminView 硬编码状态文案「已完成」被 local/no-hardcoded-status-label 判红，改走新增 shared-dict prep_order_status 族（文案沿用本批原定四态：待确认/已生成/已完成/已撤销）并清除未用 auth 变量；属 lint 门禁驱动的单文件收口，不挂审计条目号，无法按「条目→文件+totalItems」对账，故入白名单带理由（验证：admin type-check 0 错 + p1-batch1 vitest 5/5 + shared-dict dict.spec 全过 + eslint 两文件 0 问题）"
+    },
+    {
+      "commit": "4452a13d12b8854b106102f38c05a3dcbbd6c393",
+      "why": "p1-batch1 合并后预检四门禁收口：①OpsStockRiskService.computeSlowMovers 补 inv.isOffShelf() 排除（对齐 MerchantSlowMoverService 与 V677 已拍板「下架品不产生滞销假待办」口径，off-shelf-shortage-guard 判红修复）；②pending-state-registry 登记 ProductLibraryItem 状态线（人工启停无推进器，盘点待核缺口在册）；③composed-literal-registry 登记 ProductLibraryService 审计 detail 的 , writer（DISPLAY_ONLY 无解析读侧）；④p1-batch1 测试正则 \\s*100 改 \\s{0,}100 绕开 yuan-to-cents 字面量歧义（断言语义不变）。属多门禁交叉收口非单一审计批次，无法按条目对账，故入白名单；验证：4 门禁单跑全绿 + 相关 3 测试类 36 例 mvn 全绿"
     }
   ]
 }

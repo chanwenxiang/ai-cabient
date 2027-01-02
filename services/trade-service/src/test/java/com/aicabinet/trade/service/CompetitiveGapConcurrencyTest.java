@@ -102,6 +102,55 @@ class CompetitiveGapConcurrencyTest {
     }
 
     @Test
+    void saveOpsConfigInternal_merchantPath_ignoresStockoutThresholdPct() {
+        when(distributedLockService.tryLock(
+                MerchantService.merchantLockKey("M-100"), 60L, 5L)).thenReturn(true);
+        com.aicabinet.trade.domain.MerchantOpsConfig existing =
+                new com.aicabinet.trade.domain.MerchantOpsConfig();
+        existing.setMerchantId("M-100");
+        existing.setStockingType("CAPACITY");
+        existing.setStockoutThresholdPct(70);
+        existing.setTallyMode("INDEPENDENT");
+        when(opsConfigMapper.findByIdForUpdate("M-100"))
+                .thenReturn(java.util.Optional.of(existing));
+
+        // 商户门户路径（MerchantPortalService.saveMyOpsConfig → saveOpsConfigInternal）
+        // 即使后端直接收到 stockoutThresholdPct=30，也必须显式忽略（2026-10-28 拍板按后台阈值统一）。
+        com.aicabinet.common.dto.MerchantOpsConfigDto saved = service.saveOpsConfigInternal(
+                1L, "M-100", new com.aicabinet.common.dto.MerchantOpsConfigDto(
+                        "M-100", "CAPACITY", 30, "INDEPENDENT",
+                        true, "ADD_QTY", false, false, 0));
+
+        assertEquals(70, saved.stockoutThresholdPct());
+        assertEquals(70, existing.getStockoutThresholdPct());
+        verify(opsConfigMapper).save(existing);
+    }
+
+    @Test
+    void saveOpsConfig_opsPath_stillAppliesStockoutThresholdPct() {
+        when(distributedLockService.tryLock(
+                MerchantService.merchantLockKey("M-100"), 60L, 5L)).thenReturn(true);
+        com.aicabinet.trade.domain.MerchantOpsConfig existing =
+                new com.aicabinet.trade.domain.MerchantOpsConfig();
+        existing.setMerchantId("M-100");
+        existing.setStockingType("CAPACITY");
+        existing.setStockoutThresholdPct(70);
+        existing.setTallyMode("INDEPENDENT");
+        when(opsConfigMapper.findByIdForUpdate("M-100"))
+                .thenReturn(java.util.Optional.of(existing));
+
+        // 运营后台路径不受影响，仍可按入参保存
+        com.aicabinet.common.dto.MerchantOpsConfigDto saved = service.saveOpsConfig(
+                1L, "M-100", new com.aicabinet.common.dto.MerchantOpsConfigDto(
+                        "M-100", "CAPACITY", 30, "INDEPENDENT",
+                        true, "ADD_QTY", false, false, 0));
+
+        assertEquals(30, saved.stockoutThresholdPct());
+        assertEquals(30, existing.getStockoutThresholdPct());
+        verify(opsConfigMapper).save(existing);
+    }
+
+    @Test
     void deletePhoneVerify_whenRecordMissing_unlocksLock() {
         when(distributedLockService.tryLock(
                 CompetitiveGapService.phoneVerifyLogLockKey(55L), 60L, 5L))

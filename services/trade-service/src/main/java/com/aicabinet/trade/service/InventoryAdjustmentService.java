@@ -214,6 +214,19 @@ public class InventoryAdjustmentService {
             String refPrefix, InventoryAdjustmentService adjustmentService,
             InventoryLotService lotService, DeviceSkuInventoryMapper inventoryRepository,
             String responsibleParty) {
+        return applyManualTargetQuantity(deviceId, skuId, targetQuantity, source, operatorId,
+                refPrefix, adjustmentService, lotService, inventoryRepository, responsibleParty, null);
+    }
+
+    /**
+     * 运营纠错调账（后台编辑库存）带原因版本：原因原文随调整单 reason 落库可追溯；
+     * 缺省 reason=null 保持旧文案（存量调用方兼容）。
+     */
+    public static ManualTargetResult applyManualTargetQuantity(
+            String deviceId, String skuId, Integer targetQuantity, String source, Long operatorId,
+            String refPrefix, InventoryAdjustmentService adjustmentService,
+            InventoryLotService lotService, DeviceSkuInventoryMapper inventoryRepository,
+            String responsibleParty, String reasonText) {
         String dev = deviceId == null ? "" : deviceId.trim();
         String sku = skuId == null ? "" : skuId.trim();
         if (dev.isEmpty() || sku.isEmpty()) {
@@ -231,10 +244,12 @@ public class InventoryAdjustmentService {
             return new ManualTargetResult(current, current, inv, null);
         }
         String refId = refPrefix + dev + "-" + sku + "-" + BizIds.nextNumeric();
+        String reasonNote = trimToNull(reasonText);
         if (targetQuantity > current) {
             int delta = targetQuantity - current;
-            String reason = "后台手工调库：台账 " + current + " → 目标 " + targetQuantity
-                    + "（盘盈 +" + delta + "）";
+            String reason = "运营纠错调账：台账 " + current + " → 目标 " + targetQuantity
+                    + "（盘盈 +" + delta + "）"
+                    + (reasonNote == null ? "" : "；原因：" + reasonNote);
             GainRequestResult gain = adjustmentService.requestGains(dev, source, operatorId,
                     reason, null, refId,
                     List.of(new GainLine(sku, targetQuantity, current)));
@@ -254,7 +269,8 @@ public class InventoryAdjustmentService {
         {
             String party = responsibleParty == null ? PARTY_UNDETERMINED : responsibleParty;
             LossRequestResult loss = adjustmentService.requestLoss(dev, source, operatorId,
-                    "后台手工调库盘亏：台账 " + current + " → 目标 " + targetQuantity,
+                    "运营纠错调账盘亏：台账 " + current + " → 目标 " + targetQuantity
+                            + (reasonNote == null ? "" : "；原因：" + reasonNote),
                     null, refId, party,
                     com.aicabinet.common.constants.WriteOffReasonCategory.SHRINKAGE,
                     null, null, "OTHER",
@@ -990,8 +1006,12 @@ public class InventoryAdjustmentService {
         });
     }
 
-    /** 盘盈入账：实际效期可售才入可售批次，否则 BLOCKED 待核（不伪造效期）。 */
-    private void applyGainLot(InventoryAdjustment row, SkuCatalog sku, Long operatorId) {
+    /**
+     * 盘盈入账：实际效期可售才入可售批次，否则 BLOCKED 待核（不伪造效期）。
+     * 同步落 expiry_pending_verify 显式标记，供后台待核效期列表/商户结果区分
+     * 「小额免审已可售」「待核保质期」，不再靠批次状态逐条反推。
+     */
+    private boolean applyGainLot(InventoryAdjustment row, SkuCatalog sku, Long operatorId) {
         // 三元混 null/int 会按数值提升拆箱 Integer ⇒ costCents 为 null 时 NPE；显式分支保持 null=未知语义
         Integer gainCostCents = null;
         if (row.getTotalCostCents() != null) {
@@ -1001,7 +1021,8 @@ public class InventoryAdjustmentService {
         }
         InventoryLotService.LotMovementRef ref = new InventoryLotService.LotMovementRef(
                 BIZ_TYPE, row.getDocNo(), operatorId);
-        if (isGainExpirySellable(row, sku)) {
+        boolean sellable = isGainExpirySellable(row, sku);
+        if (sellable) {
             inventoryLotService.addRestock(row.getDeviceId(), row.getSkuId(),
                     new InventoryLotService.RestockCommand(row.getBatchNo(), row.getProductionDate(),
                             row.getExpiryDate(), row.getDelta(), ref, gainCostCents));
@@ -1009,6 +1030,12 @@ public class InventoryAdjustmentService {
             inventoryLotService.addBlockedGainLot(row.getDeviceId(), row.getSkuId(), row.getBatchNo(),
                     row.getProductionDate(), row.getExpiryDate(), row.getDelta(), ref, gainCostCents);
         }
+        boolean blocked = !sellable;
+        row.setExpiryPendingVerify(blocked);
+        if (row.getAdjustmentId() != null) {
+            adjustmentRepository.markExpiryPendingVerify(row.getAdjustmentId(), blocked);
+        }
+        return blocked;
     }
 
     private static boolean isGainExpirySellable(InventoryAdjustment row, SkuCatalog sku) {
@@ -1116,6 +1143,8 @@ public class InventoryAdjustmentService {
     public List<InventoryAdjustmentDto> verifyGainExpiry(Long operatorId, String docNo,
                                                          LocalDate productionDate,
                                                          LocalDate expiryDate) {
+        // CONCURRENCY: 批次放行走 inventoryLotService.verifyBlockedLotExpiry 内 runWithDeviceLotLock
+        // （aicabinet:lock:device:{deviceId}）；调整单标记仅写本行效期/待核列，状态终态已由 markReviewed 条件 UPDATE 占位。
         if (docNo == null || docNo.isBlank() || expiryDate == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "调整单号与实际到期日期必填");
         }
@@ -1128,7 +1157,8 @@ public class InventoryAdjustmentService {
         Instant now = Instant.now();
         for (InventoryAdjustment row : rows) {
             if (!STATUS_APPROVED.equals(row.getStatus()) || row.getDelta() <= 0
-                    || row.getBatchNo() == null || row.getExpiryVerifiedAt() != null) {
+                    || row.getBatchNo() == null || row.getExpiryVerifiedAt() != null
+                    || row.getDeviceId() == null || row.getDeviceId().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "该盘盈单不在待核效期状态：" + id);
             }
@@ -1137,6 +1167,7 @@ public class InventoryAdjustmentService {
             row.setProductionDate(productionDate);
             row.setExpiryDate(expiryDate);
             row.setExpiryVerifiedAt(now);
+            row.setExpiryPendingVerify(false);
             adjustmentRepository.updateById(row);
         }
         if (auditService != null) {
@@ -1262,7 +1293,8 @@ public class InventoryAdjustmentService {
                 row.getCostCents(), row.getBatchNo(), row.getSubmitterId(), row.getApproverId(),
                 row.getApprovalRemark(), row.getCreatedAt(), row.getFinishedAt(),
                 row.getResponsibleParty(), row.getProductionDate(), row.getExpiryDate(),
-                row.getExpiryVerifiedAt(), row.getWarehouseId(), row.getBinId());
+                row.getExpiryVerifiedAt(), row.getWarehouseId(), row.getBinId(),
+                Boolean.TRUE.equals(row.getExpiryPendingVerify()));
     }
 
     private long approvedGainDailyCents(Long submitterId) {

@@ -6,6 +6,8 @@ import { loadRuntimeDict as sharedLoadRuntimeDict } from '@aicabinet/shared-uni/
 import { localizeApiMessage } from '@aicabinet/shared-uni/format';
 import { withQuery } from '@aicabinet/shared-uni/query';
 import { clearPreferredDeviceId } from '@/utils/preferred-device';
+import { clearFilterMemory } from '@/utils/filter-memory';
+import { PRICING_FILTER_KEY } from '@/utils/pricing-shelf';
 import { getOrgFilter, resolveExportMerchantId, setOrgFilter } from '@/utils/org-filter';
 import {
   mpRequest,
@@ -194,6 +196,12 @@ export function clearSession() {
   }
   try {
     setOrgFilter('');
+  } catch {
+    /* ignore */
+  }
+  try {
+    // 定价页筛选（柜机/关键词/上下架状态）同样按 merchant_user_id 拼键，须在删 USER_KEY 前清
+    clearFilterMemory(PRICING_FILTER_KEY);
   } catch {
     /* ignore */
   }
@@ -923,6 +931,20 @@ export const merchantApi = {
       'PATCH',
       body
     ),
+  /** V677：商户端商品下架（scope=CABINET 仅本柜 / STORE 全店；deviceId 为锚点柜机） */
+  offShelfPricing: (skuId: string, body: { scope: 'CABINET' | 'STORE'; deviceId: string }) =>
+    request<import('@aicabinet/shared-types').MerchantSkuShelfResult>(
+      MerchantEndpoints.pricingSkuOffShelf(skuId),
+      'POST',
+      body
+    ),
+  /** V677：商户端商品上架/恢复（STORE 只恢复全店下架带走的柜机，不复活此前单柜下架的柜） */
+  onShelfPricing: (skuId: string, body: { scope: 'CABINET' | 'STORE'; deviceId: string }) =>
+    request<import('@aicabinet/shared-types').MerchantSkuShelfResult>(
+      MerchantEndpoints.pricingSkuOnShelf(skuId),
+      'POST',
+      body
+    ),
   /** 第四轮 B2：勾选多柜同价批量保存，逐条回结果（单条失败不整批回滚） */
   batchUpdatePricing: (
     items: {
@@ -1193,6 +1215,49 @@ export const merchantApi = {
   /** 批次2 提现撤回：仅待审核可撤，冻结金额释放回可用余额 */
   walletWithdrawWithdraw: (requestId: number | string) =>
     request(MerchantEndpoints.walletWithdrawWithdraw(requestId), 'POST'),
+  /** ⑤ 提现设置：收款账户列表（仅掩码） */
+  walletPayoutAccounts: (merchantId?: string) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem[]>(
+      withQuery(MerchantEndpoints.walletPayoutAccounts, { merchantId })
+    ),
+  walletPayoutAccountCreate: (body: {
+    merchantId?: string;
+    accountType: string;
+    channel: string;
+    accountName: string;
+    accountNo: string;
+    asDefault?: boolean;
+    clientRequestNo: string;
+  }) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem>(
+      MerchantEndpoints.walletPayoutAccounts,
+      'POST',
+      body
+    ),
+  walletPayoutAccountUpdate: (
+    accountId: number | string,
+    body: {
+      merchantId?: string;
+      accountType: string;
+      channel: string;
+      accountName: string;
+      accountNo?: string;
+      expectedVersion: number;
+    }
+  ) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem>(
+      MerchantEndpoints.walletPayoutAccount(accountId),
+      'PUT',
+      body
+    ),
+  walletPayoutAccountSetDefault: (
+    accountId: number | string,
+    body: { merchantId?: string; expectedVersion?: number }
+  ) => request(MerchantEndpoints.walletPayoutAccountDefault(accountId), 'POST', body),
+  walletPayoutAccountDisable: (
+    accountId: number | string,
+    body: { merchantId?: string; expectedVersion?: number }
+  ) => request(MerchantEndpoints.walletPayoutAccountDisable(accountId), 'POST', body),
   /** 线长提现撤回：仅待审核可撤（与商户同构） */
   lineWalletWithdrawWithdraw: (requestId: number | string) =>
     request(MerchantEndpoints.lineWalletWithdrawWithdraw(requestId), 'POST'),
@@ -1401,6 +1466,11 @@ export const merchantApi = {
         ? `${MerchantEndpoints.replenishmentPrepPreview}?includeZero=true`
         : MerchantEndpoints.replenishmentPrepPreview
     ),
+  /** 商品库/模板导出（CB-109）：返回绝对 URL，交给 downloadAuthedFile 鉴权下载；query 为 toQuery 纯字符串（不传 page/size） */
+  productLibraryItemsExportUrl: (query: string = '') =>
+    merchantAbsUrl(MerchantEndpoints.productLibraryExport(query)),
+  distributionTemplatesExportUrl: (query: string = '') =>
+    merchantAbsUrl(MerchantEndpoints.distributionTemplatesExport(query)),
   /** 备货单列表（CB-104）：status=DRAFT 待锁定 / LOCKED 已锁定；返回信封带 total/truncated */
   prepOrders: (status?: string) =>
     request<import('@aicabinet/shared-types').OpenApiMerchantPrepOrderListDto>(
@@ -1545,6 +1615,30 @@ export const merchantApi = {
       MerchantEndpoints.warehouseStocktakeLine(stocktakeId, lineId),
       'PUT',
       body
+    ),
+  /** 盘盈加行：账外实物补录（空仓建单后入口） */
+  warehouseStocktakeSurplusLine: (
+    stocktakeId: number,
+    body: {
+      skuId: string;
+      batchNo: string;
+      binId: number;
+      countedQty: number;
+      productionDate: string | null;
+      expiryDate: string;
+      diffReason: string | null;
+      notes: string | null;
+    }
+  ) =>
+    request<import('@aicabinet/shared-types').OpenApiStocktakeLineDto>(
+      MerchantEndpoints.warehouseStocktakeSurplusLine(stocktakeId),
+      'POST',
+      body
+    ),
+  /** 盘盈加行可选货位（本人负责分仓启用货位） */
+  warehouseStocktakeBins: (stocktakeId: number) =>
+    request<Array<{ binId: number; binCode?: string; binName?: string; status?: string }>>(
+      MerchantEndpoints.warehouseStocktakeBins(stocktakeId)
     ),
   warehouseStocktakeComplete: (stocktakeId: number) =>
     request<import('@aicabinet/shared-types').OpenApiStocktakeDto>(

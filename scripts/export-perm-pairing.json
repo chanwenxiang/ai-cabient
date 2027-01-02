@@ -1,111 +1,101 @@
 {
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java::exportRiskEvents": {
-    "listCodes": [
-      "ops:risk:list"
-    ],
+    "listCodes": ["ops:risk:list"],
     "why": "双码 AND：ops:risk:export + ops:risk:list（注解+service）。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsRiskController.java::exportBlacklist": {
-    "listCodes": [
-      "ops:risk:blacklist"
-    ],
+    "listCodes": ["ops:risk:blacklist"],
     "why": "双码 AND：ops:risk:export + ops:risk:blacklist（注解+service）；黑名单查询封顶5000行。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::salesReportsExport": {
-    "listCodes": [
-      "ops:sales-report:list"
-    ],
+    "listCodes": ["ops:sales-report:list"],
     "why": "安全路2：专门导出码 ops:report:export + 列表码 ops:sales-report:list 双查，不再只凭列表码。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsWarehouseController.java::exportCloseSheet": {
-    "listCodes": [
-      "ops:warehouse:list"
-    ],
+    "listCodes": ["ops:warehouse:list"],
     "why": "安全路2：专门导出码 ops:warehouse:export + 列表码 ops:warehouse:list 双查；按closeId单张月结单。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/AdminDashboardController.java::exportSessions": {
-    "listCodes": [
-      "ops:session:list"
-    ],
+    "listCodes": ["ops:session:list"],
     "why": "安全路2：ops:session:export + ops:session:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/AdminDashboardController.java::exportOrders": {
-    "listCodes": [
-      "ops:order:list"
-    ],
+    "listCodes": ["ops:order:list"],
     "why": "安全路2：ops:order:export + ops:order:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantAdminController.java::exportRevenueSplits": {
-    "listCodes": [
-      "ops:merchant:split"
-    ],
+    "listCodes": ["ops:merchant:split"],
     "why": "安全路2：ops:merchant:export + ops:merchant:split 双码 AND（注解+service）。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportSettlements": {
-    "listCodes": [
-      "merchant:settlements:view"
-    ],
+    "listCodes": ["merchant:settlements:view"],
     "why": "安全路2：merchant:settlements:export + merchant:settlements:view 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportOrders": {
-    "listCodes": [
-      "merchant:orders:list"
-    ],
+    "listCodes": ["merchant:orders:list"],
     "why": "安全路2：merchant:reports:export + merchant:orders:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportSplits": {
-    "listCodes": [
-      "merchant:splits:list"
-    ],
+    "listCodes": ["merchant:splits:list"],
     "why": "安全路2：merchant:reports:export + merchant:splits:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::exportDeviceReports": {
-    "listCodes": [
-      "merchant:reports:view"
-    ],
+    "listCodes": ["merchant:reports:view"],
     "why": "安全路2：merchant:reports:export + merchant:reports:view 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantPortalController.java::salesReportsExport": {
-    "listCodes": [
-      "merchant:analytics:view"
-    ],
+    "listCodes": ["merchant:analytics:view"],
     "why": "安全路2：merchant:reports:export + merchant:analytics:view 双码 AND（注解明示，service层亦查）。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::exportDailyBills": {
-    "listCodes": [
-      "ops:fund:list"
-    ],
+    "listCodes": ["ops:fund:list"],
     "why": "安全路2：ops:fund:export + ops:fund:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsGapFeaturesController.java::exportStockHealth": {
-    "listCodes": [
-      "ops:stock-health:list"
-    ],
+    "listCodes": ["ops:stock-health:list"],
     "why": "安全路2：ops:stock-health:export + ops:stock-health:list 双码 AND。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReplenishmentController.java::exportReplenishmentRoutes": {
-    "listCodes": [
-      "ops:replenishment:list"
-    ],
+    "listCodes": ["ops:replenishment:list"],
     "why": "安全路2：ops:replenishment:export + ops:replenishment:list 双码 AND（注解+service）。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsWarehouseController.java::exportWarehouse": {
-    "listCodes": [
-      "ops:warehouse:list"
-    ],
+    "listCodes": ["ops:warehouse:list"],
     "why": "安全路2：ops:warehouse:export + ops:warehouse:list 双码 AND（注解+service）；各tab行数封顶5000。 统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReportExportController.java::exportReplenishmentRecords": {
-    "listCodes": [
-      "ops:replenishment:list"
-    ],
+    "listCodes": ["ops:replenishment:list"],
     "why": "补货记录明细导出：ops:replenishment:export + ops:replenishment:list 双码 AND（注解+service）；设备范围下推。统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
   },
   "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsReportExportController.java::exportSalesSummary": {
-    "listCodes": [
-      "ops:sales-report:list"
-    ],
+    "listCodes": ["ops:sales-report:list"],
     "why": "销售汇总导出：ops:report:export + ops:sales-report:list 双码 AND（注解+service）；设备范围下推。统一经 ExportGuardAspect 限流/行数封顶/审计留痕。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsPrepOrderController.java::export": {
+    "listCodes": ["ops:prep-order:list"],
+    "why": "备货单导出：ops:prep-order:export + ops:prep-order:list 双码 AND（注解+service）；与列表同状态/关键词/数据范围，超5000行显式拒绝。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsProductLibraryController.java::exportItems": {
+    "listCodes": ["ops:product-library:list"],
+    "why": "商品库导出：ops:product-library:export + ops:product-library:list 双码 AND（注解+service）；与列表同筛选/数据范围，超5000行显式拒绝。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/OpsProductLibraryController.java::exportTemplates": {
+    "listCodes": ["ops:product-library:list"],
+    "why": "铺货模板导出：ops:product-library:export + ops:product-library:list 双码 AND（注解+service）；与列表同筛选/数据范围，超5000行显式拒绝。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantProductLibraryController.java::exportItems": {
+    "listCodes": ["merchant:product-library:view"],
+    "why": "安全路2：merchant:product-library:export + merchant:product-library:view 双码 AND（注解+service，V682 新增导出码）；service 再验门户/组织范围闸；统一经 ExportGuardAspect 限流/行数封顶/审计留痕 + 业务审计 PRODUCT_LIBRARY_ITEMS_EXPORT。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantProductLibraryController.java::exportTemplates": {
+    "listCodes": ["merchant:product-library:view"],
+    "why": "安全路2：merchant:product-library:export + merchant:product-library:view 双码 AND（注解+service，V682 新增导出码）；service 再验门户/组织范围闸；统一经 ExportGuardAspect 限流/行数封顶/审计留痕 + 业务审计 DISTRIBUTION_TEMPLATES_EXPORT。"
+  },
+  "services/trade-service/src/main/java/com/aicabinet/trade/api/MerchantWalletController.java::exportArrearsCsv": {
+    "listCodes": [
+      "ops:merchant-withdraw:list"
+    ],
+    "why": "安全路2：欠款名单 CSV 导出：ops:finance:export + ops:merchant-withdraw:list 双码 AND（注解+service）；含联系电话故不得只凭列表码导出。统一经 ExportGuardAspect 限流/5000 行封顶/EXPORT 审计留痕。"
   },
   "exemptions": {}
 }

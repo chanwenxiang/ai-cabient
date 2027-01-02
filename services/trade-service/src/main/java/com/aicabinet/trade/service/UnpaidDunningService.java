@@ -215,6 +215,12 @@ public class UnpaidDunningService {
     /**
      * 发催缴短信（走既有通知链路：模板 channels 含 SMS 才会真发）。
      *
+     * <p>🔴 成功判定以**真实投递结果**为准（notification_log 的 SMS/SENT 行），不再只看总闸
+     * {@code notify.sms.enabled}：真实投递在 outbox（异步/同步都经外部渠道落 SENT/FAILED 日志），
+     * 失败 / 无手机号 / 总闸关闭 / 模板未配 SMS 通道 / 偏好关闭均返回未成功且**不写节流时刻**，
+     * 由调用方不打标、下一轮重试（V572 至少一次）。总闸关闭时不调用通知链路，避免 outbox 幂等键
+     * 被「无 SMS 的空投递」占成 SENT 导致总闸恢复后永远发不出去。
+     *
      * @param force 运营手动催缴时为 true，跳过「24h 内已催过」节流（人工催缴应即时生效）
      */
     public DunningResult remindBySms(CabinetOrder order, boolean force) {
@@ -238,6 +244,14 @@ public class UnpaidDunningService {
             return new DunningResult(false, "NONE",
                     "催缴间隔未到（" + throttleMinutes() + " 分钟），请稍后再试");
         }
+        if (!notifyChannelSwitch.smsEnabled()) {
+            // 总闸关闭：不投递、不打标、不写节流时刻 ⇒ 下一轮重试（总闸恢复后仍能真发）
+            log.info("dunning skipped: sms channel disabled userId={} orderId={}",
+                    userId, order.getOrderId());
+            return new DunningResult(false, "NONE",
+                    "催缴短信通道未开启（NOTIFY_SMS_ENABLED=false），本轮不发短信，下轮重试");
+        }
+        // A3：金额走未收口径（unpaidCents），不是应付全额
         String amount = BigDecimal.valueOf(unpaidCents, 2).stripTrailingZeros().toPlainString();
         try {
             notificationService.notifyConsumer(
@@ -246,17 +260,19 @@ public class UnpaidDunningService {
                     Map.of("orderId", order.getOrderId(), "amount", amount),
                     ORDER,
                     order.getOrderId());
+            // 以真实投递结果为准：只有 SMS 渠道真的投递成功（notification_log 落 SMS/SENT）才算成功；
+            // 渠道失败 / outbox 重试中 / 无手机号 / 模板未配 SMS 通道都不会有 SENT 行 ⇒ 不写节流时刻，
+            // 返回 FAILED 让调用方不打标、下一轮重试（并计入失败运营卡）。
+            boolean delivered = notificationService.isSmsDelivered(
+                    userId, "unpaid_order_dunning", ORDER, order.getOrderId());
+            if (!delivered) {
+                log.warn("dunning sms not delivered userId={} orderId={}", userId, order.getOrderId());
+                return new DunningResult(false, "FAILED", "催缴短信未送达，已记日志");
+            }
             markReminded(userId);
-            // notifyConsumer 内部已按模板 channels 决定是否真发短信并落库；
-            // 短信总开关（aicabinet.notify.sms-enabled）关闭时它会只落站内信。
-            // 🔴 2026-12-07 实锤：NOTIFY_SMS_ENABLED=false 时 notifyConsumer 只落站内信，
-            // 旧代码却返回 smsSent=true ⇒ 运营看到「催付短信已发送」，实际一条短信都没发（假绿）。
-            boolean smsOn = notifyChannelSwitch.smsEnabled();
-            log.info("dunning notified userId={} orderId={} tier={} smsEnabled={}",
-                    userId, order.getOrderId(), currentTier(userId), smsOn);
-            return new DunningResult(smsOn, smsOn ? "SMS" : "IN_APP",
-                    smsOn ? "催缴短信已发送"
-                            : "催缴短信通道未开启（NOTIFY_SMS_ENABLED=false）：仅落站内信，未真正发短信");
+            log.info("dunning sms delivered userId={} orderId={} tier={}",
+                    userId, order.getOrderId(), currentTier(userId));
+            return new DunningResult(true, "SMS", "催缴短信已发送");
         } catch (Exception ex) {
             log.warn("dunning notify failed userId={} orderId={}", userId, order.getOrderId(), ex);
             // 🔴 通道失败必须与「无手机号 / 24h 节流」区分开（V572）：调用方据此决定

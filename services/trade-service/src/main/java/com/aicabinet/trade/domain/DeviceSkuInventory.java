@@ -45,6 +45,23 @@ public class DeviceSkuInventory {
      */
     private Instant expirySaleBlockedAt;
 
+    /**
+     * 商户端下架时刻（V677）：NULL=在售；非 NULL=已下架（只置标记，账面数量/覆盖价/批次账本原样保留）。
+     * 可售判定入口一律排除本列非空的行；上架清标记即恢复原量原价。
+     */
+    private Instant offShelfAt;
+
+    /** 下架范围（V677）：CABINET=单柜下架 / STORE=全店下架；NULL=未下架。全店上架只清 STORE 行。 */
+    private String offShelfScope;
+
+    /** 商户端下架操作人（V677）；NULL=未下架或历史数据。 */
+    private Long offShelfByUserId;
+
+    /** 是否已被商户端下架（V677）：off_shelf_at 非空即下架，与 sku_catalog.status 正交。 */
+    public boolean isOffShelf() {
+        return offShelfAt != null;
+    }
+
 
     public DeviceSkuInventoryId getId() {
         if (id == null && deviceId != null && skuId != null) {

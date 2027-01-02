@@ -174,6 +174,11 @@ public class MerchantInventoryPortalService {
                 }
             }
         }
+        // V677：商户端已下架（off_shelf_at 非空）的柜×商品键集，低库存面排除（全量台账列表刻意保留）
+        Set<String> offShelfKeys = rows.stream()
+                .filter(i -> i.getId() != null && i.isOffShelf())
+                .map(i -> i.getId().getDeviceId() + "::" + i.getId().getSkuId())
+                .collect(Collectors.toSet());
         return rows.stream()
                 .filter(i -> inDeviceScope(allowed, i.getId().getDeviceId()))
                 .map(i -> {
@@ -196,6 +201,8 @@ public class MerchantInventoryPortalService {
                 // 「低库存」筛选含缺货（CB-076：0 < 可售 ≤ 阈值 才叫低库存，缺货单独一档但同属需补货），且只收在架 SKU
                 .filter(d -> !lowStockOnly
                         || (onShelf.contains(d.skuId())
+                                // V677：商户端已下架的柜×商品不进低库存待办（全量台账仍可见）
+                                && !offShelfKeys.contains(d.deviceId() + "::" + d.skuId())
                                 && SkuStockLevel.of(d.quantity(), d.lowThreshold()).warning()))
                 .toList();
     }
@@ -292,7 +299,8 @@ public class MerchantInventoryPortalService {
         int pendingSkus = 0;
         int shortageQty = 0;
         for (DeviceSkuInventory inv : invRows) {
-            if (!onShelf.contains(inv.getId().getSkuId())) {
+            // V677：商户端已下架（off_shelf_at 非空）同样不进缺货巡柜 SKU 计数与缺口件数
+            if (inv.isOffShelf() || !onShelf.contains(inv.getId().getSkuId())) {
                 continue;
             }
             int sellable = Math.max(SkuStockLevel.sellableQty(inv, lotSkus, sellableBySku), 0);
@@ -582,7 +590,9 @@ public class MerchantInventoryPortalService {
                     ApiMessages.REPLENISHMENT_HOME_WAREHOUSE_REQUIRED);
         }
         String warehouseId = rawHome.trim();
+        // V677：已下架柜×SKU 无需备货，仓库存预检只针对本柜仍在售的 SKU（与补货建议面一致）
         List<String> skuIds = inventoryRepository.findByIdDeviceId(dev).stream()
+                .filter(inv -> !inv.isOffShelf())
                 .map(DeviceSkuInventory::getSkuId)
                 .filter(Objects::nonNull)
                 .filter(s -> !s.isBlank())

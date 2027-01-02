@@ -257,6 +257,42 @@ class DeviceCatalogServiceTest {
         assertNull(p.activityId());
     }
 
+    @Test
+    @DisplayName("V677：商户端已下架的柜×商品不进消费者目录（批次口径与台账口径都排除）")
+    void listProducts_excludesMerchantOffShelfRows_inBothPaths() {
+        // ① 批次口径：device_sku_lot 仍有可售量，但台账行 off_shelf_at 非空 ⇒ 不展示
+        when(lotRepository.findByDeviceId(DEVICE_ID)).thenReturn(List.of(new DeviceSkuLot()));
+        when(lotRepository.sumSellableBySkuOnEnabledSlots(DEVICE_ID))
+                .thenReturn(List.<Object[]>of(row("SKU-ONSHELF", 5), row("SKU-OFFSHELF", 6)));
+        when(inventoryRepository.findOffShelfSkuIds(DEVICE_ID)).thenReturn(List.of("SKU-OFFSHELF"));
+        when(skuCatalogRepository.findAllById(any()))
+                .thenReturn(List.of(sku("SKU-ONSHELF", "在售可乐"), sku("SKU-OFFSHELF", "已下架雪碧")));
+        when(skuPricingService.loadPromoPolicy()).thenReturn(null);
+        when(skuPricingService.resolveUnitPriceQuote(anyString(), any(SkuCatalog.class),
+                nullable(PricingPromoPolicy.class)))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(350, false, 0));
+
+        List<DeviceProductDto> out = service.listProducts(DEVICE_ID);
+
+        assertEquals(List.of("SKU-ONSHELF"), out.stream().map(DeviceProductDto::skuId).toList(),
+                "商户已下架的 SKU 不得出现在消费者目录");
+
+        // ② 台账口径（无批次）：off_shelf_at 非空的行同样不可见
+        DeviceSkuInventory offRow = inventory("SKU-OFF-ROW", 9);
+        offRow.setOffShelfAt(java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        offRow.setOffShelfScope("CABINET");
+        when(lotRepository.findByDeviceId(DEVICE_ID)).thenReturn(List.of());
+        when(inventoryRepository.findByIdDeviceId(DEVICE_ID))
+                .thenReturn(List.of(inventory("SKU-ON-ROW", 4), offRow));
+        when(inventoryRepository.findOffShelfSkuIds(DEVICE_ID)).thenReturn(List.of("SKU-OFF-ROW"));
+        when(skuCatalogRepository.findAllById(any()))
+                .thenReturn(List.of(sku("SKU-ON-ROW", "在售水"), sku("SKU-OFF-ROW", "下架水")));
+
+        List<DeviceProductDto> out2 = service.listProducts(DEVICE_ID);
+
+        assertEquals(List.of("SKU-ON-ROW"), out2.stream().map(DeviceProductDto::skuId).toList());
+    }
+
     private static DeviceProductDto bySku(List<DeviceProductDto> list, String skuId) {
         return list.stream().filter(p -> p.skuId().equals(skuId)).findFirst().orElseThrow();
     }

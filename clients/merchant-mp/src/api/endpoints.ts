@@ -79,6 +79,14 @@ export const MerchantEndpoints = {
   lineWalletWithdraw: `${API_PREFIX}/merchant/line-wallet/withdraw`,
   wallet: `${API_PREFIX}/merchant/wallet`,
   walletWithdraw: `${API_PREFIX}/merchant/wallet/withdraw`,
+  /** ⑤ 提现设置：收款账户管理（仅商户管理员可写，列表仅掩码） */
+  walletPayoutAccounts: `${API_PREFIX}/merchant/wallet/payout-accounts`,
+  walletPayoutAccount: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}`,
+  walletPayoutAccountDefault: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}/default`,
+  walletPayoutAccountDisable: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}/disable`,
   /**
    * MA-407 确认收款模式：取「去确认收款」票据（package_info + mchId + appId），
    * 供小程序 `wx.requestMerchantTransfer` 拉起微信确认页。仅微信通道 + PAYING 单有票据。
@@ -138,6 +146,36 @@ export const MerchantEndpoints = {
   replenishmentPrepList: `${API_PREFIX}/merchant/replenishment/prep-list`,
   /** 手动生成备货单预览（A 方案）：按柜分组、按「补满」口径（上限−实际−已领未上柜） */
   replenishmentPrepPreview: `${API_PREFIX}/merchant/replenishment/prep-preview`,
+  /** 商品库 + 铺货模板（CB-109，商户端）；query 为 toQuery 生成的纯字符串（mp 运行时无 URLSearchParams） */
+  productLibrary: `${API_PREFIX}/merchant/product-library`,
+  productLibraryList: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/product-library?${query}`
+      : `${API_PREFIX}/merchant/product-library`,
+  productLibraryItem: (id: number | string) =>
+    `${API_PREFIX}/merchant/product-library/${encodeURIComponent(String(id))}`,
+  productLibraryExport: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/product-library/export?${query}`
+      : `${API_PREFIX}/merchant/product-library/export`,
+  distributionTemplates: `${API_PREFIX}/merchant/distribution-templates`,
+  distributionTemplatesList: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/distribution-templates?${query}`
+      : `${API_PREFIX}/merchant/distribution-templates`,
+  distributionTemplate: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}`,
+  distributionTemplateItems: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}/items`,
+  distributionTemplateItem: (templateId: number | string, itemId: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(templateId))}/items/${encodeURIComponent(String(itemId))}`,
+  distributionTemplateDistribute: (id: number | string) =>
+    `${API_PREFIX}/merchant/distribution-templates/${encodeURIComponent(String(id))}/distribute`,
+  distributionTemplatesExport: (query = '') =>
+    query
+      ? `${API_PREFIX}/merchant/distribution-templates/export?${query}`
+      : `${API_PREFIX}/merchant/distribution-templates/export`,
+
   /** 备货单（CB-104）：独立单据，生成 DRAFT → 改量/加品 → 锁定才建补货任务 */
   prepOrders: `${API_PREFIX}/merchant/prep-orders`,
   prepOrdersByStatus: (status: string) =>
@@ -208,6 +246,10 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}`,
   warehouseStocktakeLine: (stocktakeId: number | string, lineId: number | string) =>
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/lines/${encodeURIComponent(String(lineId))}`,
+  warehouseStocktakeSurplusLine: (stocktakeId: number | string) =>
+    `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/surplus-lines`,
+  warehouseStocktakeBins: (stocktakeId: number | string) =>
+    `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/bins`,
   warehouseStocktakeComplete: (stocktakeId: number | string) =>
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/complete`,
   warehouseStocktakeCompleteAndAdjust: (stocktakeId: number | string) =>
@@ -291,6 +333,11 @@ export const MerchantEndpoints = {
   pricingSku: (skuId: string) => `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}`,
   /** 第四轮 B2：勾选多柜同价批量保存（逐条独立落库、逐条回结果） */
   pricingSkuBatch: `${API_PREFIX}/merchant/pricing/skus/batch`,
+  /** V677：商户端商品下架/上架（scope=CABINET 仅本柜 / STORE 全店） */
+  pricingSkuOffShelf: (skuId: string) =>
+    `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}/off-shelf`,
+  pricingSkuOnShelf: (skuId: string) =>
+    `${API_PREFIX}/merchant/pricing/skus/${encodeURIComponent(skuId)}/on-shelf`,
   pricingHistory: `${API_PREFIX}/merchant/pricing/history`,
   workbench: `${API_PREFIX}/merchant/workbench`,
   opsConfig: `${API_PREFIX}/merchant/ops-config`,

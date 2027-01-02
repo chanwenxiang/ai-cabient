@@ -2,11 +2,15 @@ package com.aicabinet.trade.mapper;
 
 import com.aicabinet.trade.domain.PrepOrder;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.util.Collection;
 import java.util.Optional;
 
 @Mapper
@@ -64,4 +68,63 @@ public interface PrepOrderMapper extends BaseTradeMapper<PrepOrder> {
                AND o.status = 'LOCKED'
             """)
     int markCompletedByFinishedTasks();
+
+    /**
+     * 运营后台备货单分页查询（关键词真筛选下推 SQL）：匹配单号 / 柜机编号·名称 /
+     * 商户编号·名称 / 备注 / 关联任务号；allowedDeviceIds=null 全局不限，空集由调用方短路。
+     * page 为 MyBatis-Plus 1-based（调用方 page+1）。
+     */
+    @Select("""
+            <script>
+            SELECT o.prep_order_id,
+                   o.device_id,
+                   COALESCE(NULLIF(TRIM(d.device_name), ''), o.device_id) AS device_name,
+                   COALESCE(o.merchant_id, d.merchant_id) AS merchant_id,
+                   m.merchant_name,
+                   o.status,
+                   o.generated_at,
+                   o.locked_at,
+                   o.cancelled_at,
+                   o.completed_at,
+                   o.task_id,
+                   o.outbound_id,
+                   o.remark,
+                   COALESCE(agg.item_count, 0) AS item_count,
+                   COALESCE(agg.suggest_units, 0) AS suggest_units,
+                   COALESCE(agg.confirm_units, 0) AS confirm_units
+            FROM prep_order o
+            LEFT JOIN device_info d ON d.device_id = o.device_id
+            LEFT JOIN merchant m ON m.merchant_id = COALESCE(o.merchant_id, d.merchant_id)
+            LEFT JOIN (
+                SELECT prep_order_id,
+                       COUNT(*) AS item_count,
+                       COALESCE(SUM(suggest_qty), 0) AS suggest_units,
+                       COALESCE(SUM(confirm_qty), 0) AS confirm_units
+                FROM prep_order_item
+                GROUP BY prep_order_id
+            ) agg ON agg.prep_order_id = o.prep_order_id
+            WHERE 1 = 1
+            <if test="status != null and status != ''">
+              AND o.status = #{status}
+            </if>
+            <if test="keywordPattern != null and keywordPattern != ''">
+              AND (CAST(o.prep_order_id AS TEXT) ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR o.device_id ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR COALESCE(d.device_name, '') ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR COALESCE(o.merchant_id, d.merchant_id, '') ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR COALESCE(m.merchant_name, '') ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR COALESCE(o.remark, '') ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR CAST(o.task_id AS TEXT) ILIKE #{keywordPattern} ESCAPE '\\')
+            </if>
+            <if test="allowedDeviceIds != null">
+              AND o.device_id IN
+              <foreach collection="allowedDeviceIds" item="did" open="(" separator="," close=")">#{did}</foreach>
+            </if>
+            ORDER BY o.generated_at DESC, o.prep_order_id DESC
+            </script>
+            """)
+    Page<OpsPrepOrderRow> searchOpsPage(Page<OpsPrepOrderRow> page,
+                                        @Param("allowedDeviceIds") Collection<String> allowedDeviceIds,
+                                        @Param("status") String status,
+                                        @Param("keywordPattern") String keywordPattern);
 }

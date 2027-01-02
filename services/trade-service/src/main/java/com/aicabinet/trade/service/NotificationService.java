@@ -115,6 +115,29 @@ public class NotificationService {
         self.send(MERCHANT, null, merchantId, templateCode, params, bizType, bizId);
     }
 
+    /**
+     * 查询某条消费者通知的**短信**是否已真实投递成功（以 notification_log 的 channel=SMS、
+     * status=SENT 行为准；该行只在外部渠道真正发送成功后落库）。
+     *
+     * <p>供催缴等「必须真发短信才打标」的场景判定：总闸关闭 / 无手机号 / 模板未配 SMS 通道 /
+     * 用户偏好关闭都不会产生 SMS SENT 行；渠道失败只落 FAILED 行 ⇒ 均返回 false。
+     * 幂等键与 {@code sendInternalBody} 同源（bizId 非空时只由 audience/userId/template/bizType/bizId 决定）。
+     */
+    @Transactional(readOnly = true)
+    public boolean isSmsDelivered(Long userId, String templateCode, String bizType, String bizId) {
+        if (userId == null || templateCode == null || templateCode.isBlank()
+                || bizId == null || bizId.isBlank()) {
+            return false;
+        }
+        String key = NotificationDispatchOutboxService.idempotencyKey(new NotificationDispatchMessage(
+                templateCode, userId, null, null, bizType, bizId, null, null, CONSUMER, null));
+        Long count = logRepository.selectCount(Wrappers.<NotificationLog>lambdaQuery()
+                .eq(NotificationLog::getClientMsgId, key)
+                .eq(NotificationLog::getChannel, "SMS")
+                .eq(NotificationLog::getStatus, "SENT"));
+        return count != null && count > 0;
+    }
+
     /** 运营后台站内信：不依赖消费者偏好开关，直接落库。 */
     @Transactional
     public void notifyOpsInApp(Long userId, String title, String body, String bizType, String bizId) {

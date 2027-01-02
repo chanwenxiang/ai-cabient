@@ -1354,6 +1354,30 @@
       "description": "滞销待办覆盖天数阈值(柜xSKU,默认30,0=关闭阈值腿,效期腿不受影响)"
     },
     {
+      "key": "slow_mover.window_days",
+      "group": "设备与柜机",
+      "type": "NUMBER",
+      "default": "14",
+      "description": "滞销判定观察窗口天数（CB-110，默认14天含今日；1-90，越界回落默认）",
+      "unit": "天"
+    },
+    {
+      "key": "slow_mover.cover_days_threshold",
+      "group": "设备与柜机",
+      "type": "NUMBER",
+      "default": "30",
+      "description": "滞销判定覆盖天数阈值（CB-110，默认30天；0=关闭覆盖天数腿；缺行/非法回落既有商户键 merchant.slow_mover.cover_days_threshold 现值再回落 30）",
+      "unit": "天"
+    },
+    {
+      "key": "slow_mover.max_sold_qty",
+      "group": "设备与柜机",
+      "type": "NUMBER",
+      "default": "0",
+      "description": "滞销判定窗口内销量阈值（CB-110，默认0：窗口内零销量即判滞销；-1=关闭销量腿，0-10000）",
+      "unit": "件"
+    },
+    {
       "key": "cabinet.pnl.mileage_cents_per_km",
       "group": "结算与识别",
       "type": "NUMBER",

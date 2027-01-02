@@ -92,10 +92,34 @@ class AdminInventoryQtyThroughLotTest {
                 });
     }
 
+    private static UpsertDeviceSkuInventoryRequest req(int quantity, String reason, String party) {
+        return new UpsertDeviceSkuInventoryRequest(SKU, quantity, 8, 2, reason, party);
+    }
+
+    @Test
+    void quantityChangeWithoutReason_rejects400() {
+        var ex = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsertDeviceSkuInventory(1L, DEV, req(10, "  ", null)));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("原因"));
+        verify(inventoryAdjustmentService, never()).requestGains(
+                anyString(), anyString(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void quantityDecreaseWithoutResponsibleParty_rejects400() {
+        var ex = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.upsertDeviceSkuInventory(1L, DEV, req(1, "录入错误", null)));
+        assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("责任方"));
+        verify(inventoryAdjustmentService, never()).requestLoss(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
     @Test
     void quantityIncrease_goesThroughGainAdjustmentApproval() {
         var dto = service.upsertDeviceSkuInventory(1L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 10, 8, 2));
+                req(10, "录入错误", null));
 
         // 2026-12-23：正向差额只落盘盈调整单待审批，绝不直加可售库存
         verify(inventoryAdjustmentService).requestGains(
@@ -114,12 +138,12 @@ class AdminInventoryQtyThroughLotTest {
 
     @Test
     void quantityDecrease_goesThroughFefoPullOff() {
-        service.upsertDeviceSkuInventory(1L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 1, 8, 2));
+        service.upsertDeviceSkuInventory(1L, DEV, req(1, "破损纠错", "MERCHANT"));
 
         verify(inventoryAdjustmentService).requestLoss(eq(DEV),
-                eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L), anyString(),
-                isNull(), anyString(), eq(InventoryAdjustmentService.PARTY_UNDETERMINED),
+                eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L),
+                argThat(reason -> reason != null && reason.contains("原因：破损纠错")),
+                isNull(), anyString(), eq("MERCHANT"),
                 any(), isNull(), isNull(), eq("OTHER"),
                 eq(List.of(new InventoryAdjustmentService.LossLine(SKU, 1, 3, null))));
         verify(inventoryLotService).pullOff(eq(DEV), eq(SKU), isNull(), eq(2), eq(1L), anyString());
@@ -150,12 +174,12 @@ class AdminInventoryQtyThroughLotTest {
 
     @Test
     void gainAdjustmentCarriesOperatorAndReason() {
-        service.upsertDeviceSkuInventory(7L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 5, 8, 2));
+        service.upsertDeviceSkuInventory(7L, DEV, req(5, "录入错误", null));
 
         verify(inventoryAdjustmentService).requestGains(
                 eq(DEV), eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(7L),
-                argThat(reason -> reason != null && reason.contains("盘盈 +2")),
+                argThat(reason -> reason != null && reason.contains("盘盈 +2")
+                        && reason.contains("原因：录入错误")),
                 isNull(), anyString(),
                 argThat(lines -> lines != null && lines.size() == 1
                         && lines.get(0).countedQuantity() == 5
@@ -168,8 +192,7 @@ class AdminInventoryQtyThroughLotTest {
     void divergedSkuWithoutLots_increaseStillRequiresGainApproval() {
         when(inventoryLotService.hasLotForSku(DEV, SKU)).thenReturn(false);
 
-        service.upsertDeviceSkuInventory(1L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 5, 8, 2));
+        service.upsertDeviceSkuInventory(1L, DEV, req(5, "录入错误", null));
 
         verify(inventoryAdjustmentService).requestGains(
                 eq(DEV), eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L),
@@ -182,12 +205,11 @@ class AdminInventoryQtyThroughLotTest {
 
     @Test
     void divergedSkuWithoutLots_requestZeroDecreasesViaFefo() {
-        service.upsertDeviceSkuInventory(1L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 0, 8, 2));
+        service.upsertDeviceSkuInventory(1L, DEV, req(0, "清零纠错", "SUPPLIER"));
 
         verify(inventoryAdjustmentService).requestLoss(eq(DEV),
                 eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L), anyString(),
-                isNull(), anyString(), eq(InventoryAdjustmentService.PARTY_UNDETERMINED),
+                isNull(), anyString(), eq("SUPPLIER"),
                 any(), isNull(), isNull(), eq("OTHER"),
                 eq(List.of(new InventoryAdjustmentService.LossLine(SKU, 0, 3, null))));
         verify(inventoryLotService).pullOff(eq(DEV), eq(SKU), isNull(), eq(3), eq(1L), anyString());
@@ -200,8 +222,7 @@ class AdminInventoryQtyThroughLotTest {
         when(inventoryLotService.hasLotForSku(DEV, SKU)).thenReturn(true);
         when(inventoryLotService.sellableQuantity(DEV, SKU)).thenReturn(3);
 
-        service.upsertDeviceSkuInventory(1L, DEV,
-                new UpsertDeviceSkuInventoryRequest(SKU, 5, 8, 2));
+        service.upsertDeviceSkuInventory(1L, DEV, req(5, "录入错误", null));
 
         verify(inventoryAdjustmentService).requestGains(
                 eq(DEV), eq(InventoryAdjustmentService.SOURCE_ADMIN_INVENTORY), eq(1L),

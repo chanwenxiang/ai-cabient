@@ -385,16 +385,28 @@ public class CompetitiveGapService {
         if (body == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求体不能为空");
         }
-        return saveOpsConfigInternal(operatorId, merchantId, body);
+        return saveOpsConfigInternal(operatorId, merchantId, body, true);
     }
 
-    /** 无权限检查版本：供商户门户复用（门户侧自行校验成员身份与商户范围）。 */
+    /**
+     * 无权限检查版本：供商户门户复用（门户侧自行校验成员身份与商户范围）。
+     *
+     * <p>🔴 商户门户路径**显式忽略** {@code stockoutThresholdPct}（2026-10-28 拍板「按后台阈值为准统一」）：
+     * 不依赖前端剔除作为唯一防线，即使商户端传入该字段也不生效；运营后台路径（{@link #saveOpsConfig}）不受影响。
+     */
     @Transactional
     public MerchantOpsConfigDto saveOpsConfigInternal(Long operatorId, String merchantId, MerchantOpsConfigDto body) {
-        return runWithMerchantLock(merchantId, () -> doSaveOpsConfig(operatorId, merchantId, body));
+        return saveOpsConfigInternal(operatorId, merchantId, body, false);
     }
 
-    private MerchantOpsConfigDto doSaveOpsConfig(Long operatorId, String merchantId, MerchantOpsConfigDto body) {
+    private MerchantOpsConfigDto saveOpsConfigInternal(
+            Long operatorId, String merchantId, MerchantOpsConfigDto body, boolean allowStockoutThresholdPct) {
+        return runWithMerchantLock(merchantId,
+                () -> doSaveOpsConfig(operatorId, merchantId, body, allowStockoutThresholdPct));
+    }
+
+    private MerchantOpsConfigDto doSaveOpsConfig(
+            Long operatorId, String merchantId, MerchantOpsConfigDto body, boolean allowStockoutThresholdPct) {
         MerchantOpsConfig cfg = opsConfigMapper.findByIdForUpdate(merchantId).orElseGet(MerchantOpsConfig::new);
         cfg.setMerchantId(merchantId);
         // 2026-12-01：备货类型已在后台下线（全仓无任何业务消费点，只存库+拼审计日志），
@@ -405,10 +417,12 @@ public class CompetitiveGapService {
         } else if (cfg.getStockingType() == null || cfg.getStockingType().isBlank()) {
             cfg.setStockingType("CAPACITY"); // 首次建档仍给默认值；已有值一律不动
         }
-        // 百分比阈值入口已在商户端下线（2026-10-28 拍板「按后台阈值为准统一」）：
-        // 未传（<=0）时**保留库中现值**，不再回落 50 —— 否则商户保存其他开关会把后台设的百分比冲掉。
+        // 百分比阈值口径（2026-10-28 拍板「按后台阈值为准统一」）：
+        // · 商户门户路径（allowStockoutThresholdPct=false）**显式忽略入参**，只保留库中现值（首次默认 50）——
+        //   前端剔除该字段只是防线之一，后端不能信任调用方，商户传值一律不生效；
+        // · 运营后台路径（true）仍可按入参保存；未传（<=0）时保留库中现值，不回落 50。
         // 🔴 该字段依赖「货道容量」，开门柜（无货道）不参与判定，仅存量货道柜还在用。
-        if (body.stockoutThresholdPct() > 0) {
+        if (allowStockoutThresholdPct && body.stockoutThresholdPct() > 0) {
             cfg.setStockoutThresholdPct(Math.min(100, body.stockoutThresholdPct()));
         } else if (cfg.getStockoutThresholdPct() <= 0) {
             cfg.setStockoutThresholdPct(50);
@@ -751,6 +765,45 @@ public class CompetitiveGapService {
                                               String sortDir, int page, int size) {
         return self.salesReportPage(operatorId, dim, fromDate, toDate, deviceId, null,
                 sortBy, sortDir, page, size);
+    }
+
+    /**
+     * 首页排行榜（CB-110）：商品/货柜/商户 Top N，直接复用销售报表同一分组 SQL、
+     * 同一状态集与净额口径（口径与 /sales-reports 逐字同源），时间范围 1-90 天可切换。
+     * 空范围返回空列表（不以 0 冒充），basis/asOf 随包下发。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.DashboardRankingsDto dashboardRankings(
+            Long operatorId, int days, int limit) {
+        permissionService.requireAnyPermission(operatorId, "ops:dashboard:view",
+                "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
+        int window = Math.min(Math.max(days, 1), 90);
+        int lim = Math.min(Math.max(limit, 1), 20);
+        LocalDate to = LocalDate.now(ZONE);
+        LocalDate from = to.minusDays(window - 1L);
+        Instant start = from.atStartOfDay(ZONE).toInstant();
+        Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
+        Instant asOf = Instant.now();
+        String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
+        Set<String> deviceIds = scopedSalesDeviceIds(operatorId, null);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new com.aicabinet.common.dto.DashboardRankingsDto(
+                    List.of(), List.of(), List.of(), basis, asOf, window);
+        }
+        return new com.aicabinet.common.dto.DashboardRankingsDto(
+                rankingRows(deviceIds, start, end, PRODUCT, lim),
+                rankingRows(deviceIds, start, end, DEVICE, lim),
+                rankingRows(deviceIds, start, end, "MERCHANT", lim),
+                basis, asOf, window);
+    }
+
+    private List<SalesReportRowDto> rankingRows(Set<String> deviceIds, Instant start, Instant end,
+                                                String dimension, int limit) {
+        List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                deviceIds, start, end, SALES_REPORT_STATUSES,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, null, "REVENUE", false,
+                limit, 0L);
+        return rows.stream().map(CompetitiveGapService::toSalesRow).toList();
     }
 
     @Transactional(readOnly = true)

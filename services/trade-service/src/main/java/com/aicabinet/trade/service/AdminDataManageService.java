@@ -313,6 +313,11 @@ public class AdminDataManageService {
             // ↓ 2026-12-24 P2：结算凭据表（盐+哈希）只能经签发/轮换/吊销接口变更，
             //   通用通道直改 hash 等于给任意柜机换一把自己知道的结算钥匙。
             "device_settlement_credential",
+            // ↓ 2026-12-31 P1 批次1：商品库条目/模板行含 price_cents（可决定铺货写入的
+            //   设备覆盖价），通用数据通道禁止绕过商品库/模板业务接口直改价格与归属。
+            "product_library_item", "distribution_template_item",
+            "product_library_org", "distribution_template",
+            "distribution_price_application",
             // ↓ 2026-12-24 服务商分账指令（V611）：直改等于伪造分账/回退事实。
             "provider_profit_sharing_instruction",
             // ↓ 2026-12-24 服务商分账退款事件幂等台账（V630）：直改等于伪造退款回退事实。
@@ -360,7 +365,10 @@ public class AdminDataManageService {
             "device_event_outbox", "merchant_wallet_adjust_hold",
             "merchant_debt_recovery", "batch_refund", "batch_refund_item",
             "inventory_drift_signal", "video_storage_snapshot",
-            "platform_refund_cost_ledger");
+            "platform_refund_cost_ledger",
+            // ↓ 2026-12-31 P1 第二批④：订单纠错台账（额外退款/关单/拉黑/催缴），
+            //   直改等于伪造退款/纠错事实，通用通道只读核对。
+            "merchant_order_correction");
 
     /**
      * P0-2 补漏（2026-12-04）：**写保护列** —— 只挡写、不挡读。
