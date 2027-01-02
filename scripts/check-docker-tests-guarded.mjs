@@ -746,6 +746,25 @@ const GUARDED = new Map([
         'failsafe 跑（*IT.java）；真 PG 跑 V648：inventory_adjustment 待审批唯一索引改为 COALESCE ' +
         '表达式、设备单/仓库单同口径去重、终态不阻塞、存量重复先报错不处置业务单'
     }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/AcceptanceP0RecoverySqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；P0 恢复脚本 scripts/sql/p0_acceptance_recovery_20261231.sql 在真 PG 直接分段执行：' +
+        '月结单 10 个 primitive 列逐列核对 + DO 内复算真值、回滚段脚本化 CAS、异常单状态分支与争议/余额/分账事务内复核、' +
+        'HISTORICAL_BASE 幂等标记（58 例）'
+    }
+  ],
+  [
+    'services/trade-service/src/test/java/com/aicabinet/trade/integration/AcceptanceP0SettlementBillSqlIT.java',
+    {
+      job: 'integration',
+      why:
+        'failsafe 跑（*IT.java）；P0-1 月结确认/作废真 PG + 真 MyBatis-Plus update：确认后 10 列金额单数保持确认前快照不清零、' +
+        '错额/未结束账期 409、重复确认幂等/异额 409、作废不清零，另含 HIGH 独立事务持外键行锁不丢卡实证（5 例）'
+    }
   ]
 ]);
 

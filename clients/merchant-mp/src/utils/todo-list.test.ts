@@ -478,7 +478,13 @@ describe('todoBadgeCount · 徽标 = 四卡合计 = 列表行数（R19-10 穷尽
     'WH_TRANSFER_OVERDUE',
     'WRITE_OFF_UNDETERMINED',
     'DISPUTE_WITHDRAW_FINALIZE_FAILED',
-    'LINE_WITHDRAW_TICKET_MISSING'
+    'LINE_WITHDRAW_TICKET_MISSING',
+    'CHARGE_BLOCKED_UNMAT_BASE',
+    'FINALIZE_PAID_BASE_UNVERIFIED',
+    'FINALIZE_UNDERPAID',
+    'PAYSCORE_DONE_UNDERPAID',
+    'REFUND_HISTORICAL_NO_LEDGER',
+    'WAIVE_UNREFUNDABLE_BASE'
   ];
   const KPI_KEYS: TodoKpiKey[] = ['dispute', 'offline', 'stock', 'expiry'];
   const rows = (types: string[]) =>
