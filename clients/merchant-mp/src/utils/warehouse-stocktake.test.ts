@@ -277,6 +277,7 @@ describe('changedStocktakeRows / stocktakeSubmitGate（清空与未录完）', (
     const gate = stocktakeSubmitGateForRows([]);
     expect(gate.ok).toBe(false);
     expect(gate.message).toContain('没有盘点明细');
-    expect(gate.message).toContain('采购收货入库');
+    expect(gate.message).toContain('添加盘盈行');
+    expect(gate.message).not.toContain('采购收货入库');
   });
 });

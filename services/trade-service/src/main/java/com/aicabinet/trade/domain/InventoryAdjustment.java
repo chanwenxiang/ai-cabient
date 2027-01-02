@@ -85,6 +85,9 @@ public class InventoryAdjustment {
     /** V617 C9 效期核实放行时刻（BLOCKED 盘盈批次核实实际效期后置位）。 */
     private Instant expiryVerifiedAt;
 
+    /** V690 盘盈待核效期标记：true=已批盘盈批次入 BLOCKED 待核实实际效期；放行后置 false。 */
+    private Boolean expiryPendingVerify;
+
     /** V671 商户报损幂等键（客户端生成，同提交人同键回放原单防双击双单）；null=旧客户端。 */
     private String idempotencyKey;
 

@@ -9,6 +9,7 @@ import com.aicabinet.common.dto.PageResult;
 import com.aicabinet.common.dto.StocktakeDto;
 import com.aicabinet.common.dto.StocktakeLineDto;
 import com.aicabinet.common.dto.UpdateStocktakeLineRequest;
+import com.aicabinet.common.dto.WarehouseBinDto;
 import com.aicabinet.trade.domain.InventoryWriteOff;
 import com.aicabinet.trade.domain.SkuCatalog;
 import com.aicabinet.trade.domain.Warehouse;
@@ -248,6 +249,22 @@ public class WarehouseStocktakeService {
         WarehouseStocktake st = requireStocktake(stocktakeId);
         warehouseService.requireWarehouseManagedBy(st.getWarehouseId(), operatorId);
         return st.getWarehouseId();
+    }
+
+    /**
+     * 商户盘盈加行可选货位：只列本人负责分仓的启用货位（盘点单归属校验同
+     * {@link #requireManagedWarehouseId}，fail-closed）。空仓建单后盘盈行必须选货位。
+     */
+    @Transactional(readOnly = true)
+    public List<WarehouseBinDto> listActiveBins(Long operatorId, Long stocktakeId) {
+        String wh = requireManagedWarehouseId(operatorId, stocktakeId);
+        Warehouse warehouse = warehouseRepository.findById(wh).orElse(null);
+        String warehouseName = warehouse == null ? wh : warehouse.getWarehouseName();
+        return binRepository.findByWarehouseIdOrderByBinCodeAsc(wh).stream()
+                .filter(b -> b.getStatus() == null || "ACTIVE".equalsIgnoreCase(b.getStatus()))
+                .map(b -> new WarehouseBinDto(b.getBinId(), b.getWarehouseId(), warehouseName,
+                        b.getBinCode(), b.getBinName(), b.getStatus(), b.getCreatedAt()))
+                .toList();
     }
 
     @Transactional

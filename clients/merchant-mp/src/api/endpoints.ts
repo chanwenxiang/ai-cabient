@@ -246,6 +246,10 @@ export const MerchantEndpoints = {
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}`,
   warehouseStocktakeLine: (stocktakeId: number | string, lineId: number | string) =>
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/lines/${encodeURIComponent(String(lineId))}`,
+  warehouseStocktakeSurplusLine: (stocktakeId: number | string) =>
+    `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/surplus-lines`,
+  warehouseStocktakeBins: (stocktakeId: number | string) =>
+    `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/bins`,
   warehouseStocktakeComplete: (stocktakeId: number | string) =>
     `${API_PREFIX}/merchant/warehouse/stocktakes/${encodeURIComponent(String(stocktakeId))}/complete`,
   warehouseStocktakeCompleteAndAdjust: (stocktakeId: number | string) =>

@@ -264,7 +264,7 @@
     "check:window-limit-honesty": "node scripts/check-window-limit-honesty.test.mjs && node scripts/check-window-limit-honesty.mjs",
     "check:shared-uni-asset-consistency": "node scripts/check-shared-uni-asset-consistency.mjs",
     "check:jiangyi-ui-copy-and-fixtures": "node scripts/check-jiangyi-ui-copy-and-fixtures.mjs",
-    "check:stocktake-chain": "node scripts/check-stocktake-chain.mjs",
+    "check:stocktake-chain": "node scripts/check-stocktake-chain.test.mjs && node scripts/check-stocktake-chain.mjs",
     "check:outbound-remainder-ledger": "node scripts/check-outbound-remainder-ledger.mjs",
     "check:outbound-remainder-gate-negative": "node scripts/devops/verify-outbound-remainder-gate.mjs",
     "check:alipay-mp-wiring": "node scripts/check-alipay-mp-wiring.test.mjs && node scripts/check-alipay-mp-wiring.mjs",

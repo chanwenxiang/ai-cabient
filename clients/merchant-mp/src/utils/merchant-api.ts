@@ -1616,6 +1616,30 @@ export const merchantApi = {
       'PUT',
       body
     ),
+  /** 盘盈加行：账外实物补录（空仓建单后入口） */
+  warehouseStocktakeSurplusLine: (
+    stocktakeId: number,
+    body: {
+      skuId: string;
+      batchNo: string;
+      binId: number;
+      countedQty: number;
+      productionDate: string | null;
+      expiryDate: string;
+      diffReason: string | null;
+      notes: string | null;
+    }
+  ) =>
+    request<import('@aicabinet/shared-types').OpenApiStocktakeLineDto>(
+      MerchantEndpoints.warehouseStocktakeSurplusLine(stocktakeId),
+      'POST',
+      body
+    ),
+  /** 盘盈加行可选货位（本人负责分仓启用货位） */
+  warehouseStocktakeBins: (stocktakeId: number) =>
+    request<Array<{ binId: number; binCode?: string; binName?: string; status?: string }>>(
+      MerchantEndpoints.warehouseStocktakeBins(stocktakeId)
+    ),
   warehouseStocktakeComplete: (stocktakeId: number) =>
     request<import('@aicabinet/shared-types').OpenApiStocktakeDto>(
       MerchantEndpoints.warehouseStocktakeComplete(stocktakeId),

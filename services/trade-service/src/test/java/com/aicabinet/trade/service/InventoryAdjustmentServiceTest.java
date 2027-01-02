@@ -232,6 +232,8 @@ class InventoryAdjustmentServiceTest {
         verify(inventoryLotService).addBlockedGainLot(eq(DEV), eq(SKU), anyString(),
                 org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
                 eq(3), any(), eq(600));
+        verify(adjustmentRepository).markExpiryPendingVerify(11L, true);
+        assertTrue(result.lines().get(0).expiryPendingVerify());
         verify(auditService).appendLog(eq(88L), eq("INVENTORY_ADJUST_AUTO_APPROVED"),
                 eq(InventoryAdjustmentService.BIZ_TYPE), eq(result.docNo()), contains("免审"));
     }
@@ -833,5 +835,84 @@ class InventoryAdjustmentServiceTest {
 
         verify(adjustmentRepository, never()).insert(any());
         verify(distributedLockService, never()).tryLock(anyString(), anyLong(), anyLong());
+    }
+
+    @Test
+    void requestGains_autoApprovedWithSellableExpiry_marksPendingFalse() {
+        when(adjustmentRepository.findPendingByDeviceIdAndSkuId(DEV, SKU)).thenReturn(Optional.empty());
+        when(inventoryLotService.inspectStocktake(DEV, SKU, 7, 4))
+                .thenReturn(new InventoryLotService.StocktakeDelta(4, 3));
+        java.time.LocalDate tomorrow = java.time.LocalDate.now().plusDays(1);
+
+        var result = service.requestGains(DEV, InventoryAdjustmentService.SOURCE_OPS_STOCKTAKE,
+                88L, "盘点盘盈", null, null,
+                List.of(new InventoryAdjustmentService.GainLine(SKU, 7, 4,
+                        java.time.LocalDate.now(), tomorrow)));
+
+        assertTrue(result.autoApproved());
+        verify(inventoryLotService).addRestock(eq(DEV), eq(SKU), any());
+        verify(inventoryLotService, never()).addBlockedGainLot(anyString(), anyString(), anyString(),
+                any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any());
+        verify(adjustmentRepository).markExpiryPendingVerify(11L, false);
+        assertEquals(false, result.lines().get(0).expiryPendingVerify());
+    }
+
+    @Test
+    void verifyGainExpiry_sellableApprovedRow_rejectsViaLotStatusConflict() {
+        InventoryAdjustment row = pendingRow();
+        row.setStatus(InventoryAdjustmentService.STATUS_APPROVED);
+        row.setBatchNo("GAIN-" + DOC + "-11");
+        row.setExpiryPendingVerify(false);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "批次不是待核 BLOCKED 状态"))
+                .when(inventoryLotService).verifyBlockedLotExpiry(eq(DEV), eq(SKU),
+                        eq("GAIN-" + DOC + "-11"), any(), any(), eq(9L), eq(DOC));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () ->
+                service.verifyGainExpiry(9L, DOC, null, java.time.LocalDate.now().plusDays(30)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(adjustmentRepository, never()).updateById(row);
+    }
+
+    @Test
+    void verifyGainExpiry_pendingBlockedRow_releasesAndClearsFlag() {
+        InventoryAdjustment row = pendingRow();
+        row.setStatus(InventoryAdjustmentService.STATUS_APPROVED);
+        row.setBatchNo("GAIN-" + DOC + "-11");
+        row.setExpiryPendingVerify(true);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        java.time.LocalDate expiry = java.time.LocalDate.now().plusDays(30);
+
+        var result = service.verifyGainExpiry(9L, DOC, java.time.LocalDate.now().minusDays(1), expiry);
+
+        verify(merchantScopeService).requireDeviceAccess(9L, DEV);
+        verify(inventoryLotService).verifyBlockedLotExpiry(eq(DEV), eq(SKU),
+                eq("GAIN-" + DOC + "-11"), any(), eq(expiry), eq(9L), eq(DOC));
+        assertEquals(expiry, row.getExpiryDate());
+        assertNotNull(row.getExpiryVerifiedAt());
+        assertEquals(false, row.getExpiryPendingVerify());
+        assertEquals(false, result.get(0).expiryPendingVerify());
+        verify(adjustmentRepository).updateById(row);
+        verify(auditService).appendLog(eq(9L), eq("INVENTORY_ADJUST_VERIFY_EXPIRY"),
+                eq(InventoryAdjustmentService.BIZ_TYPE), eq(DOC), contains("expiry=" + expiry));
+    }
+
+    @Test
+    void verifyGainExpiry_legacyRowWithoutFlag_releasesAndClearsFlag() {
+        // 滚动窗口旧副本写出的行无待核标记（DB 默认 false），放行以批次真实 BLOCKED 状态为准
+        InventoryAdjustment row = pendingRow();
+        row.setStatus(InventoryAdjustmentService.STATUS_APPROVED);
+        row.setBatchNo("GAIN-" + DOC + "-11");
+        row.setExpiryPendingVerify(null);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        java.time.LocalDate expiry = java.time.LocalDate.now().plusDays(30);
+
+        service.verifyGainExpiry(9L, DOC, null, expiry);
+
+        verify(inventoryLotService).verifyBlockedLotExpiry(eq(DEV), eq(SKU),
+                eq("GAIN-" + DOC + "-11"), org.mockito.ArgumentMatchers.isNull(), eq(expiry),
+                eq(9L), eq(DOC));
+        assertEquals(false, row.getExpiryPendingVerify());
     }
 }
