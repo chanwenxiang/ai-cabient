@@ -219,7 +219,8 @@ public class OpsStockRiskService {
         Map<String, Boolean> ledgerByDevice = new HashMap<>();
         Map<String, Map<String, Integer>> sellableByDevice = new HashMap<>();
         for (DeviceSkuInventory inv : inventoryMapper.findByIdDeviceIdIn(deviceIds)) {
-            if (inv.getDeviceId() == null || inv.getSkuId() == null) {
+            // V677 口径对齐 MerchantSlowMoverService：下架行不产生滞销假判定（off-shelf-shortage-guard）
+            if (inv.getDeviceId() == null || inv.getSkuId() == null || inv.isOffShelf()) {
                 continue;
             }
             boolean ledger = ledgerByDevice.computeIfAbsent(

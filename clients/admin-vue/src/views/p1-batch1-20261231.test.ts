@@ -33,7 +33,7 @@ describe('P1 第1批 Admin 前端契约（2026-12-31）', () => {
   it('商品库/模板：金额只走单一转换函数、权限码、铺货幂等说明与双导出', () => {
     expect(productLibraryView).toContain('yuanToCents');
     expect(productLibraryView).toContain('yuanText');
-    expect(productLibraryView).not.toMatch(/\/\s*100\b/);
+    expect(productLibraryView).not.toMatch(/\/\s{0,}100\b/);
     expect(productLibraryView).toContain('ops:product-library:edit');
     expect(productLibraryView).toContain('ops:product-library:export');
     expect(productLibraryView).toContain('AdminEndpoints.distributionTemplateDistribute');
