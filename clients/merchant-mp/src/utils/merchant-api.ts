@@ -1193,6 +1193,49 @@ export const merchantApi = {
   /** 批次2 提现撤回：仅待审核可撤，冻结金额释放回可用余额 */
   walletWithdrawWithdraw: (requestId: number | string) =>
     request(MerchantEndpoints.walletWithdrawWithdraw(requestId), 'POST'),
+  /** ⑤ 提现设置：收款账户列表（仅掩码） */
+  walletPayoutAccounts: (merchantId?: string) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem[]>(
+      withQuery(MerchantEndpoints.walletPayoutAccounts, { merchantId })
+    ),
+  walletPayoutAccountCreate: (body: {
+    merchantId?: string;
+    accountType: string;
+    channel: string;
+    accountName: string;
+    accountNo: string;
+    asDefault?: boolean;
+    clientRequestNo: string;
+  }) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem>(
+      MerchantEndpoints.walletPayoutAccounts,
+      'POST',
+      body
+    ),
+  walletPayoutAccountUpdate: (
+    accountId: number | string,
+    body: {
+      merchantId?: string;
+      accountType: string;
+      channel: string;
+      accountName: string;
+      accountNo?: string;
+      expectedVersion: number;
+    }
+  ) =>
+    request<import('@/utils/payout-account-settings').PayoutAccountItem>(
+      MerchantEndpoints.walletPayoutAccount(accountId),
+      'PUT',
+      body
+    ),
+  walletPayoutAccountSetDefault: (
+    accountId: number | string,
+    body: { merchantId?: string; expectedVersion?: number }
+  ) => request(MerchantEndpoints.walletPayoutAccountDefault(accountId), 'POST', body),
+  walletPayoutAccountDisable: (
+    accountId: number | string,
+    body: { merchantId?: string; expectedVersion?: number }
+  ) => request(MerchantEndpoints.walletPayoutAccountDisable(accountId), 'POST', body),
   /** 线长提现撤回：仅待审核可撤（与商户同构） */
   lineWalletWithdrawWithdraw: (requestId: number | string) =>
     request(MerchantEndpoints.lineWalletWithdrawWithdraw(requestId), 'POST'),

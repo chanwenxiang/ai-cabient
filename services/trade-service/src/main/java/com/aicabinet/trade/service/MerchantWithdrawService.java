@@ -119,6 +119,14 @@ public class MerchantWithdrawService {
     /** 经 Spring 代理调用本类 @Transactional 方法，避免自调用失效。 */
     private final MerchantWithdrawService self;
 
+    /** ⑤ 上级商户代发起提现时的管理员校验（可选注入；缺失时代发起 fail-closed）。 */
+    private MerchantPayoutAccountService merchantPayoutAccountService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMerchantPayoutAccountService(MerchantPayoutAccountService merchantPayoutAccountService) {
+        this.merchantPayoutAccountService = merchantPayoutAccountService;
+    }
+
     private static final String BIZ_MERCHANT_WITHDRAW = "MERCHANT_WITHDRAW";
     private static final String BIZ_WALLET_ADJUST = "MERCHANT_WALLET_ADJUST";
     /** 调账流水的 refType（与提现生命周期 WITHDRAW 区分；uk_wallet_ledger_ref 对本类型生效）。 */
@@ -427,12 +435,23 @@ public class MerchantWithdrawService {
     public MerchantWithdrawRequestDto merchantApply(Long userId, long amountCents, String requestNo,
                                                     String merchantId, Long payoutAccountId) {
         String resolvedMerchantId = resolveMerchantId(userId, merchantId);
+        boolean onBehalf = isOnBehalfMerchant(userId, resolvedMerchantId);
         Merchant merchant = requireMerchant(resolvedMerchantId);
         // 🔴 V321 资质门禁：必须在 createWithdraw **之前** ——
         //    createWithdraw 会开钱包锁、可能直接执行打款（gate.shouldPayout）。
         //    资质不合格却先打款再报错，钱已经出去了。
         withdrawEligibilityService.requireMerchantWithdrawEligible(resolvedMerchantId, userId);
-        return createWithdraw(merchant, amountCents, requestNo, userId, payoutAccountId);
+        MerchantWithdrawRequestDto result = createWithdraw(
+                merchant, amountCents, requestNo, userId, payoutAccountId);
+        if (onBehalf && result != null && result.requestId() != null) {
+            // ⑤ 上级代发起审计：在提现申请真正落库后记录真实单号/金额/目标商户，失败申请不伪记已发起。
+            //    审计随结果落 admin_audit_log（requestId 为业务键，重放同 requestNo 对应同一笔提现单）。
+            auditService.appendLog(userId, "MERCHANT_WITHDRAW_ON_BEHALF", BIZ_MERCHANT_WITHDRAW,
+                    String.valueOf(result.requestId()),
+                    "targetMerchantId=" + resolvedMerchantId + ",amountCents=" + amountCents
+                            + ",requestNo=" + (requestNo == null ? "" : requestNo.trim()));
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -479,13 +498,20 @@ public class MerchantWithdrawService {
                                         a.getAccountId(), a.getChannel(), a.getAccountNoMask(),
                                         Boolean.TRUE.equals(a.getIsDefault())))
                                 .toList();
+        long availableCents = Math.max(0, balance - frozen - pendingSettle);
+        List<com.aicabinet.common.dto.PayoutChannelBalanceDto> channelBalances =
+                buildChannelBalances(merchantId,
+                        availableCents,
+                        payoutAccountService == null ? List.of()
+                                : payoutAccountService.listByOwner(
+                                        PayoutConstants.PAYEE_OWNER_MERCHANT, merchantId));
         return new MerchantWalletOverviewDto(
                 true,
                 merchant.getMerchantId(),
                 merchant.getMerchantName(),
                 balance,
                 frozen,
-                Math.max(0, balance - frozen - pendingSettle),
+                availableCents,
                 pendingSettle,
                 merchantWalletService.listRecentLedger(merchantId, 10).stream()
                         .map(this::toLedgerDto)
@@ -493,8 +519,64 @@ public class MerchantWithdrawService {
                 withdrawMapper.findByMerchantIdOrderByCreatedAtDesc(merchantId, 10).stream()
                         .map(this::toDto)
                         .toList(),
-                payoutAccounts
+                payoutAccounts,
+                channelBalances
         );
+    }
+
+    /**
+     * ⑤ 渠道余额拆分：按 ACTIVE 收款账户出现的渠道分组，展示共享可提现池与各渠道在途金额。
+     * 商户钱包是单一资金池（不按渠道分账）——availableCents 为共享池，inTransitCents 才按渠道拆。
+     */
+    private List<com.aicabinet.common.dto.PayoutChannelBalanceDto> buildChannelBalances(
+            String merchantId, long availableCents, List<PayoutAccount> accounts) {
+        java.util.Map<String, List<PayoutAccount>> byChannel = new java.util.LinkedHashMap<>();
+        for (PayoutAccount a : accounts) {
+            if (!a.isActive() || a.getChannel() == null) {
+                continue;
+            }
+            byChannel.computeIfAbsent(a.getChannel(), k -> new java.util.ArrayList<>()).add(a);
+        }
+        List<com.aicabinet.common.dto.PayoutChannelBalanceDto> out = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String, List<PayoutAccount>> e : byChannel.entrySet()) {
+            String defaultMask = e.getValue().stream()
+                    .filter(a -> Boolean.TRUE.equals(a.getIsDefault()))
+                    .map(PayoutAccount::getAccountNoMask)
+                    .findFirst()
+                    .orElse(null);
+            Long inTransit = withdrawMapper.sumInTransitByMerchantAndChannel(merchantId, e.getKey());
+            out.add(new com.aicabinet.common.dto.PayoutChannelBalanceDto(
+                    e.getKey(),
+                    availableCents,
+                    inTransit == null ? 0L : inTransit,
+                    e.getValue().size(),
+                    defaultMask));
+        }
+        return out;
+    }
+
+    /**
+     * ⑤ superior（上级商户）代下级发起提现：目标商户不是本人直接绑定商户时，
+     * 必须是商户管理员（服务端校验）；校验器未装配时 fail-closed 拒绝。
+     * 返回 true 表示属代发起，由调用方在提现单落库后写审计。
+     */
+    private boolean isOnBehalfMerchant(Long userId, String targetMerchantId) {
+        // 生产构造器必注入 userMerchantRepository；旧单测手工构造传 null 时无从判定直接绑定，
+        // 按非代发起处理（不改变既有用例语义）。
+        if (userMerchantRepository == null) {
+            return false;
+        }
+        boolean direct = userMerchantRepository.findByIdUserId(userId).stream()
+                .anyMatch(m -> m.getId() != null && targetMerchantId.equals(m.getId().getMerchantId()));
+        if (direct) {
+            return false;
+        }
+        if (merchantPayoutAccountService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "商户管理员校验未装配，拒绝代发起");
+        }
+        merchantPayoutAccountService.requireMerchantAdmin(userId);
+        return true;
     }
 
     /**
@@ -937,6 +1019,8 @@ public class MerchantWithdrawService {
      * 反而掩盖了真实问题。现在依赖由 Spring 保证装配，测试则显式注入 mock。
      */
     private PayoutAccount resolvePayeeForApply(String merchantId, Long payoutAccountId) {
+        // 3 参 resolveForApply 默认对账户行加 FOR UPDATE（在 persistWithdrawApplication 事务内持有），
+        // 与 PayoutAccountService.update 的行锁互斥；保留 3 参签名兼容既有 Mockito stub。
         return payoutAccountService.resolveForApply(
                 PayoutConstants.PAYEE_OWNER_MERCHANT, merchantId, payoutAccountId);
     }
@@ -1317,6 +1401,16 @@ public class MerchantWithdrawService {
             if (request.getPayeeAccountType() != null && !request.getPayeeAccountType().isBlank()
                     && !request.getPayeeAccountType().equals(snapshot.getAccountType())) {
                 throw new IllegalStateException("收款账户类型与申请快照不一致，已解冻，请重新申请提现");
+            }
+            // 🔴 P0 第二道防线：账号掩码快照复核。守卫靠「编辑时 409」拦截在途变更，
+            //    但任何未来新增的编辑路径若漏接守卫，这里在解密出款**之前**再拦一次：
+            //    申请时落库的 payee_account_no_mask 与账户当前掩码不一致 = 账号在申请后被改过，
+            //    一律拒付解冻（宁可误伤要求重新申请，也不把钱打去未经申请确认的新账号）。
+            if (request.getPayeeAccountNoMask() != null && !request.getPayeeAccountNoMask().isBlank()
+                    && snapshot.getAccountNoMask() != null
+                    && !request.getPayeeAccountNoMask().equals(snapshot.getAccountNoMask())) {
+                throw new IllegalStateException(
+                        "收款账号与申请快照不一致（疑似申请后被修改），已解冻，请重新申请提现");
             }
             return snapshot;
         }

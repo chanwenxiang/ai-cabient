@@ -34,6 +34,9 @@ class PermissionServiceTest {
     private OpsUserRoleMapper userRoleRepository;
 
     @Mock
+    private com.aicabinet.trade.mapper.OpsRoleMapper roleMapper;
+
+    @Mock
     private MerchantFeaturePackService merchantFeaturePackService;
 
     @Mock
@@ -44,7 +47,7 @@ class PermissionServiceTest {
     @BeforeEach
     void setUp() {
         permissionService = new PermissionService(
-                permissionRepository, userRoleRepository, merchantFeaturePackService, accessDeniedAudit);
+                permissionRepository, userRoleRepository, roleMapper, merchantFeaturePackService, accessDeniedAudit);
         lenient().when(merchantFeaturePackService.isPermEnabledForUser(anyLong(), anyString()))
                 .thenReturn(true);
     }
@@ -162,5 +165,41 @@ class PermissionServiceTest {
         assertDoesNotThrow(() -> permissionService.requirePermission(OPERATOR_ID, "ops:vision:edit"));
         assertThrows(ResponseStatusException.class,
                 () -> permissionService.requirePermission(OPERATOR_ID, "ops:sku:import"));
+    }
+
+    // ── 复审②：额外退款仅超管硬校验（role_key=admin 且角色 ACTIVE） ──────────────
+
+    private void stubRole(String roleKey, String status) {
+        OpsUserRole ur = new OpsUserRole(OPERATOR_ID, 7L);
+        when(userRoleRepository.findByIdUserId(OPERATOR_ID)).thenReturn(List.of(ur));
+        com.aicabinet.trade.domain.OpsRole role = new com.aicabinet.trade.domain.OpsRole();
+        role.setRoleKey(roleKey);
+        role.setStatus(status);
+        when(roleMapper.selectById(7L)).thenReturn(role);
+    }
+
+    @Test
+    void requireSuperAdmin_activeAdminRole_passes() {
+        stubRole("admin", "ACTIVE");
+        assertDoesNotThrow(() -> permissionService.requireSuperAdmin(OPERATOR_ID));
+    }
+
+    @Test
+    void requireSuperAdmin_disabledAdminRole_denies403() {
+        // 🔴 复审②：admin 角色被禁用（status != ACTIVE）后，即使成员仍挂着退款权限码也必须 403
+        stubRole("admin", "DISABLED");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> permissionService.requireSuperAdmin(OPERATOR_ID));
+        assertEquals(403, ex.getStatusCode().value());
+    }
+
+    @Test
+    void requireSuperAdmin_otherActiveRoleWithRefundPermCode_denies403() {
+        // 🔴 复审②：权限码被误授给其他角色（如 ops_finance）时，角色硬校验必须拒绝——
+        //    权限码校验与角色校验两把锁独立生效。
+        stubRole("ops_finance", "ACTIVE");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> permissionService.requireSuperAdmin(OPERATOR_ID));
+        assertEquals(403, ex.getStatusCode().value());
     }
 }

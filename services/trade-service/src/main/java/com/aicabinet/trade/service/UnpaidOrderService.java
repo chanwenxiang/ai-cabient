@@ -251,19 +251,29 @@ public class UnpaidOrderService {
             consumerPreauthService.releaseBySessionId(order.getSessionId());
 
             boolean blacklist = Boolean.TRUE.equals(request.blacklist());
+            // 🔴 复审⑤附带：拉黑以实际执行为准——订单缺用户信息时请求了拉黑也不执行，
+            //    消息与 DTO.blacklisted 必须如实（不得报「已拉黑」假成功）。
+            boolean blacklistExecuted = false;
             if (blacklist && order.getUserId() != null) {
                 Instant expires = Instant.now().plus(30, ChronoUnit.DAYS);
                 riskControlService.addBlacklist(operatorId, order.getUserId(),
                         "待支付关单：" + reason, expires);
+                blacklistExecuted = true;
             }
             auditService.appendLog(operatorId, "ORDER_CANCEL_UNPAID", ORDER, orderId,
-                    reason + (blacklist ? "；已拉黑用户 30 天" : ""));
-            log.info("unpaid order cancelled order={} by={} blacklist={}", orderId, operatorId, blacklist);
+                    reason + (blacklistExecuted
+                            ? "；已拉黑用户 30 天"
+                            : (blacklist ? "；请求附带拉黑但订单缺少用户信息，未执行拉黑" : "")));
+            log.info("unpaid order cancelled order={} by={} blacklist={}", orderId, operatorId, blacklistExecuted);
             // V325（CB-011）：关单是「欠款成立」的判定点 ⇒ 阶梯在此推进，而非下单时。
             // 放在事务内是有意的：阶梯与关单要么都成、要么都回滚，避免「关了单但阶梯没涨」。
             unpaidDunningService.recordUnpaidAndEscalate(order.getUserId());
             return new UnpaidOrderActionResultDto(orderId, STATUS_CANCELLED,
-                    blacklist ? "已关单并拉黑用户 30 天" : "待支付订单已关闭，库存已回滚", false, blacklist);
+                    blacklistExecuted ? "已关单并拉黑用户 30 天"
+                            : (blacklist
+                                    ? "待支付订单已关闭，库存已回滚（订单缺少用户信息，未执行附带拉黑）"
+                                    : "待支付订单已关闭，库存已回滚"),
+                    false, blacklistExecuted);
         });
     }
 

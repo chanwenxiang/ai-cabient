@@ -671,6 +671,10 @@ export interface MerchantSkuPricing {
   unitCostCents?: number | null;
   /** 后端库存量（MerchantSkuPricingDto.inventoryQty）；旧 quantity 为兼容别名 */
   inventoryQty?: number;
+  /** V677 商户端下架标记：true=已下架（不在售，仍留在定价页供改价/上架）；false/缺省=在售 */
+  offShelf?: boolean;
+  /** V677 下架范围：CABINET=单柜下架 / STORE=全店下架；未下架为 null/缺省 */
+  offShelfScope?: string | null;
 }
 
 /** 第四轮 B2：商户批量调价逐条结果（BatchMerchantSkuPriceResultDto；顺序与请求 items 一致） */
@@ -684,12 +688,33 @@ export interface BatchMerchantSkuPriceItemResult {
   message?: string | null;
   /** 成功后的现行定价行（含新 priceVersion）；失败为 null */
   pricing?: MerchantSkuPricing | null;
+  /** V677：该行已下架被跳过改价（success=false、statusCode=null，不计入 failureCount） */
+  skipped?: boolean;
 }
 
 export interface BatchMerchantSkuPriceResult {
   results: BatchMerchantSkuPriceItemResult[];
   successCount: number;
   failureCount: number;
+  /** V677：因已下架被跳过的条数 */
+  skippedCount?: number;
+}
+
+/** V677 商户端商品下架/上架结果（MerchantSkuShelfResultDto） */
+export interface MerchantSkuShelfResult {
+  skuId: string;
+  scope: string;
+  /** OFF_SHELF / ON_SHELF */
+  targetState: string;
+  /** 本次是否发生实际状态跃迁（false=幂等无操作） */
+  changed: boolean;
+  alreadyOffShelf: boolean;
+  alreadyOnShelf: boolean;
+  affectedDeviceIds: string[];
+  affectedCount: number;
+  message: string;
+  /** STORE 是否因账号柜机收窄未覆盖锚点商户全部柜机（true 时文案/提示不得冒充覆盖全店） */
+  scopeLimited?: boolean;
 }
 
 export interface MerchantMe {

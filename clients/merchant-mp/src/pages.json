@@ -445,6 +445,14 @@
             "enablePullDownRefresh": true,
             "navigationStyle": "custom"
           }
+        },
+        {
+          "path": "wallet-settings",
+          "style": {
+            "navigationBarTitleText": "提现设置",
+            "enablePullDownRefresh": true,
+            "navigationStyle": "custom"
+          }
         }
       ]
     },

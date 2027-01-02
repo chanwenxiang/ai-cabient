@@ -1757,6 +1757,37 @@
           "why": "无超时自动推进器：靠运营结案异常卡经 syncFromException 回流 HANDLED；卡被非结案路径关闭时报修行可能停 PROCESSING 待人工核对"
         }
       ]
+    },
+    {
+      "entity": "MerchantOrderCorrection",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantOrderCorrection.java",
+      "terminal": [
+        "SUCCEEDED",
+        "FAILED"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantOrderCorrectionService.java",
+          "anchor": "markSuccess",
+          "from": [
+            "PENDING"
+          ],
+          "to": "SUCCEEDED",
+          "threshold": "同步请求内即时推进（无定时器等待：业务调用或支付流水对账确认成功即 CAS 推进）",
+          "alert": ""
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantOrderCorrectionService.java",
+          "anchor": "markFailure",
+          "from": [
+            "PENDING"
+          ],
+          "to": "FAILED",
+          "threshold": "同步请求内业务拒绝/渠道异常或催缴未送达即时 CAS 落 FAILED；同 clientRequestNo 重试经 reopenIfFailed 重开 PENDING",
+          "alert": ""
+        }
+      ],
+      "gaps": []
     }
   ],
   "nonLifecycle": [

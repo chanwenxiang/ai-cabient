@@ -360,7 +360,10 @@ public class AdminDataManageService {
             "device_event_outbox", "merchant_wallet_adjust_hold",
             "merchant_debt_recovery", "batch_refund", "batch_refund_item",
             "inventory_drift_signal", "video_storage_snapshot",
-            "platform_refund_cost_ledger");
+            "platform_refund_cost_ledger",
+            // ↓ 2026-12-31 P1 第二批④：订单纠错台账（额外退款/关单/拉黑/催缴），
+            //   直改等于伪造退款/纠错事实，通用通道只读核对。
+            "merchant_order_correction");
 
     /**
      * P0-2 补漏（2026-12-04）：**写保护列** —— 只挡写、不挡读。

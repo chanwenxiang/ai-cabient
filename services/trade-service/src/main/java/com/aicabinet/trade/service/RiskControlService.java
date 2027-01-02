@@ -259,15 +259,31 @@ public class RiskControlService {
     @Transactional
     public void addBlacklist(Long operatorId, Long userId, String reason, Instant expiresAt) {
         runWithBlacklistLock(userId, () -> {
-            UserBlacklist bl = blacklistRepository.findByIdForUpdate(userId).orElseGet(UserBlacklist::new);
+            UserBlacklist existing = blacklistRepository.findByIdForUpdate(userId).orElse(null);
+            UserBlacklist bl = existing != null ? existing : new UserBlacklist();
             bl.setUserId(userId);
             bl.setReason(reason == null ? "" : reason.trim());
             bl.setSource("MANUAL");
-            bl.setExpiresAt(expiresAt);
+            // 🔴 审查修复⑥：已存在黑名单时取较晚到期日（max），绝不把已有封禁缩短——
+            //    旧实现直接覆盖 expiresAt，运营拉黑 30 天会把别人先拉的 365 天覆盖成 30 天，
+            //    高危用户提前解封。expiresAt = null 语义为永久拉黑：已永久拉黑的用户再传
+            //    1-30 天**保持 null 永久**，不缩短；已有到期时也不允许新请求抹成 null。
+            Instant effectiveExpiresAt;
+            if (existing != null && existing.getExpiresAt() == null) {
+                effectiveExpiresAt = null;
+            } else if (existing != null && existing.getExpiresAt() != null
+                    && (expiresAt == null || expiresAt.isBefore(existing.getExpiresAt()))) {
+                effectiveExpiresAt = existing.getExpiresAt();
+            } else {
+                effectiveExpiresAt = expiresAt;
+            }
+            bl.setExpiresAt(effectiveExpiresAt);
             blacklistRepository.save(bl);
             recordEvent(userId, null, "BLACKLIST_ADD", "INFO",
                     Map.of(REASON, bl.getReason(), "by", operatorId == null ? "" : operatorId));
-            log.info("user blacklisted userId={} by={}", userId, operatorId);
+            log.info("user blacklisted userId={} by={} expiresAt={} (prev={})",
+                    userId, operatorId, effectiveExpiresAt,
+                    existing == null ? null : existing.getExpiresAt());
             return null;
         });
     }

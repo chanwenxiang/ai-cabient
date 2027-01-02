@@ -79,6 +79,14 @@ export const MerchantEndpoints = {
   lineWalletWithdraw: `${API_PREFIX}/merchant/line-wallet/withdraw`,
   wallet: `${API_PREFIX}/merchant/wallet`,
   walletWithdraw: `${API_PREFIX}/merchant/wallet/withdraw`,
+  /** ⑤ 提现设置：收款账户管理（仅商户管理员可写，列表仅掩码） */
+  walletPayoutAccounts: `${API_PREFIX}/merchant/wallet/payout-accounts`,
+  walletPayoutAccount: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}`,
+  walletPayoutAccountDefault: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}/default`,
+  walletPayoutAccountDisable: (accountId: number | string) =>
+    `${API_PREFIX}/merchant/wallet/payout-accounts/${encodeURIComponent(String(accountId))}/disable`,
   /**
    * MA-407 确认收款模式：取「去确认收款」票据（package_info + mchId + appId），
    * 供小程序 `wx.requestMerchantTransfer` 拉起微信确认页。仅微信通道 + PAYING 单有票据。

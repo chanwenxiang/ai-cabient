@@ -911,6 +911,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/wallet/payout-accounts/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_7"];
+        post?: never;
+        delete: operations["delete_1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/tax-profile": {
         parameters: {
             query?: never;
@@ -2136,7 +2152,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["delete_1"];
+        post: operations["delete_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3807,6 +3823,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["cancelUnpaidOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/order-corrections/{orderId}/remind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remindUnpaid"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/order-corrections/{orderId}/extra-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["extraRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/order-corrections/{orderId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["closeOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/order-corrections/{orderId}/blacklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["blacklistUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5945,7 +6025,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["delete_2"];
+        post: operations["delete_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6400,6 +6480,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/wallet/payout-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_17"];
+        put?: never;
+        post: operations["create_18"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/wallet/payout-accounts/{accountId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disable_2"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/wallet/payout-accounts/{accountId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["setDefault_2"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/team/users": {
         parameters: {
             query?: never;
@@ -6713,9 +6841,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_17"];
+        get: operations["list_18"];
         put?: never;
-        post: operations["create_18"];
+        post: operations["create_19"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6764,6 +6892,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["qualificationLicenseUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/pricing/skus/{skuId}/on-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["onShelfSku"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/pricing/skus/{skuId}/off-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["offShelfSku"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8175,7 +8335,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch: operations["update_7"];
+        patch: operations["update_8"];
         trace?: never;
     };
     "/api/v2/ops/admin/line-managers/{managerId}": {
@@ -8191,7 +8351,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch: operations["update_8"];
+        patch: operations["update_9"];
         trace?: never;
     };
     "/api/v2/ops/admin/devices/{deviceId}": {
@@ -8729,7 +8889,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_18"];
+        get: operations["list_19"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8857,7 +9017,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_19"];
+        get: operations["list_20"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9418,7 +9578,7 @@ export interface paths {
             cookie?: never;
         };
         /** 补货员钱包余额列表（分页，批次B 对齐商户钱包 PageResult） */
-        get: operations["list_20"];
+        get: operations["list_21"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9515,7 +9675,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_21"];
+        get: operations["list_22"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10196,6 +10356,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/order-corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_23"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/merchants/{merchantId}": {
         parameters: {
             query?: never;
@@ -10267,7 +10443,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_22"];
+        get: operations["list_24"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10315,7 +10491,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_23"];
+        get: operations["list_25"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10413,7 +10589,7 @@ export interface paths {
             cookie?: never;
         };
         /** 台账列表（按商户/状态/费用类型过滤） */
-        get: operations["list_24"];
+        get: operations["list_26"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10430,7 +10606,7 @@ export interface paths {
             cookie?: never;
         };
         /** 账单列表（按账期/状态） */
-        get: operations["list_25"];
+        get: operations["list_27"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10446,7 +10622,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_26"];
+        get: operations["list_28"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10752,7 +10928,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_27"];
+        get: operations["list_29"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11217,7 +11393,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_28"];
+        get: operations["list_30"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11361,7 +11537,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_29"];
+        get: operations["list_31"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11921,7 +12097,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_30"];
+        get: operations["list_32"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12081,7 +12257,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_31"];
+        get: operations["list_33"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13041,7 +13217,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_32"];
+        get: operations["list_34"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13185,7 +13361,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_33"];
+        get: operations["list_35"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13409,7 +13585,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_34"];
+        get: operations["list_36"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13649,7 +13825,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_35"];
+        get: operations["list_37"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14081,7 +14257,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_36"];
+        get: operations["list_38"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14180,7 +14356,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_3"];
+        delete: operations["delete_4"];
         options?: never;
         head?: never;
         patch?: never;
@@ -14196,7 +14372,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete_4"];
+        delete: operations["delete_5"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15912,6 +16088,38 @@ export interface components {
             imageWidth?: number;
             /** Format: int32 */
             imageHeight?: number;
+        };
+        MerchantPayoutAccountUpdateRequest: {
+            merchantId?: string;
+            accountType: string;
+            channel: string;
+            accountName: string;
+            accountNo?: string;
+            /** Format: int32 */
+            expectedVersion: number;
+        };
+        ApiResponsePayoutAccountDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PayoutAccountDto"];
+        };
+        PayoutAccountDto: {
+            /** Format: int64 */
+            accountId?: number;
+            accountType?: string;
+            channel?: string;
+            accountName?: string;
+            accountNoMask?: string;
+            bankName?: string;
+            bankBranch?: string;
+            taxNo?: string;
+            isDefault?: boolean;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: int32 */
+            version?: number;
         };
         MerchantTaxProfileDto: {
             merchantId?: string;
@@ -18391,27 +18599,6 @@ export interface components {
             taxNo?: string;
             asDefault?: boolean;
         };
-        ApiResponsePayoutAccountDto: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["PayoutAccountDto"];
-        };
-        PayoutAccountDto: {
-            /** Format: int64 */
-            accountId?: number;
-            accountType?: string;
-            channel?: string;
-            accountName?: string;
-            accountNoMask?: string;
-            bankName?: string;
-            bankBranch?: string;
-            taxNo?: string;
-            isDefault?: boolean;
-            status?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
         OtaReleaseDto: {
             /** Format: int64 */
             releaseId?: number;
@@ -18511,6 +18698,54 @@ export interface components {
         CancelUnpaidOrderRequest: {
             reason: string;
             blacklist?: boolean;
+        };
+        OrderCorrectionActionRequest: {
+            reason: string;
+            clientRequestNo: string;
+            confirm: boolean;
+            blacklist?: boolean;
+            /** Format: int32 */
+            blacklistDays?: number;
+        };
+        ApiResponseMerchantOrderCorrectionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantOrderCorrectionDto"];
+        };
+        MerchantOrderCorrectionDto: {
+            /** Format: int64 */
+            correctionId?: number;
+            correctionNo?: string;
+            clientRequestNo?: string;
+            correctionType?: string;
+            correctionState?: string;
+            orderId?: string;
+            sessionId?: string;
+            merchantId?: string;
+            deviceId?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            reasonCode?: string;
+            reason?: string;
+            refundNo?: string;
+            resultMessage?: string;
+            /** Format: int64 */
+            operatorId?: number;
+            onBehalfMerchantId?: string;
+            errorMessage?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        OrderCorrectionExtraRefundRequest: {
+            /** Format: int64 */
+            amountCents: number;
+            reason: string;
+            reasonCode?: string;
+            clientRequestNo: string;
+            confirm: boolean;
         };
         UpsertMerchantRequest: {
             merchantId?: string;
@@ -20073,6 +20308,20 @@ export interface components {
             /** Format: int32 */
             inTransitQty?: number;
         };
+        MerchantPayoutAccountCreateRequest: {
+            merchantId?: string;
+            accountType: string;
+            channel: string;
+            accountName: string;
+            accountNo: string;
+            asDefault?: boolean;
+            clientRequestNo: string;
+        };
+        PayoutAccountActionRequest: {
+            merchantId?: string;
+            /** Format: int32 */
+            expectedVersion?: number;
+        };
         CreateMerchantUserRequest: {
             phoneNumber?: string;
             password?: string;
@@ -20216,6 +20465,29 @@ export interface components {
             legalPerson?: string;
             businessLicenseUrl?: string;
         };
+        MerchantSkuShelfRequest: {
+            scope?: string;
+            deviceId?: string;
+        };
+        ApiResponseMerchantSkuShelfResultDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MerchantSkuShelfResultDto"];
+        };
+        MerchantSkuShelfResultDto: {
+            skuId?: string;
+            scope?: string;
+            targetState?: string;
+            changed?: boolean;
+            alreadyOffShelf?: boolean;
+            alreadyOnShelf?: boolean;
+            affectedDeviceIds?: string[];
+            /** Format: int32 */
+            affectedCount?: number;
+            message?: string;
+            scopeLimited?: boolean;
+        };
         BatchMerchantSkuPriceItem: {
             deviceId?: string;
             skuId?: string;
@@ -20241,6 +20513,7 @@ export interface components {
             statusCode?: number;
             message?: string;
             pricing?: components["schemas"]["MerchantSkuPricingDto"];
+            skipped?: boolean;
         };
         BatchMerchantSkuPriceResultDto: {
             results?: components["schemas"]["BatchMerchantSkuPriceItemResult"][];
@@ -20248,6 +20521,8 @@ export interface components {
             successCount?: number;
             /** Format: int32 */
             failureCount?: number;
+            /** Format: int32 */
+            skippedCount?: number;
         };
         MerchantSkuPricingDto: {
             deviceId?: string;
@@ -20274,6 +20549,8 @@ export interface components {
             priceVersion?: number;
             /** Format: int32 */
             unitCostCents?: number;
+            offShelf?: boolean;
+            offShelfScope?: string;
         };
         BatchLockRequest: {
             prepOrderIds?: number[];
@@ -22801,6 +23078,21 @@ export interface components {
             /** Format: int64 */
             total?: number;
         };
+        ApiResponsePageResultMerchantOrderCorrectionDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultMerchantOrderCorrectionDto"];
+        };
+        PageResultMerchantOrderCorrectionDto: {
+            items?: components["schemas"]["MerchantOrderCorrectionDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
         ApiResponsePageResultMerchantDto: {
             /** Format: int32 */
             code?: number;
@@ -25001,6 +25293,7 @@ export interface components {
             recentLedgers?: components["schemas"]["MerchantWalletLedgerDto"][];
             recentWithdraws?: components["schemas"]["MerchantWithdrawRequestDto"][];
             payoutAccounts?: components["schemas"]["PayoutAccountOptionDto"][];
+            channelBalances?: components["schemas"]["PayoutChannelBalanceDto"][];
         };
         PayoutAccountOptionDto: {
             /** Format: int64 */
@@ -25008,6 +25301,16 @@ export interface components {
             channel?: string;
             accountNoMask?: string;
             isDefault?: boolean;
+        };
+        PayoutChannelBalanceDto: {
+            channel?: string;
+            /** Format: int64 */
+            availableCents?: number;
+            /** Format: int64 */
+            inTransitCents?: number;
+            /** Format: int32 */
+            activeAccountCount?: number;
+            defaultAccountMask?: string;
         };
         ApiResponseWithdrawConfirmTicketDto: {
             /** Format: int32 */
@@ -29626,6 +29929,73 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    update_7: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantPayoutAccountUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePayoutAccountDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    delete_1: {
+        parameters: {
+            query?: {
+                merchantId?: string;
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     getTaxProfile: {
         parameters: {
             query: {
@@ -32388,7 +32758,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    delete_1: {
+    delete_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -36346,6 +36716,142 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseUnpaidOrderActionResultDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    remindUnpaid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderCorrectionActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantOrderCorrectionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    extraRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderCorrectionExtraRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantOrderCorrectionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    closeOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderCorrectionActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantOrderCorrectionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    blacklistUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderCorrectionActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantOrderCorrectionDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -41296,7 +41802,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    delete_2: {
+    delete_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -42393,6 +42899,136 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    list_17: {
+        parameters: {
+            query?: {
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListPayoutAccountDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    create_18: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantPayoutAccountCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePayoutAccountDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    disable_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PayoutAccountActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    setDefault_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PayoutAccountActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     teamUsers: {
         parameters: {
             query?: never;
@@ -43133,7 +43769,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_17: {
+    list_18: {
         parameters: {
             query?: {
                 status?: string;
@@ -43166,7 +43802,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    create_18: {
+    create_19: {
         parameters: {
             query?: never;
             header?: never;
@@ -43289,6 +43925,74 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseFileAttachmentDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    onShelfSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantSkuShelfRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSkuShelfResultDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    offShelfSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MerchantSkuShelfRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseMerchantSkuShelfResultDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -46163,7 +46867,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    update_7: {
+    update_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -46229,7 +46933,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    update_8: {
+    update_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -47328,7 +48032,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_18: {
+    list_19: {
         parameters: {
             query?: {
                 page?: number;
@@ -47559,7 +48263,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_19: {
+    list_20: {
         parameters: {
             query?: {
                 status?: string;
@@ -48655,7 +49359,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_20: {
+    list_21: {
         parameters: {
             query?: {
                 keyword?: string;
@@ -48838,7 +49542,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_21: {
+    list_22: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -50235,6 +50939,41 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    list_23: {
+        parameters: {
+            query?: {
+                orderId?: string;
+                merchantId?: string;
+                type?: string;
+                state?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultMerchantOrderCorrectionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     detail_3: {
         parameters: {
             query?: never;
@@ -50363,7 +51102,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_22: {
+    list_24: {
         parameters: {
             query?: {
                 status?: string;
@@ -50455,7 +51194,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_23: {
+    list_25: {
         parameters: {
             query?: {
                 keyword?: string;
@@ -50636,7 +51375,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_24: {
+    list_26: {
         parameters: {
             query?: {
                 merchantId?: string;
@@ -50672,7 +51411,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_25: {
+    list_27: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -50706,7 +51445,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_26: {
+    list_28: {
         parameters: {
             query?: {
                 status?: string;
@@ -51275,7 +52014,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_27: {
+    list_29: {
         parameters: {
             query?: {
                 status?: string;
@@ -52190,7 +52929,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_28: {
+    list_30: {
         parameters: {
             query?: {
                 month?: string;
@@ -52504,7 +53243,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_29: {
+    list_31: {
         parameters: {
             query?: {
                 status?: string;
@@ -53584,7 +54323,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_30: {
+    list_32: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -53880,7 +54619,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_31: {
+    list_33: {
         parameters: {
             query?: {
                 status?: string;
@@ -55692,7 +56431,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_32: {
+    list_34: {
         parameters: {
             query?: {
                 limit?: number;
@@ -55958,7 +56697,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_33: {
+    list_35: {
         parameters: {
             query?: {
                 status?: string;
@@ -56389,7 +57128,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_34: {
+    list_36: {
         parameters: {
             query?: never;
             header?: never;
@@ -56838,7 +57577,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_35: {
+    list_37: {
         parameters: {
             query?: {
                 limit?: number;
@@ -57619,7 +58358,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_36: {
+    list_38: {
         parameters: {
             query?: never;
             header?: never;
@@ -57792,7 +58531,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    delete_3: {
+    delete_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -57822,7 +58561,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    delete_4: {
+    delete_5: {
         parameters: {
             query?: {
                 confirm?: boolean;

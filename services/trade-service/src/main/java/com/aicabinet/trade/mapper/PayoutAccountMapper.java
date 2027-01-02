@@ -56,25 +56,109 @@ public interface PayoutAccountMapper extends BaseTradeMapper<PayoutAccount> {
         return Optional.ofNullable(selectById(accountId));
     }
 
+    /** 按主键查账户并加 FOR UPDATE 行锁（须在事务内调用；在途守卫/账户编辑串行化用）。 */
+    default Optional<PayoutAccount> findByAccountIdForUpdate(long accountId) {
+        return Optional.ofNullable(selectOne(Wrappers.<PayoutAccount>lambdaQuery()
+                .eq(PayoutAccount::getAccountId, accountId)
+                .last("FOR UPDATE")));
+    }
+
+    /** 按主体默认账户加 FOR UPDATE 行锁（仅 ACTIVE）。 */
+    default Optional<PayoutAccount> findDefaultForUpdate(String ownerType, String ownerId) {
+        return Optional.ofNullable(selectOne(Wrappers.<PayoutAccount>lambdaQuery()
+                .eq(PayoutAccount::getOwnerType, ownerType)
+                .eq(PayoutAccount::getOwnerId, ownerId)
+                .eq(PayoutAccount::getStatus, PayoutAccountStatus.ACTIVE)
+                .eq(PayoutAccount::getIsDefault, true)
+                .last("LIMIT 1 FOR UPDATE")));
+    }
+
+    /** 商户端新增幂等回放：同主体同 clientRequestNo。 */
+    default Optional<PayoutAccount> findByOwnerAndClientRequestNo(String ownerType, String ownerId,
+                                                                  String clientRequestNo) {
+        if (clientRequestNo == null || clientRequestNo.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(selectOne(Wrappers.<PayoutAccount>lambdaQuery()
+                .eq(PayoutAccount::getOwnerType, ownerType)
+                .eq(PayoutAccount::getOwnerId, ownerId)
+                .eq(PayoutAccount::getClientRequestNo, clientRequestNo.trim())));
+    }
+
     /**
-     * 设默认账户：先把同主体同类型的其他默认全部取消，再置本条为默认。
-     *
-     * <p>用一次 UPDATE 完成两步，避免「先清后置」中间态被并发读看到 0 个默认。
-     * DB 部分唯一索引是最终防线，这里只是让常态路径不撞约束。
+     * 乐观锁条件更新（编辑/停用）：WHERE account_id + version，成功后 version+1。
+     * 返回 0 = 并发已被改，调用方必须 409 让用户刷新（不得静默覆盖）。
      */
     @Update("""
             UPDATE payout_account
-               SET is_default = CASE WHEN account_id = #{accountId} THEN TRUE ELSE FALSE END,
-                   updated_at = NOW()
+               SET account_type = #{a.accountType},
+                   channel = #{a.channel},
+                   account_name = #{a.accountName},
+                   account_no = #{a.accountNo},
+                   account_no_mask = #{a.accountNoMask},
+                   is_default = #{a.isDefault},
+                   status = #{a.status},
+                   reviewed_by = #{a.reviewedBy},
+                   updated_at = #{a.updatedAt},
+                   version = COALESCE(version, 0) + 1
+             WHERE account_id = #{a.accountId}
+               AND COALESCE(version, 0) = #{expectedVersion}
+            """)
+    int updateWithVersion(@Param("a") PayoutAccount account,
+                          @Param("expectedVersion") int expectedVersion);
+
+    /** 停用条件更新：仅在 ACTIVE 且版本未变时置 DISABLED（CAS，杜绝非条件 updateById）。 */
+    @Update("""
+            UPDATE payout_account
+               SET status = 'DISABLED',
+                   is_default = false,
+                   reviewed_by = #{reviewedBy},
+                   updated_at = #{now},
+                   version = COALESCE(version, 0) + 1
+             WHERE account_id = #{accountId}
+               AND status = 'ACTIVE'
+               AND COALESCE(version, 0) = #{expectedVersion}
+            """)
+    int disableWithVersion(@Param("accountId") long accountId,
+                           @Param("expectedVersion") int expectedVersion,
+                           @Param("reviewedBy") Long reviewedBy,
+                           @Param("now") java.time.Instant now);
+
+    /**
+     * 设默认第一步：清掉同主体同类型其他 ACTIVE 默认（须在 @Transactional 内先于 markDefaultActive 调用）。
+     *
+     * <p>🔴 为什么不写一条 CASE UPDATE：uk_payout_account_default 是不可延迟的部分唯一索引，
+     * PG 逐行检查索引；单条 UPDATE 若先把新行置 TRUE 再置旧行 FALSE（HOT 更新改变堆物理顺序后必然发生），
+     * 中间瞬间出现两行 is_default=true 即报唯一冲突回滚。在同一事务内分两条 UPDATE：
+     * 其他事务 READ COMMITTED 永远看不到未提交的中间 0 默认态，且索引层绝不出现双 TRUE。
+     */
+    @Update("""
+            UPDATE payout_account
+               SET is_default = false, updated_at = NOW()
              WHERE owner_type = #{ownerType}
                AND owner_id = #{ownerId}
                AND account_type = #{accountType}
                AND status = 'ACTIVE'
+               AND is_default = true
+               AND account_id <> #{accountId}
             """)
-    int switchDefault(@Param("ownerType") String ownerType,
-                      @Param("ownerId") String ownerId,
-                      @Param("accountType") String accountType,
-                      @Param("accountId") long accountId);
+    int clearDefaultExcept(@Param("ownerType") String ownerType,
+                           @Param("ownerId") String ownerId,
+                           @Param("accountType") String accountType,
+                           @Param("accountId") long accountId);
+
+    /** 设默认第二步：置本条 ACTIVE 账户为默认（与 clearDefaultExcept 同事务原子提交）。 */
+    @Update("""
+            UPDATE payout_account
+               SET is_default = true, updated_at = NOW()
+             WHERE account_id = #{accountId}
+               AND owner_type = #{ownerType}
+               AND owner_id = #{ownerId}
+               AND status = 'ACTIVE'
+            """)
+    int markDefaultActive(@Param("ownerType") String ownerType,
+                          @Param("ownerId") String ownerId,
+                          @Param("accountId") long accountId);
 
     /**
      * 该主体该类型是否已存在其他账户（用于「新增时是否要校验重复」）。
