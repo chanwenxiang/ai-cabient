@@ -53,8 +53,9 @@ class ConsumerWBatch20261229Test {
         assertTrue(asyncBlock.contains("return;"));
         // W-1 补强后 ASYNC 腿仅在净实收覆盖应付（回落同步扣款）时才收口，
         // 证据守卫必须出现在 finalizeCollected 之前。
-        assertTrue(asyncBlock.indexOf("netCompletedCents") >= 0
-                && asyncBlock.indexOf("netCompletedCents")
+        // P1-2（2026-12-31）：复检口径改名 effectivePaidNetCents（单源），位置仍在收口之前
+        assertTrue(asyncBlock.indexOf("effectivePaidNetCents") >= 0
+                && asyncBlock.indexOf("effectivePaidNetCents")
                 < asyncBlock.indexOf("finalizeCollected(order.getOrderId())"));
         String payment = source("service/OrderPaymentService.java");
         assertTrue(payment.contains("explicitNonWechat"));
@@ -95,6 +96,6 @@ class ConsumerWBatch20261229Test {
         assertTrue(session.contains("开门指令下发失败，请稍后重试或联系客服"));
         assertTrue(!session.contains("请确认 device-service 在线"));
         String order = source("service/OrderService.java");
-        assertTrue(order.contains("netCompletedCents"));
+        assertTrue(order.contains("effectivePaidNetCents"));
     }
 }

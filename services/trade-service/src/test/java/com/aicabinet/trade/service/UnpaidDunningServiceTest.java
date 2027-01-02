@@ -3,6 +3,7 @@ package com.aicabinet.trade.service;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.UnpaidDunningRecord;
 import com.aicabinet.trade.domain.UserInfo;
+import com.aicabinet.trade.mapper.PaymentOperationMapper;
 import com.aicabinet.trade.mapper.UnpaidDunningRecordMapper;
 import com.aicabinet.trade.mapper.UserInfoMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -20,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -48,6 +50,8 @@ class UnpaidDunningServiceTest {
     @Mock private NotifyChannelSwitchService notifyChannelSwitch;
     @Mock private com.aicabinet.trade.wechat.WeChatOfficialAccountClient officialClient;
     @Mock private com.aicabinet.trade.config.WeChatOfficialAccountProperties officialProperties;
+    /** A3（2027-01-02）：催缴金额走未收单一口径（OrderPaymentLedgerService.unpaidCents）。 */
+    @Mock private PaymentOperationMapper paymentOperationMapper;
 
     private UnpaidDunningService service() {
         // 默认按 12h 节流口径（配置读不到时回落 720），保持既有用例语义不变
@@ -56,8 +60,15 @@ class UnpaidDunningServiceTest {
                         org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(720);
         org.mockito.Mockito.lenient().when(notifyChannelSwitch.smsEnabled()).thenReturn(true);
+        org.mockito.Mockito.lenient().when(paymentOperationMapper.chargedCompletedCents(any()))
+                .thenReturn(0);
+        org.mockito.Mockito.lenient().when(paymentOperationMapper.refundedCompletedCents(any()))
+                .thenReturn(0);
+        org.mockito.Mockito.lenient().when(paymentOperationMapper.selectList(any()))
+                .thenReturn(java.util.List.of());
         return new UnpaidDunningService(dunningRepository, userInfoRepository, notificationService,
-                systemConfigService, notifyChannelSwitch, officialClient, officialProperties);
+                systemConfigService, notifyChannelSwitch, officialClient, officialProperties,
+                new OrderPaymentLedgerService(paymentOperationMapper));
     }
 
     private static UnpaidDunningRecord existing(long userId, int count, int tier) {
@@ -284,5 +295,59 @@ class UnpaidDunningServiceTest {
         order.setTotalAmountCents(1334);
 
         assertDoesNotThrow(() -> service().remindBySms(order, false));
+    }
+    // ── A3（2027-01-02 复审）：金额走未收单一口径（有效实收单源），未付为 0 不发催缴 ──────────
+
+    @Test
+    @DisplayName("A3：部分已付（冻结实收 400 / 应付 1334）⇒ 只催差额 9.34 元")
+    void remindBySms_partialPaid_usesUnpaidDifference() {
+        UserInfo user = new UserInfo();
+        user.setUserId(1001L);
+        user.setPhoneNumber("13800000000");
+        when(userInfoRepository.findById(1001L)).thenReturn(Optional.of(user));
+        when(dunningRepository.findByUserId(1001L)).thenReturn(Optional.empty());
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("ORD-1");
+        order.setUserId(1001L);
+        order.setTotalAmountCents(1334);
+        order.setPaidAmountCents(400);
+
+        UnpaidDunningService.DunningResult r = service().remindBySms(order, false);
+
+        assertTrue(r.smsSent());
+        verify(notificationService).notifyConsumer(eq(1001L), eq("unpaid_order_dunning"),
+                eq(Map.of("orderId", "ORD-1", "amount", "9.34")), eq("ORDER"), eq("ORD-1"));
+    }
+
+    @Test
+    @DisplayName("A3：已付足（未收 0）⇒ 不发催缴、不落通知")
+    void remindBySms_paidInFull_skipsNoNotify() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("ORD-1");
+        order.setUserId(1001L);
+        order.setTotalAmountCents(1334);
+        order.setPaidAmountCents(1334);
+
+        UnpaidDunningService.DunningResult r = service().remindBySms(order, false);
+
+        assertFalse(r.smsSent(), "已付足不得发催缴短信");
+        assertTrue(r.message().contains("已付足"), r.message());
+        verify(notificationService, never()).notifyConsumer(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("A3：公众号模板同样拦截未收 0（不按应付全额误催）")
+    void remindByOfficial_paidInFull_skips() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("ORD-1");
+        order.setUserId(1001L);
+        order.setTotalAmountCents(1334);
+
+        UnpaidDunningService.DunningResult r = service().remindByOfficial(order, "商品", 0L);
+
+        assertFalse(r.smsSent());
+        assertTrue(r.message().contains("已付足"), r.message());
+        verify(officialClient, never()).sendTemplateMessage(any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 }

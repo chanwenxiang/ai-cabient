@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,6 +17,15 @@ import org.springframework.data.domain.Pageable;
 public interface OpsExceptionMapper extends BaseTradeMapper<OpsException> {
 
     OpsException findByIdForUpdateRaw(@Param("exceptionId") String exceptionId);
+
+    /**
+     * 仅当前事务生效的 lock_timeout（秒/毫秒字符串，如 {@code "250ms"}）。
+     * 独立事务 HIGH 上报用：外层主事务若正持有被引用行的 FOR UPDATE 行锁，INSERT 的外键检查
+     * 要拿父行 FOR KEY SHARE 会被挡住（内层等锁、外层等内层 = 应用级死锁，PG 检测不到）——
+     * 设一个小上限，等不到就快速失败并走「去外键列」降级路径（P0 批复审残留 B）。
+     */
+    @Select("SELECT set_config('lock_timeout', #{value}, true)")
+    String setLocalLockTimeout(@Param("value") String value);
 
     default Optional<OpsException> findByIdForUpdate(String exceptionId) {
         return Optional.ofNullable(findByIdForUpdateRaw(exceptionId));

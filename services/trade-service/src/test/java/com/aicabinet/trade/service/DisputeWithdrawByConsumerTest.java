@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -126,6 +127,38 @@ class DisputeWithdrawByConsumerTest {
         when(orderPaymentService.netCompletedCents("O-1"))
                 .thenAnswer(inv -> ledger.get().chargedCents()
                         - ledger.get().refundedCents());
+        // P1-2（2026-12-31）：有效实收单源在 mock 下按同式实现 max(流水净额, 冻结实收−已退)，
+        // 避免单测口径与 OrderPaymentLedgerService.effectivePaidNetCents 漂移。
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            // A（2026-12-31 第三轮复审）：单源 = max(0, max(流水毛额, 冻结实收) − max(流水退款, 订单列已退))
+            // —— 必须扣「订单列已退」的 excess（流水无 REFUND 行时旧口径会多算）。
+            int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+            int ledgerRefunded = orderPaymentService.refundedCompletedCents(o.getOrderId());
+            int ledgerNet = orderPaymentService.netCompletedCents(o.getOrderId());
+            int ledgerGross = charged > 0 ? charged : Math.max(0, ledgerNet + ledgerRefunded);
+            int gross = Math.max(Math.max(0, ledgerGross), Math.max(0, o.getPaidAmountCents()));
+            int refunded = Math.max(Math.max(0, ledgerRefunded), Math.max(0, o.getRefundedCents()));
+            return Math.max(0, gross - refunded);
+        });
+
+        // P1-4/P1-5（2026-12-31 复审）：全额退款判定 / 已退总额 委托桩（同式实现）
+        lenient().when(orderPaymentService.fullyRefunded(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return false;
+            }
+            int gross = Math.max(o.getPaidAmountCents(), orderPaymentService.chargedCompletedCents(o.getOrderId()));
+            int refunded = Math.max(o.getRefundedCents(), ledger.get().refundedCents());
+            return gross > 0 && refunded >= gross;
+        });
+        lenient().when(orderPaymentService.chargedCompletedCents("O-1"))
+                .thenAnswer(inv -> ledger.get().chargedCents());
+        lenient().when(orderPaymentService.historicalBaseCents("O-1")).thenReturn(0);
+
     }
 
     private CabinetOrder order(String status, int totalCents) {
@@ -157,21 +190,127 @@ class DisputeWithdrawByConsumerTest {
         verify(opsAlertDispatcher).send(eq("DISPUTE_WITHDRAWN"), anyString(), anyString());
     }
 
+    /**
+     * P0-2 + P2-1（2026-12-31）：历史已付单无 payment_operation 流水（paid_amount_cents=300，
+     * 净实收流水 0）撤回后：订单恢复 PAID（不进 PENDING / pending-count），不再调补缴；
+     * 结案文案不得误报「扣款 ¥3.00」，应为未扣款口径。
+     */
     @Test
-    void withdraw_partiallyRefundedPaidDispute_doesNotRechargeRefundedPart() {
-        CabinetOrder order = order("DISPUTED", 1000);
-        order.setRefundedCents(300);
-        ledger.set(new OrderPaymentService.LedgerTotals(1000, 300));
+    void withdraw_historicalPaidNoLedger_restoresPaidAndNoChargeCopy() {
+        CabinetOrder order = order("DISPUTED", 300);
+        order.setPaidAmountCents(300);
+        ledger.set(new OrderPaymentService.LedgerTotals(0, 0));
 
         var quote = service.withdrawQuote(ticket, order, null);
         assertEquals(Boolean.TRUE, quote.billPaid());
         assertEquals(0, quote.chargeAmountCents());
 
         var dto = service.withdrawByConsumer(7L, "DT-1");
+
         assertEquals("RESOLVED", dto.status());
-        assertEquals("PARTIAL_REFUNDED", order.getStatus());
+        assertEquals("PAID", order.getStatus(), "historical paid order must restore PAID, not PENDING");
+        assertTrue(ticket.getOperatorNote().contains("CONSUMER_WITHDRAWN:PAID"));
+        assertEquals("已结案 · 未扣款", dto.consumerStatusLabel());
+        assertEquals("已撤回争议", dto.consumerReviewTitle());
+        assertTrue(dto.consumerReviewDetail().contains("未产生扣款"), dto.consumerReviewDetail());
+        assertTrue(!dto.consumerReviewDetail().contains("¥3.00"), dto.consumerReviewDetail());
         verify(settlementService, never()).confirmDisputedItems(any(), any());
         verify(unpaidOrderService, never()).collectByUser(any(), any(), any());
+    }
+
+    /** P0-2 真未付单：撤回仍走补缴链，不会被已付兜底短路。 */
+    @Test
+    void withdraw_trulyUnpaidPendingOrder_stillCollects() {
+        CabinetOrder order = order("PENDING", 300);
+        ledger.set(new OrderPaymentService.LedgerTotals(0, 0));
+        when(unpaidOrderService.collectByUser(7L, "O-1", null)).thenAnswer(inv -> {
+            order.setStatus("PAID");
+            ledger.set(new OrderPaymentService.LedgerTotals(300, 0));
+            return null;
+        });
+
+        var dto = service.withdrawByConsumer(7L, "DT-1");
+
+        assertEquals("RESOLVED", dto.status());
+        verify(unpaidOrderService).collectByUser(7L, "O-1", null);
+        assertTrue(ticket.getOperatorNote().contains("CONSUMER_WITHDRAWN:CHARGED:300"));
+    }
+
+    /**
+     * P1-5（2026-12-31 复审）：部分退款后报价必须**扣掉已退**——毛额 1000 已退 300 的单净实收只有
+     * 700，不能按毛额判「已付」（少收 300）。订单非待支付状态时自助补缴走不通，给明确 409 转人工。
+     */
+    @Test
+    void withdraw_partiallyRefunded_quotesNetShortfall_notGrossPaid() {
+        CabinetOrder order = order("DISPUTED", 1000);
+        order.setRefundedCents(300);
+        ledger.set(new OrderPaymentService.LedgerTotals(1000, 300));
+
+        var quote = service.withdrawQuote(ticket, order, null);
+        assertEquals(Boolean.FALSE, quote.billPaid(), "净实收 700 < 应付 1000：不是已付");
+        assertEquals(300, quote.chargeAmountCents(), "应扣 = 应付 − 净实收 = 300（扣掉已退）");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.withdrawByConsumer(7L, "DT-1"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("不支持自助补缴"), ex.getReason());
+        assertEquals("OPEN", ticket.getStatus(), "转人工时工单保持处理中");
+        verify(settlementService, never()).confirmDisputedItems(any(), any());
+        verify(unpaidOrderService, never()).collectByUser(any(), any(), any());
+    }
+
+    /**
+     * A（2026-12-31 第三轮复审）：订单列已退 300 但流水无 REFUND 行时，报价必须扣这 300
+     * （旧口径有效实收 1000 ⇒ 判已付 ⇒ 少收 300）。
+     */
+    @Test
+    void withdraw_excessRefundColumnWithoutLedgerRefundRow_quotesNetShortfall() {
+        CabinetOrder order = order("DISPUTED", 1000);
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(300);
+        ledger.set(new OrderPaymentService.LedgerTotals(1000, 0)); // 流水只有 CHARGE，无 REFUND
+
+        var quote = service.withdrawQuote(ticket, order, null);
+        assertEquals(Boolean.FALSE, quote.billPaid(), "净实收 700 < 应付 1000：不是已付");
+        assertEquals(300, quote.chargeAmountCents(), "应扣 = 1000 − 700 = 300（扣掉订单列已退）");
+    }
+
+    /** P1-5：全额退款后报价 0 且不得再扣（fullyRefunded 优先于净额判定）。 */
+    @Test
+    void withdraw_fullyRefunded_quotesZeroAndNeverChargesAgain() {
+        CabinetOrder order = order("DISPUTED", 1000);
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(1000);
+        ledger.set(new OrderPaymentService.LedgerTotals(1000, 1000));
+
+        var quote = service.withdrawQuote(ticket, order, null);
+        assertEquals(Boolean.TRUE, quote.billPaid(), "已全额退款：不再扣款");
+        assertEquals(0, quote.chargeAmountCents());
+
+        var dto = service.withdrawByConsumer(7L, "DT-1");
+        assertEquals("RESOLVED", dto.status());
+        verify(unpaidOrderService, never()).collectByUser(any(), any(), any());
+        verify(settlementService, never()).confirmDisputedItems(any(), any());
+    }
+
+    /** P1-5：未退款待支付单报价 = 应付全额（不得为负、不得超过应付）。 */
+    @Test
+    void withdraw_unpaidPending_quotesFullRemaining_clampedToTotal() {
+        CabinetOrder order = order("PENDING", 1000);
+        ledger.set(new OrderPaymentService.LedgerTotals(0, 0));
+        var quote = service.withdrawQuote(ticket, order, null);
+        assertEquals(Boolean.FALSE, quote.billPaid());
+        assertEquals(1000, quote.chargeAmountCents());
+
+        // 混合形态：冻结实收 400（无流水）⇒ 净实收 400 ⇒ 报价 600
+        CabinetOrder mixed = order("PENDING", 1000);
+        mixed.setPaidAmountCents(400);
+        ledger.set(new OrderPaymentService.LedgerTotals(0, 0));
+        var mixedQuote = service.withdrawQuote(ticket, mixed, null);
+        assertEquals(Boolean.FALSE, mixedQuote.billPaid());
+        assertEquals(600, mixedQuote.chargeAmountCents(), "扣掉冻结实收 400 后报 600");
+        // 重复报价幂等
+        assertEquals(600, service.withdrawQuote(ticket, mixed, null).chargeAmountCents());
     }
 
     @Test

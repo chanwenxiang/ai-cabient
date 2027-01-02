@@ -126,6 +126,38 @@ class DisputeMoneyBranchTest {
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
         lenient().when(fileAttachmentService.listDisputeEvidence(anyString())).thenReturn(List.of());
         lenient().when(systemConfigService.getInt(anyString(), anyInt())).thenReturn(48);
+        // P1-2（2026-12-31）：有效实收单源在 mock 下按同式实现 max(流水净额, 冻结实收−已退)，
+        // 避免单测口径与 OrderPaymentLedgerService.effectivePaidNetCents 漂移。
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            // A（2026-12-31 第三轮复审）：单源 = max(0, max(流水毛额, 冻结实收) − max(流水退款, 订单列已退))
+            // —— 必须扣「订单列已退」的 excess（流水无 REFUND 行时旧口径会多算）。
+            int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+            int ledgerRefunded = orderPaymentService.refundedCompletedCents(o.getOrderId());
+            int ledgerNet = orderPaymentService.netCompletedCents(o.getOrderId());
+            int ledgerGross = charged > 0 ? charged : Math.max(0, ledgerNet + ledgerRefunded);
+            int gross = Math.max(Math.max(0, ledgerGross), Math.max(0, o.getPaidAmountCents()));
+            int refunded = Math.max(Math.max(0, ledgerRefunded), Math.max(0, o.getRefundedCents()));
+            return Math.max(0, gross - refunded);
+        });
+
+        // P1-4（2026-12-31 复审）：全额退款判定委托桩（同式实现：毛额收过钱且已退 ≥ 毛额）
+        lenient().when(orderPaymentService.fullyRefunded(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return false;
+            }
+            int gross = Math.max(o.getPaidAmountCents(),
+                    Math.max(0, orderPaymentService.chargedCompletedCents(o.getOrderId())));
+            int refunded = Math.max(o.getRefundedCents(),
+                    Math.max(0, orderPaymentService.refundedCompletedCents(o.getOrderId())));
+            return gross > 0 && refunded >= gross;
+        });
+        lenient().when(orderPaymentService.historicalBaseCents(anyString())).thenReturn(0);
+
     }
 
     private static CabinetOrder order(String id, String sessionId, String status, int total) {
@@ -243,17 +275,85 @@ class DisputeMoneyBranchTest {
         invokeAlign(zeroDue, "KEEP");
         assertEquals("PAID", zeroDue.getStatus(), "应收已被调整为 0 ⇒ 结清 PAID");
 
-        CabinetOrder partial = order("O-P1", "S-P1", "DISPUTED", 500);
-        partial.setRefundedCents(200);
+        // P1-3（2026-12-31）：部分支付（毛额 300 < 应付 500）+ 部分退款落 PARTIAL_REFUNDED 会把
+        // 差额锁死（该状态不能补缴）⇒ 毛额没付足一律保持 PENDING 保留补缴入口。
+        CabinetOrder partialPaidPartialRefund = order("O-P1", "S-P1", "DISPUTED", 500);
+        partialPaidPartialRefund.setRefundedCents(200);
         when(orderPaymentService.netCompletedCents("O-P1")).thenReturn(300);
-        invokeAlign(partial, "ADJUST");
-        assertEquals("PARTIAL_REFUNDED", partial.getStatus());
+        when(orderPaymentService.chargedCompletedCents("O-P1")).thenReturn(300);
+        invokeAlign(partialPaidPartialRefund, "ADJUST");
+        assertEquals("PENDING", partialPaidPartialRefund.getStatus(),
+                "毛额未付足（300<500）时不得落 PARTIAL_REFUNDED，差额要能继续补缴");
+
+        // 对照：毛额付足过（500）再退 200 ⇒ 净 300 < 500 ⇒ PARTIAL_REFUNDED
+        CabinetOrder partialRefundedGrossCovered = order("O-P2", "S-P2", "DISPUTED", 500);
+        partialRefundedGrossCovered.setRefundedCents(200);
+        when(orderPaymentService.netCompletedCents("O-P2")).thenReturn(300);
+        when(orderPaymentService.chargedCompletedCents("O-P2")).thenReturn(500);
+        invokeAlign(partialRefundedGrossCovered, "ADJUST");
+        assertEquals("PARTIAL_REFUNDED", partialRefundedGrossCovered.getStatus(),
+                "毛额付足后退一部分 ⇒ PARTIAL_REFUNDED");
 
         CabinetOrder fullPaid = order("O-F1", "S-F1", "DISPUTED", 500);
         fullPaid.setRefundedCents(0);
         when(orderPaymentService.netCompletedCents("O-F1")).thenReturn(500);
         invokeAlign(fullPaid, "KEEP");
         assertEquals("PAID", fullPaid.getStatus());
+    }
+
+    /**
+     * P1-4（2026-12-31 复审）：已全额退款（净实收 0）的争议单结案后必须落 REFUNDED，
+     * 不得落 PENDING（落 PENDING 会让 /pay 再扣一次）。
+     */
+    @Test
+    void alignOrderStatusAfterResolve_fullyRefunded_setsRefundedNotPending() {
+        CabinetOrder fullyRefunded = order("O-FR1", "S-FR1", "DISPUTED", 300);
+        fullyRefunded.setPaidAmountCents(300);
+        fullyRefunded.setRefundedCents(300);
+        when(orderPaymentService.netCompletedCents("O-FR1")).thenReturn(0);
+        when(orderPaymentService.chargedCompletedCents("O-FR1")).thenReturn(300);
+        when(orderPaymentService.refundedCompletedCents("O-FR1")).thenReturn(300);
+        invokeAlign(fullyRefunded, "KEEP");
+        assertEquals("REFUNDED", fullyRefunded.getStatus(),
+                "全额退款单不得落 PENDING（否则可再次扣款）");
+    }
+
+    /**
+     * P0-2（2026-12-31）：无 payment_operation 流水的历史已付单（paid_amount_cents=300 已冻结实收）
+     * 撤回/结案对齐必须以实际支付事实为准恢复 PAID，不得错置回 PENDING（否则 pending-count+1
+     * 且 /pay 可再扣一次）；真未付单仍 PENDING；部分支付（0<已付<应付）仍待补 PENDING。
+     */
+    @Test
+    void alignOrderStatusAfterResolve_historicalPaidWithoutLedger_restoresPaid() {
+        CabinetOrder historicalPaid = order("O-H1", "S-H1", "DISPUTED", 300);
+        historicalPaid.setPaidAmountCents(300);
+        when(orderPaymentService.netCompletedCents("O-H1")).thenReturn(0);
+        invokeAlign(historicalPaid, "KEEP");
+        assertEquals("PAID", historicalPaid.getStatus(),
+                "unlocked historical paid order must restore PAID via paid_amount_cents fallback");
+
+        CabinetOrder trulyUnpaid = order("O-H2", "S-H2", "DISPUTED", 300);
+        when(orderPaymentService.netCompletedCents("O-H2")).thenReturn(0);
+        invokeAlign(trulyUnpaid, "KEEP");
+        assertEquals("PENDING", trulyUnpaid.getStatus(), "true unpaid stays PENDING");
+
+        CabinetOrder partialHistorical = order("O-H3", "S-H3", "DISPUTED", 1000);
+        partialHistorical.setPaidAmountCents(400);
+        when(orderPaymentService.netCompletedCents("O-H3")).thenReturn(0);
+        invokeAlign(partialHistorical, "KEEP");
+        assertEquals("PENDING", partialHistorical.getStatus(), "partial paid still owes remainder");
+
+        CabinetOrder partialLedger = order("O-H4", "S-H4", "DISPUTED", 1000);
+        when(orderPaymentService.netCompletedCents("O-H4")).thenReturn(400);
+        invokeAlign(partialLedger, "KEEP");
+        assertEquals("PENDING", partialLedger.getStatus(), "partial ledger net stays PENDING");
+
+        CabinetOrder partialRefundedHistorical = order("O-H5", "S-H5", "DISPUTED", 300);
+        partialRefundedHistorical.setPaidAmountCents(300);
+        partialRefundedHistorical.setRefundedCents(100);
+        when(orderPaymentService.netCompletedCents("O-H5")).thenReturn(0);
+        invokeAlign(partialRefundedHistorical, "KEEP");
+        assertEquals("PARTIAL_REFUNDED", partialRefundedHistorical.getStatus());
     }
 
     private DisputeTicket resolvedTicket(String id, String sessionId, String status) {

@@ -170,8 +170,92 @@ public class OpsExceptionService {
         return self.doReport(ExceptionReport.of(type, severity, refs, title, detail), dedupScope);
     }
 
-    /** 是否已存在同 type + dedupScope 的未关闭（OPEN/PROCESSING）异常卡点，用于抑制周期性重复审计日志。 */
-    @Transactional(readOnly = true)
+    /**
+     * 独立事务 HIGH 上报（P1-1，2026-12-31 复审）：主事务随后回滚/抛错时 HIGH 卡仍落盘、可追踪。
+     *
+     * <ul>
+     *   <li><b>独立事务</b>：走 REQUIRES_NEW（{@link #reportIndependent}），不随主事务回滚丢失，
+     *       也不会把主事务标 rollback-only（不会让主流程提交失败）；</li>
+     *   <li><b>不重复报告</b>：dedupScope 为 null 时与 {@code report(...)} 同一 dedup_key 口径
+     *       （type + 首个非空 sessionId/orderId/deviceId/userId），同 type+scope 已有未关闭卡
+     *       则复用/升级，不新建卡；</li>
+     *   <li><b>不掩盖原异常</b>：上报自身异常只 log，返回 null，调用方照旧抛原异常/走原分支；</li>
+     *   <li><b>不误报成功</b>：只落卡，不修改任何业务状态，调用方控制流不变。</li>
+     * </ul>
+     */
+    public OpsExceptionDto reportHighIndependent(String type, ExceptionReport.ExceptionRefs refs,
+                                                 String dedupScope, String title, String detail) {
+        // 去重 scope 先算出来：两条路径（带外键列 / 去外键列降级）必须写同一个 dedup_key，
+        // 否则降级卡与正常卡会各自建卡（重复报告）。
+        String scope = (dedupScope != null && !dedupScope.isBlank())
+                ? dedupScope.trim()
+                : first(refs == null ? null : refs.sessionId(), refs == null ? null : refs.orderId(),
+                        refs == null ? null : refs.deviceId(),
+                        refs == null || refs.userId() == null ? null : String.valueOf(refs.userId()));
+        try {
+            return self.reportIndependentBounded(type, "HIGH", refs, scope, title, detail);
+        } catch (RuntimeException e) {
+            log.warn("independent HIGH report blocked/failed, retry without FK columns type={} scope={}",
+                    type, scope, e);
+        }
+        // 降级：外键列（order/session/device/user）置空，标识写进 detail——不碰被引用行 ⇒ 不等行锁。
+        // B（第三轮复审）：降级路径同样带 lock_timeout 上限（同一把 dedup 锁/其它行仍可能被占）。
+        try {
+            return self.reportIndependentBounded(type, "HIGH", stripFkRefs(refs), scope, title,
+                    prependRefsToDetail(detail, refs));
+        } catch (RuntimeException e2) {
+            log.error("independent HIGH exception report failed type={} dedupScope={}", type, scope, e2);
+            return null;
+        }
+    }
+
+    /** 独立 HIGH 上报用的 lock_timeout 上限：外键等锁最多等这么久，超时即走降级路径。 */
+    static final String HIGH_REPORT_LOCK_TIMEOUT = "250ms";
+
+    /**
+     * 带 lock_timeout 上限的独立事务上报（B，2026-12-31 第三轮复审）。
+     *
+     * <p>为什么需要：`ops_exception.order_id/session_id/device_id/user_id` 都有真实外键
+     * （V215/V217）。外层主事务若正持有 {@code SELECT ... FOR UPDATE} 行锁（`prepareOrderRefund`
+     * / 争议收口 / 关单守卫都在锁内上报 HIGH），独立事务 INSERT 的外键检查要拿父行 FOR KEY SHARE，
+     * 与外层 FOR UPDATE 冲突 ⇒ 内层等锁、外层等内层返回 —— PG 检测不到这种应用级死锁，
+     * 请求一直挂着，HIGH 卡丢失。这里把等待上限压到 {@link #HIGH_REPORT_LOCK_TIMEOUT}：
+     * 等不到就抛错回滚，由 {@link #reportHighIndependent} 走「去外键列」降级落卡。</p>
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public OpsExceptionDto reportIndependentBounded(String type, String severity,
+                                                    ExceptionReport.ExceptionRefs refs,
+                                                    String dedupScope, String title, String detail) {
+        repository.setLocalLockTimeout(HIGH_REPORT_LOCK_TIMEOUT);
+        return self.doReport(ExceptionReport.of(type, severity, refs, title, detail), dedupScope);
+    }
+
+    /** 降级用：去掉全部外键列（order/session/device/user）——不触达被引用行 ⇒ 不等行锁。 */
+    private static ExceptionReport.ExceptionRefs stripFkRefs(ExceptionReport.ExceptionRefs refs) {
+        return new ExceptionReport.ExceptionRefs(null, null, null, null);
+    }
+
+    /**
+     * 降级用：把被去掉的外键标识写进 detail，卡片仍可按订单号/会话号搜索定位（detail 参与 keyword 匹配）。
+     *
+     * <p>B（第三轮复审）：**前置**到 detail 开头。detail 列 VARCHAR(1000) 且写入时按 1000 截断，
+     * 追加在尾部时长 detail 会把标识切掉（卡就再也搜不到了）。</p>
+     */
+    private static String prependRefsToDetail(String detail, ExceptionReport.ExceptionRefs refs) {
+        if (refs == null) {
+            return detail;
+        }
+        String prefix = "[降级上报·行锁占用未写外键列] orderId=" + refs.orderId()
+                + " sessionId=" + refs.sessionId()
+                + " deviceId=" + refs.deviceId()
+                + " userId=" + refs.userId();
+        if (detail == null || detail.isEmpty()) {
+            return prefix;
+        }
+        return prefix + " " + detail;
+    }
+
+    /** 是否已存在同 type + dedupScope 的未关闭（OPEN/PROCESSING）异常卡点，用于抑制周期性重复审计日志。 */    @Transactional(readOnly = true)
     public boolean hasOpen(String type, String dedupScope) {
         if (type == null || type.isBlank() || dedupScope == null || dedupScope.isBlank()) {
             return false;
@@ -235,6 +319,10 @@ public class OpsExceptionService {
         existing.setOccurrenceCount(
                 (existing.getOccurrenceCount() == null ? 1 : existing.getOccurrenceCount()) + 1);
         existing.setLastSeenAt(now);
+        // B（第三轮复审）：去重命中**回填外键列** —— 降级卡（行锁占用时建）外键列是 NULL，
+        // 商户范围（device_id ∈ allowedDeviceIds）看不到它、跳转定位也落空。后续同 scope 上报
+        // 带着真实标识进来时把空列补上（只补空，不覆盖已有值），卡自愈为可见。
+        backfillRefs(existing, request.refs());
         if (incoming.rank() <= OpsExceptionSeverity.normalize(existing.getSeverity()).rank()) {
             return toDto(repository.save(existing));
         }
@@ -253,6 +341,38 @@ public class OpsExceptionService {
         OpsException saved = repository.save(existing);
         alertOnCreated(saved, invalidSeverity ? request.severity() : null);
         return toDto(saved);
+    }
+
+    /**
+     * 去重命中时把请求里带的真实标识回填到卡的空外键列（B，第三轮复审：降级卡自愈）。
+     * 只补 null/空白列，绝不覆盖已有值；无变化返回 false。
+     */
+    private static boolean backfillRefs(OpsException existing, ExceptionReport.ExceptionRefs refs) {
+        if (refs == null) {
+            return false;
+        }
+        boolean changed = false;
+        if (isBlank(existing.getOrderId()) && !isBlank(refs.orderId())) {
+            existing.setOrderId(refs.orderId());
+            changed = true;
+        }
+        if (isBlank(existing.getSessionId()) && !isBlank(refs.sessionId())) {
+            existing.setSessionId(refs.sessionId());
+            changed = true;
+        }
+        if (isBlank(existing.getDeviceId()) && !isBlank(refs.deviceId())) {
+            existing.setDeviceId(refs.deviceId());
+            changed = true;
+        }
+        if (existing.getUserId() == null && refs.userId() != null) {
+            existing.setUserId(refs.userId());
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static boolean isBlank(String v) {
+        return v == null || v.isBlank();
     }
 
     /**

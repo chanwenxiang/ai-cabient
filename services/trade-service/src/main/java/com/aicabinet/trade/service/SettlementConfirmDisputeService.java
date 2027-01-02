@@ -221,6 +221,10 @@ public class SettlementConfirmDisputeService {
                 .collect(Collectors.toMap(com.aicabinet.trade.domain.CabinetOrderLine::getSkuId, com.aicabinet.trade.domain.CabinetOrderLine::getBatchNo, (a, b) -> a, java.util.HashMap::new));
 
         int originalPayable = order.getTotalAmountCents();
+        // A1 残留1（2027-01-02 复审）：delta 口径看**有效实收净额**，不是「新应付 − 原应付」——
+        // 部分已付/历史冻结实收的订单按原价差算会少收（实付 400 的单改价到 1600 只补 600 ⇒
+        // 实收 1000 ≠ 应付 1600）。必须在 applyItemsToOrder 改 total 之前读。
+        int effectivePaidCents = Math.max(0, orderPaymentService.effectivePaidNetCents(order));
         // 审计 §10#61：重放同一次争议确认时货集与库中完全一致 ⇒ 无实质变更。原实现仍会走
         // 「按当前目录价/券规则重算 → delta → ADJUST_CHARGE:{orderId}:{delta}」：价格或券一变
         // 就算出**新的** delta（新幂等键），重放即二次扣款。货集未变直接早退，不 charge 不改行。
@@ -236,7 +240,12 @@ public class SettlementConfirmDisputeService {
                 SettlementOrderSupport.preservedActivityFromLines(order.getLines()));
         orderSupport.recalculatePayableAfterLineChange(order);
         int finalTotal = order.getTotalAmountCents();
-        int delta = finalTotal - originalPayable;
+        int delta = finalTotal - effectivePaidCents;
+        // A1 残留1：改单加价且订单冻结实收含**未物化基数**（无流水也无 HISTORICAL_BASE 标记）⇒
+        // 扣款前拦截（用**新应付**判足额）：一分未扣 + HIGH 转人工，不再先扣 ADJUST_CHARGE 再 409。
+        if (delta > 0) {
+            orderPaymentService.guardUnmaterializedBaseBeforeCharge(order, finalTotal);
+        }
 
         // 先校验余额再动库存/支付，避免 412 触发 UnexpectedRollbackException（BUG-007）
         if (delta > 0 && !userValidationService.canChargeViaPasswordFree(
@@ -310,6 +319,16 @@ public class SettlementConfirmDisputeService {
         // 金额基线不受影响：折扣本就为 0，返还只改券状态与订单链接。
         couponService.restoreUnappliedCouponOnOrder(order);
         if ("DISPUTED".equals(order.getStatus())) {
+            // A1 残留1（2027-01-02 复审）：DISPUTED→PAID 必须有**足额实收证据**（独立来源净实收
+            // = 流水毛额 + 显式 HISTORICAL_BASE − 已退 ≥ 应付）；证据不足不得置 PAID、不得分账
+            // （旧实现直接 setStatus(PAID) + 分账：少收 600 的单也被落成已支付并冻结分账）。
+            int payable = Math.max(0, order.getTotalAmountCents());
+            int netEvidence = orderPaymentService.independentNetReceivedCents(order);
+            if (payable > 0 && netEvidence < payable) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "争议改单收口证据不足（独立来源净实收 " + netEvidence + " 分 < 应付 " + payable
+                                + " 分），订单保持 DISPUTED，不置已支付、不分账；请先补足实收或核验历史基数");
+            }
             order.setStatus("PAID");
         }
         if (order.isInventoryDeducted()) {

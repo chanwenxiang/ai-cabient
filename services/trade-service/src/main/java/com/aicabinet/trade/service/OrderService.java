@@ -166,11 +166,11 @@ public class OrderService {
         }
         List<OrderRefundRequest.PartialRefundLine> lines = request == null ? null : request.lines();
         if (lines == null || lines.isEmpty()) {
-            // W-10：全额退款预估 = 净实收剩余（charged - refunded，与全额退写侧
-            // netCompletedCents 同口径）。前端确认弹窗此前拿 totalAmountCents，
-            // 部分退款/争议退后总额大于实际到账额。
+            // W-10：全额退款预估 = 有效实收剩余（P1-2 单源：max(流水净额, 冻结实收−已退)，
+            // 与全额退写侧 SettlementWaiveRefundService 同口径）。前端确认弹窗此前拿
+            // totalAmountCents，部分退款/争议退后总额大于实际到账额。
             return new RefundEstimateDto(Math.max(0,
-                    orderPaymentService.netCompletedCents(order.getOrderId())));
+                    orderPaymentService.effectivePaidNetCents(order)));
         }
         return new RefundEstimateDto(settlementService.estimatePartialRefundCents(order, lines));
     }

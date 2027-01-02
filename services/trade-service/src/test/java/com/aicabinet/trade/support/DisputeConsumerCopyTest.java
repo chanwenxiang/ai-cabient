@@ -49,4 +49,14 @@ class DisputeConsumerCopyTest {
     void amountDiffNote_noneWhenEqual() {
         assertEquals("", DisputeConsumerCopy.amountDiffNote(100, 100, 0, 0));
     }
+
+    @Test
+    void withdrawnNoChargeCopy_neverClaimsDeduction() {
+        var copy = DisputeConsumerCopy.withdrawnNoChargeCopy();
+        assertEquals("success", copy.tone());
+        assertEquals("已撤回争议", copy.title());
+        assertTrue(copy.detail().contains("未产生扣款"), copy.detail());
+        assertTrue(!copy.detail().contains("扣款 ¥"), copy.detail());
+        assertEquals("已结案 · 未扣款", DisputeConsumerCopy.statusLabel("RESOLVED", 0, 0));
+    }
 }

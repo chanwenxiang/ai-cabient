@@ -4,6 +4,7 @@ import com.aicabinet.trade.domain.MerchantSettlementBill;
 import com.aicabinet.trade.domain.OrderRevenueSplit;
 import com.aicabinet.trade.mapper.MerchantSettlementBillMapper;
 import com.aicabinet.trade.mapper.OrderRevenueSplitMapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -498,22 +499,25 @@ public class MerchantSettlementBillService {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "该月结单异议处理中，暂不可确认；请等待平台核对结果");
         }
-        MerchantSettlementBill patch = new MerchantSettlementBill();
-        patch.setStatus("CONFIRMED");
-        patch.setConfirmedAt(Instant.now());
+        // 🔴 P0-1（2026-12-31）：此前用 new MerchantSettlementBill() 仅 set 状态/时间的 patch
+        // 走 MP update(entity, wrapper)，实体金额/单数为 primitive（new 默认 0），非空更新会把
+        // gross/platform/merchant/order_count 等列一律写成 0 且不可恢复。确认只允许改
+        // status/confirmed_at 两个目标列，金额与单数一律不碰（用 UpdateWrapper 显式 set）。
         // CONCURRENCY: 调用方 confirmChecked 持账期分布式锁
         // withLock(settlementBillLockKey(period))（tryLock + 事务完成才释放）后进 doConfirm，
         // 与异议建卡/重建/作废同锁串行；本 UPDATE 再带状态+金额 CAS
         // （WHERE merchant_id/period_month/status='PENDING'/merchant_cents=expected），
         // 锁租约失效或重建插队时 0 行 → 409，不照旧数字定版。
-        int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()
-                .eq(MerchantSettlementBill::getMerchantId, bill.getMerchantId())
-                .eq(MerchantSettlementBill::getPeriodMonth, bill.getPeriodMonth())
-                // 状态 CAS：并发确认/重建插队时只有一方能改（MyBatis-Plus 的 wrapper 仅作 WHERE）
-                .eq(MerchantSettlementBill::getStatus, "PENDING")
+        int updated = billRepository.update(null, new UpdateWrapper<MerchantSettlementBill>()
+                .set("status", "CONFIRMED")
+                .set("confirmed_at", Instant.now())
+                .eq("merchant_id", bill.getMerchantId())
+                .eq("period_month", bill.getPeriodMonth())
+                // 状态 CAS：并发确认/重建插队时只有一方能改（wrapper 仅作 WHERE）
+                .eq("status", "PENDING")
                 // 金额 CAS：二次确认金额进 WHERE，锁租约失效/重建插队改额时 0 行→409，
                 // 不允许照着已被刷新掉的旧数字签字（读后校验与 UPDATE 之间无窗口）。
-                .eq(MerchantSettlementBill::getMerchantCents, expectedMerchantCents));
+                .eq("merchant_cents", expectedMerchantCents));
         if (updated <= 0) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "月结单已被并发确认或重建，请刷新后重试");
@@ -574,12 +578,12 @@ public class MerchantSettlementBillService {
             // 锁内按重读行再验账期（同 confirm，防串单）。
             requirePeriodEnded(current.getPeriodMonth() == null ? null
                     : YearMonth.from(current.getPeriodMonth()), "作废");
-            MerchantSettlementBill patch = new MerchantSettlementBill();
-            patch.setStatus("VOIDED");
-            int updated = billRepository.update(patch, Wrappers.<MerchantSettlementBill>lambdaQuery()
-                    .eq(MerchantSettlementBill::getMerchantId, current.getMerchantId())
-                    .eq(MerchantSettlementBill::getPeriodMonth, current.getPeriodMonth())
-                    .eq(MerchantSettlementBill::getStatus, "PENDING"));
+            // 同 P0-1：作废同样只能改 status（primitive 实体 patch 会把金额/单数清零）。
+            int updated = billRepository.update(null, new UpdateWrapper<MerchantSettlementBill>()
+                    .set("status", "VOIDED")
+                    .eq("merchant_id", current.getMerchantId())
+                    .eq("period_month", current.getPeriodMonth())
+                    .eq("status", "PENDING"));
             if (updated <= 0) {
                 throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                         "月结单状态已变更（可能已确认），请刷新后重试");

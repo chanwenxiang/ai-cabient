@@ -98,8 +98,11 @@ class OrderPaymentIdempotencyTest {
         PaymentOperation completed = new PaymentOperation();
         completed.setStatus("COMPLETED");
         completed.setChannel("BALANCE");
+        completed.setOrderId("O-CHG-1");
         when(paymentOperationRepository.findByIdempotencyKey("CHARGE:O-CHG-1:500"))
                 .thenReturn(Optional.of(completed));
+        // A2（2027-01-02）：COMPLETED 腿看净额（有效实收单源）——本单流水毛额 500 ≥ 应付 500
+        when(paymentOperationRepository.chargedCompletedCents("O-CHG-1")).thenReturn(500);
 
         service.chargeOrder(order);
         service.chargeOrder(order);
@@ -575,8 +578,11 @@ class OrderPaymentIdempotencyTest {
         PaymentOperation completed = new PaymentOperation();
         completed.setStatus("COMPLETED");
         completed.setChannel("BALANCE");
+        completed.setOrderId("O-RETRY-1");
         when(paymentOperationRepository.findByIdempotencyKey("CHARGE:S:S-RETRY:500"))
                 .thenReturn(Optional.of(completed));
+        // A2（2027-01-02）：首单流水毛额 500 ≥ 应付 500；重试单（换 orderId）按 session 幂等短路
+        when(paymentOperationRepository.chargedCompletedCents("O-RETRY-1")).thenReturn(500);
 
         service.chargeOrder(first);
         service.chargeOrder(retry);
@@ -593,10 +599,12 @@ class OrderPaymentIdempotencyTest {
         PaymentOperation completed = new PaymentOperation();
         completed.setStatus("COMPLETED");
         completed.setChannel("BALANCE");
+        completed.setOrderId("O-LEGACY");
         when(paymentOperationRepository.findByIdempotencyKey("CHARGE:S:S-LEGACY:700"))
                 .thenReturn(Optional.empty());
         when(paymentOperationRepository.findByIdempotencyKey("CHARGE:O-LEGACY:700"))
                 .thenReturn(Optional.of(completed));
+        when(paymentOperationRepository.chargedCompletedCents("O-LEGACY")).thenReturn(700);
 
         service.chargeOrder(legacy);
         service.chargeOrder(legacy);

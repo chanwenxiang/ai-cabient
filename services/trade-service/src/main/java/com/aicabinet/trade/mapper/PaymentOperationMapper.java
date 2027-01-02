@@ -510,6 +510,24 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
                                                             @Param("limit") int limit);
 
     /**
+     * A2 残留2（2027-01-02 复审）：某订单下**全部** CHARGE_PENDING 扣款痕迹（含带轮次因子的
+     * 差额轮痕迹 {@code CHARGE:PENDING:<orderId>:F<已退>}）。
+     *
+     * <p>旧实现只按基键 {@code CHARGE:PENDING:<orderId>} 单点查：第二轮差额轮痕迹键带轮次因子，
+     * {@code hasChargePending/finalizeChargePending} 都看不见它 —— 巡检是否放行、收口都不对。</p>
+     */
+    default java.util.List<PaymentOperation> findChargePendingTraces(String orderId) {
+        if (orderId == null || orderId.isBlank()) {
+            return java.util.List.of();
+        }
+        return selectList(Wrappers.<PaymentOperation>lambdaQuery()
+                .eq(PaymentOperation::getOrderId, orderId)
+                .eq(PaymentOperation::getOperationType, "CHARGE")
+                .eq(PaymentOperation::getStatus, "CHARGE_PENDING")
+                .likeRight(PaymentOperation::getIdempotencyKey, "CHARGE:PENDING:"));
+    }
+
+    /**
      * F3（2026-11-17）：**渠道已扣、本地无账**的存量单——痕迹已 FINALIZED 且带渠道单号
      * （渠道确实扣过），但订单侧没有一笔 COMPLETED 的 CHARGE 流水（本地记账随事务回滚了）。
      *

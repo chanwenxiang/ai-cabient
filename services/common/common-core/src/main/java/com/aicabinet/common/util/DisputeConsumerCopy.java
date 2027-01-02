@@ -34,6 +34,14 @@ public final class DisputeConsumerCopy {
         return "处理中";
     }
 
+    /**
+     * 消费者撤回争议且本次实扣 0（原账单已付维持原样，或 0 元单）：
+     * 结案文案不得报「扣款 ¥x」（P2-1，2026-12-31），与撤回确认「不会再扣款」保持一致。
+     */
+    public static ReviewCopy withdrawnNoChargeCopy() {
+        return new ReviewCopy("✓", "已撤回争议", "已撤回争议，维持原账单，本次未产生扣款。", "success");
+    }
+
     public static ReviewCopy reviewCopy(String status, String reason,
                                         Integer billedAmountCents, Integer refundedAmountCents) {
         String s = status == null ? "" : status.trim().toUpperCase();

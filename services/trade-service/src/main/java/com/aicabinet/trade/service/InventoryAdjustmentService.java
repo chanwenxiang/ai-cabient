@@ -1066,10 +1066,14 @@ public class InventoryAdjustmentService {
         // CONCURRENCY: 调用方持设备批次锁 withDeviceLotLock 或审批单 markReviewed 条件占位成功后调用；仅 INSERT 报损台账/异常卡，不推进库存状态
         int quantity = Math.abs(row.getDelta());
         // 总成本优先（精确分摊）；存量行回落单位快照×数量；皆无=null 未知不假 0。
-        Integer costCents = row.getTotalCostCents() != null
-                ? (int) Math.min(row.getTotalCostCents(), Integer.MAX_VALUE)
-                : row.getCostCents() == null ? null
-                : (int) Math.min((long) row.getCostCents() * quantity, Integer.MAX_VALUE);
+        // P1-1（2026-12-31）：禁止嵌套三元混 null/int——数值提升会把 null 拆箱成 int 触发 NPE
+        // （同 applyGainLot 2026-12-24 已修的同款病态），必须显式分支保持 null=未知语义。
+        Integer costCents = null;
+        if (row.getTotalCostCents() != null) {
+            costCents = (int) Math.min(row.getTotalCostCents(), Integer.MAX_VALUE);
+        } else if (row.getCostCents() != null) {
+            costCents = (int) Math.min((long) row.getCostCents() * quantity, Integer.MAX_VALUE);
+        }
         InventoryWriteOff entry = new InventoryWriteOff();
         if (row.getWarehouseId() != null) {
             entry.setWarehouseId(row.getWarehouseId());

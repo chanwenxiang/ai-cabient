@@ -215,7 +215,14 @@ public class OrderPaymentService {
         if (order.getTotalAmountCents() <= 0) {
             return ChargePlan.of(ChargeLeg.ZERO);
         }
-        String idemKey = chargeIdempotencyKey(order, order.getTotalAmountCents());
+        // P1-4（2026-12-31 复审）：已全额退款的单不得再扣（净额=0 不等于「没付过」）
+        if (fullyRefunded(order)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "订单已全额退款，不可再次扣款");
+        }
+        // A1（2027-01-02 复审）：混合未物化基数单**扣款前**拦截（一分未扣 + HIGH 卡转人工），
+        // 不再「先扣差额、finalize 再 409」。
+        guardUnmaterializedBaseBeforeCharge(order);
         if (isChargeCompleted(order, order.getTotalAmountCents())) {
             return ChargePlan.of(ChargeLeg.COMPLETED);
         }
@@ -228,7 +235,10 @@ public class OrderPaymentService {
         // 选 WECHAT 时才走支付分完结腿（WECHAT 即支付分所属渠道，不算覆盖）。
         boolean explicitNonWechat = requestedChannel != null && !requestedChannel.isBlank()
                 && !PayChannels.WECHAT.equals(requestedChannel.trim().toUpperCase(Locale.ROOT));
-        if (!explicitNonWechat && shouldCompleteWeChatPayScore(session)) {
+        // P1-4（2026-12-31）：支付分 ASYNC 腿按**应付全额**完结渠道单（completeWechatOrderForSession），
+        // 只允许在「一分未收」时走：已有部分实收（流水或冻结实收）时全额完结会重复扣已付部分。
+        boolean nothingPaidYet = effectivePaidNetCents(order) <= 0;
+        if (!explicitNonWechat && nothingPaidYet && shouldCompleteWeChatPayScore(session)) {
             return ChargePlan.of(ChargeLeg.ASYNC);
         }
         if (requestedChannel != null && !requestedChannel.isBlank()) {
@@ -275,7 +285,8 @@ public class OrderPaymentService {
     }
 
     private void chargeOrderUnderLockWithPlan(CabinetOrder order, String requestedChannel, ChargePlan plan) {
-        String idemKey = chargeIdempotencyKey(order, order.getTotalAmountCents());
+        guardUnmaterializedBaseBeforeCharge(order);
+        String idemKey = chargeIdemKeyFor(order);
         if (restoreCompletedCharge(order)) {
             return;
         }
@@ -298,7 +309,13 @@ public class OrderPaymentService {
     }
 
     private void chargeOrderUnderLock(CabinetOrder order, String requestedChannel) {
-        String idemKey = chargeIdempotencyKey(order, order.getTotalAmountCents());
+        // P1-4：全额退款单直接拒绝（净额 0 不代表没付过钱）
+        if (fullyRefunded(order)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "订单已全额退款，不可再次扣款");
+        }
+        // A1（2027-01-02 复审）：混合未物化基数单**扣款前**拦截（与 resolveChargePlan 同源）
+        guardUnmaterializedBaseBeforeCharge(order);
+        String idemKey = chargeIdemKeyFor(order);
         if (restoreCompletedCharge(order)) {
             return;
         }
@@ -336,6 +353,19 @@ public class OrderPaymentService {
      */
     private boolean tryCompleteWeChatPayScore(CabinetOrder order, ShoppingSession session) {
         if (!shouldCompleteWeChatPayScore(session)) {
+            return false;
+        }
+        // P1-4（2026-12-31 复审）：全额退款单不得再走「按应付全额完结」的支付分腿
+        if (fullyRefunded(order)) {
+            log.warn("skip payscore full-amount completion on fully refunded order={} paid={} refunded={}",
+                    order.getOrderId(), order.getPaidAmountCents(), refundedTotalCents(order));
+            return false;
+        }
+        // P1-4（2026-12-31）：全额完结腿的守卫——已收过钱（流水净额或冻结实收）就不走，
+        // 否则按应付全额完结支付分单 = 把已付部分再扣一遍。回落余额/渠道腿按差额补收。
+        if (effectivePaidNetCents(order) > 0) {
+            log.warn("skip payscore full-amount completion with partial paid order={} effectivePaid={} total={}",
+                    order.getOrderId(), effectivePaidNetCents(order), order.getTotalAmountCents());
             return false;
         }
         payScoreService.completeWechatOrderForSession(session.getSessionId(), order);
@@ -498,6 +528,17 @@ public class OrderPaymentService {
     }
 
     /**
+     * A2 残留2（2027-01-02 复审）：用轮次因子区分第二轮痕迹（首轮无已退时沿用基键，兼容既有巡检/守卫）。
+     * 旧实现每单一份痕迹（基键）：第一轮 FINALIZED 后第二轮 doRecordChargePending 见键已存在直接
+     * return ⇒ 第二轮差额连新痕迹都落不了，UNKNOWN 时 reconciler 无从查单。
+     */
+    static String chargePendingIdempotencyKey(String orderId, int refundedTotalCents) {
+        return refundedTotalCents > 0
+                ? chargePendingIdempotencyKey(orderId) + ":F" + refundedTotalCents
+                : chargePendingIdempotencyKey(orderId);
+    }
+
+    /**
      * F6/J10：CHARGE 流水幂等键以 **sessionId** 为轴。
      *
      * <p>旧口径含 orderId：渠道已扣、本地失败后用户重试会生成新 orderId，绕过旧幂等键再扣一次。
@@ -529,10 +570,202 @@ public class OrderPaymentService {
         return op;
     }
 
+    /**
+     * A2（2027-01-02 复审）：COMPLETED 腿判定看**净额**（有效实收单源），不是「流水里有一条 COMPLETED 行」。
+     *
+     * <p>流水 CHARGE 1000、订单列已退 300（流水无 REFUND 行）时净实收只有 700：剩余 300 仍须补收，
+     * 旧实现只看「全额键流水 COMPLETED」就短路成已付足 ⇒ 差额永远收不回。净额不足 ⇒ 不算完成。</p>
+     */
     private boolean isChargeCompleted(CabinetOrder order, int amountCents) {
-        return findChargeOperation(order, amountCents)
+        java.util.Optional<PaymentOperation> opOpt = findChargeOperation(order, amountCents);
+        if (opOpt.isEmpty() || !STATUS_COMPLETED.equals(opOpt.get().getStatus())) {
+            return false;
+        }
+        PaymentOperation op = opOpt.get();
+        int total = Math.max(0, order.getTotalAmountCents());
+        // F6/J10：同 session 换 orderId 的重试——流水挂在旧订单上 ⇒ 按 session 幂等短路（不重复扣）
+        // A2 残留3（2027-01-02 复审）：短路也要看**有效实收净额**——旧单流水毛额/已退 + 本单净额
+        // 覆盖应付才短路；净额不足（旧单只部分补缴 600 / 全额后退 300）不得短路，走差额补收。
+        if (op.getOrderId() != null && !op.getOrderId().isBlank()
+                && !op.getOrderId().equals(order.getOrderId())) {
+            return sessionEffectivePaidNetCents(order) >= total;
+        }
+        // A2：流水挂在本单上但净额不足（流水 1000 + 订单列已退 300 ⇒ 净 700 < 1000）
+        // ⇒ 不算完成，剩余差额仍须补收
+        return effectivePaidNetCents(order) >= total;
+    }
+
+    /**
+     * A2 残留3（2027-01-02 复审）：同 session 换 orderId 重试时，「已收」可能挂在旧 orderId 的流水上
+     * （session 幂等键 CHARGE:S:&lt;session&gt;:&lt;amount&gt; 命中的那条 COMPLETED 流水所属订单）。
+     * 这里取「本单有效实收 + 同 session 旧单有效实收」= session 维度有效实收净额。
+     * 无旧单（常规单）时等价于 {@link #effectivePaidNetCents(CabinetOrder)}。
+     */
+    private int sessionEffectivePaidNetCents(CabinetOrder order) {
+        int net = effectivePaidNetCents(order);
+        CabinetOrder other = sessionOtherChargeOrder(order);
+        if (other != null) {
+            net += effectivePaidNetCents(other);
+        }
+        return Math.max(0, net);
+    }
+
+    /** 同 session 旧单（session 幂等键命中的 COMPLETED 流水所属 orderId，且不是本单）的实体；无则 null。 */
+    private CabinetOrder sessionOtherChargeOrder(CabinetOrder order) {
+        if (order == null || order.getSessionId() == null || order.getSessionId().isBlank()) {
+            return null;
+        }
+        int total = Math.max(0, order.getTotalAmountCents());
+        String otherId = findChargeOperation(order, total)
+                .map(PaymentOperation::getOrderId)
+                .filter(id -> id != null && !id.isBlank() && !id.equals(order.getOrderId()))
+                .orElse(null);
+        if (otherId == null) {
+            return null;
+        }
+        return cabinetOrderRepository.findById(otherId).orElseGet(() -> {
+            CabinetOrder stub = new CabinetOrder();
+            stub.setOrderId(otherId);
+            return stub;
+        });
+    }
+
+    /** 同 session（本单 + 旧单）累计已退总额——差额键/痕迹键的轮次因子（A2 残留1）。 */
+    private int sessionRefundedTotalCents(CabinetOrder order) {
+        int refunded = refundedTotalCents(order);
+        CabinetOrder other = sessionOtherChargeOrder(order);
+        if (other != null) {
+            refunded += refundedTotalCents(other);
+        }
+        return refunded;
+    }
+
+    /**
+     * A2 残留3：session 维度「独立来源毛额实收」= 本单 + 同 session 旧单（流水挂旧 orderId）。
+     * 同 session 换 orderId 重试的收口证据必须把旧单流水算进来，否则差额补收后仍被 409 拒收口。
+     */
+    public int sessionIndependentGrossReceivedCents(CabinetOrder order) {
+        int gross = independentGrossReceivedCents(order.getOrderId());
+        CabinetOrder other = sessionOtherChargeOrder(order);
+        if (other != null) {
+            gross += independentGrossReceivedCents(other.getOrderId());
+        }
+        return gross;
+    }
+
+    /** A2 残留3：session 维度「独立来源净实收」= 本单独立净实收 + 同 session 旧单独立净实收。 */
+    public int sessionIndependentNetReceivedCents(CabinetOrder order) {
+        int net = independentNetReceivedCents(order);
+        CabinetOrder other = sessionOtherChargeOrder(order);
+        if (other != null) {
+            net += independentNetReceivedCents(other);
+        }
+        return Math.max(0, net);
+    }
+
+    /**
+     * 本次扣款的幂等键（A2，2027-01-02 复审）。
+     *
+     * <p>常规：按应付总额的键（{@code CHARGE:S:<session>:<total>}，与既有口径一致）。
+     * 例外：全额键已被 COMPLETED 流水占用、但净额仍不足（excess 已退：流水 1000 + 订单列已退 300
+     * ⇒ 净 700 < 1000）——差额补收必须用**独立键**（{@code CHARGE:S:<session>:<差额>}），
+     * 否则 recordOperation / 余额账本按既有键幂等短路，净额永远补不齐。</p>
+     */
+    private String chargeIdemKeyFor(CabinetOrder order) {
+        int total = Math.max(0, order.getTotalAmountCents());
+        boolean totalKeyTaken = findChargeOperation(order, total)
                 .map(op -> STATUS_COMPLETED.equals(op.getStatus()))
                 .orElse(false);
+        if (!totalKeyTaken) {
+            return chargeIdempotencyKey(order, total);
+        }
+        int remain = remainingChargeCents(order);
+        if (remain <= 0) {
+            return chargeIdempotencyKey(order, total);
+        }
+        return chargeIdempotencyKey(order, remain) + chargeRoundSuffix(order);
+    }
+
+    /**
+     * A2 残留1（2027-01-02 复审）：扣款轮次因子 —— 差额键必须能区分「第二轮」。
+     *
+     * <p>同单可多轮「全额 → 退款 → 差额补收」：退 300 后差 300（键 …:300:F300）；再退 300 后
+     * 又差 300（键 …:300:F600）。旧键只含差额金额不含轮次，第二轮生成同键 ⇒ 余额腿账本按
+     * 幂等键 replay 短路一分不扣、渠道腿先提交渠道再 recordOperation 同键静默返回（钱扣了账没记），
+     * finalize 永久 409。因子取**累计已退总额**（含同 session 旧单已退，见 sessionRefundedTotalCents）：
+     * 每退一轮都在变，同轮重放保持不变（幂等）。首轮无已退时不带后缀（与既有键一致）。</p>
+     *
+     * <p>⚠️ <b>渠道腿幂等轴未变（如实声明）</b>：agreementChargeClient.charge / alipayPayClient.payWithAgreement
+     * 的 out_trade_no（渠道幂等键）仍是 orderId（见 PayScoreService.chargeWeChatPayScore /
+     * chargeAlipayAgreement 传参）——本轮只对齐了**本地**幂等键（CHARGE 流水 / CHARGE_PENDING 痕迹 /
+     * 对账补记）；真实渠道是否接受「同一 out_trade_no 第二笔不同金额的差额扣款」**未在真实渠道验证**
+     * （无 live 渠道联调），不宣称已验证。若渠道去重同单第二笔，差额扣款会失败/回落，需真渠道联调后
+     * 再决定是否给渠道侧也换 out_trade_no（会牵动 DONE 回调对账口径，勿擅自改）。</p>
+     */
+    private String chargeRoundSuffix(CabinetOrder order) {
+        int refunded = sessionRefundedTotalCents(order);
+        return refunded > 0 ? ":F" + refunded : "";
+    }
+
+    /**
+     * A1（2027-01-02 复审）：混合未物化基数单的**扣款前**前置拦截。
+     *
+     * <p>场景：历史已付 400（冻结实收 paid_amount_cents）、应付 1000、无 HISTORICAL_BASE 标记行。
+     * 旧实现放行补缴 600，扣款成功后 finalize 只认独立来源（流水 600 < 1000）⇒ 409；且全额键
+     * 已 COMPLETED ⇒ 幂等短路，用户付满 1000 仍被催 400、永远收不了口。现在在**扣款前**就拒绝：
+     * 一分不扣、落 HIGH 卡转人工（人工核验后补记 HISTORICAL_BASE，再走同一条补缴即可正常收口）。</p>
+     */
+    void guardUnmaterializedBaseBeforeCharge(CabinetOrder order) {
+        guardUnmaterializedBaseBeforeCharge(order, order == null ? 0 : order.getTotalAmountCents());
+    }
+
+    /**
+     * A1 残留1（2027-01-02 复审）：显式传入「应付总额」的重载——争议改单时新应付只在
+     * {@code finalTotal} 里（DB 的 total 还是改单前旧值），必须用**新应付**判足额。
+     */
+    void guardUnmaterializedBaseBeforeCharge(CabinetOrder order, int payableTotalCents) {
+        if (order == null) {
+            return;
+        }
+        int total = Math.max(0, payableTotalCents);
+        if (total <= 0) {
+            return;
+        }
+        int unmaterialized = unmaterializedBaseCents(order);
+        if (unmaterialized <= 0) {
+            return;
+        }
+        int effective = effectivePaidNetCents(order);
+        if (effective >= total) {
+            return; // 已付足：不需要再扣款（走既有收口路径）
+        }
+        int remaining = Math.max(0, total - effective);
+        try {
+            if (opsExceptionService != null) {
+                opsExceptionService.reportHighIndependent("CHARGE_BLOCKED_UNMAT_BASE",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                        null,
+                        "扣款前拦截：冻结实收含未物化基数，需人工核验",
+                        "orderId=" + order.getOrderId() + " 应付=" + total + " 分、有效实收=" + effective
+                                + " 分、待补=" + remaining + " 分，但 paid_amount_cents="
+                                + order.getPaidAmountCents() + " 分含未物化基数 " + unmaterialized
+                                + " 分（无流水也无 HISTORICAL_BASE 标记）；已拒绝扣款（一分未扣），"
+                                + "请核对渠道流水后补记 HISTORICAL_BASE 再补缴差额");
+            }
+        } catch (RuntimeException e) {
+            log.error("charge blocked by unmaterialized base, report failed order={}", order.getOrderId(), e);
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "订单含未核验的历史冻结实收（未物化基数 " + unmaterialized + " 分），补缴前需人工核验；已拒绝扣款");
+    }
+
+    /**
+     * 未收金额（分）——催缴单一口径（A3，2027-01-02 复审）：{@code max(0, 应付 − 有效实收)}。
+     * 小程序订阅（含回退模板）/公众号/自动短信/电话档/批量催缴一律用它，不得按应付全额算。
+     */
+    public int unpaidCents(CabinetOrder order) {
+        return ledger().unpaidCents(order);
     }
 
     /** H41: 独立事务落 CHARGE_PENDING 痕迹（立即提交，外层回滚不影响）。 */
@@ -548,7 +781,8 @@ public class OrderPaymentService {
     }
 
     private void doRecordChargePending(CabinetOrder order, String attemptedChannel, int chargeCents) {
-        String pendingKey = chargePendingIdempotencyKey(order.getOrderId());
+        String pendingKey =
+                chargePendingIdempotencyKey(order.getOrderId(), sessionRefundedTotalCents(order));
         if (paymentOperationRepository.findByIdempotencyKey(pendingKey).isPresent()) {
             return;
         }
@@ -571,11 +805,15 @@ public class OrderPaymentService {
         paymentOperationRepository.save(op);
     }
 
-    /** B1-B2：是否仍有未收口的渠道扣款痕迹。 */
+    /** B1-B2：是否仍有未收口的渠道扣款痕迹（含带轮次因子的差额轮痕迹，A2 残留2）。 */
     public boolean hasChargePending(String orderId) {
-        return paymentOperationRepository.findByIdempotencyKey(chargePendingIdempotencyKey(orderId))
+        if (paymentOperationRepository.findByIdempotencyKey(chargePendingIdempotencyKey(orderId))
                 .map(op -> "CHARGE_PENDING".equals(op.getStatus()))
-                .orElse(false);
+                .orElse(false)) {
+            return true;
+        }
+        return paymentOperationRepository.findChargePendingTraces(orderId).stream()
+                .anyMatch(op -> "CHARGE_PENDING".equals(op.getStatus()));
     }
 
     /**
@@ -590,13 +828,13 @@ public class OrderPaymentService {
      * 两端同时成立，避免把「渠道判回落余额」那种无单号的 FINALIZED 误判成资损。</p>
      */
     public boolean hasUnsettledCharge(String orderId) {
+        if (hasChargePending(orderId)) {
+            return true;
+        }
         PaymentOperation trace = paymentOperationRepository
                 .findByIdempotencyKey(chargePendingIdempotencyKey(orderId)).orElse(null);
         if (trace == null) {
             return false;
-        }
-        if ("CHARGE_PENDING".equals(trace.getStatus())) {
-            return true;
         }
         boolean chargedWithTradeNo = "FINALIZED".equals(trace.getStatus())
                 && trace.getGatewayTradeNo() != null && !trace.getGatewayTradeNo().isBlank();
@@ -645,9 +883,15 @@ public class OrderPaymentService {
      */
     public void recordReconciledCharge(CabinetOrder order, int traceTotalCents, String channel,
                                        int chargeCents, String tradeNo) {
-        String idemKey = chargeIdempotencyKey(order, traceTotalCents);
+        // A2 残留2（2027-01-02 复审）：补记键必须与主链同源（chargeIdemKeyFor：全额键已占时用
+        // 差额键 + 轮次因子）。旧实现固定用全额键 chargeIdempotencyKey(order, traceTotalCents) ——
+        // 差额渠道扣款（结果未知 → 查单 SUCCESS）补记时全额键早已 COMPLETED，recordOperation
+        // 见键已存在静默跳过 ⇒ 钱扣了账没记、finalize 永久 409、每轮重试。
         if (!isChargeCompleted(order, traceTotalCents)) {
-            recordOperation(order, CHARGE, chargeCents, channel, idemKey, tradeNo, "reconciled charge");
+            String idemKey = chargeIdemKeyFor(order);
+            if (!paymentOperationRepository.findByIdempotencyKey(idemKey).isPresent()) {
+                recordOperation(order, CHARGE, chargeCents, channel, idemKey, tradeNo, "reconciled charge");
+            }
         }
         order.setPayChannel(channel);
         order.setPayTradeNo(tradeNo);
@@ -698,10 +942,14 @@ public class OrderPaymentService {
                 });
     }
 
-    /** H41: 渠道成功后把 CHARGE_PENDING 标记为 FINALIZED（仅审计；不计入 netCompletedCents）。 */
+    /**
+     * H41: 渠道成功后把 CHARGE_PENDING 标记为 FINALIZED（仅审计；不计入 netCompletedCents）。
+     * A2 残留2：同时收口带轮次因子的差额轮痕迹（旧实现只认基键 ⇒ 第二轮痕迹永不 FINALIZED）。
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void finalizeChargePending(String orderId, String tradeNo) {
-        paymentOperationRepository.findByIdempotencyKey(chargePendingIdempotencyKey(orderId))
+        String baseKey = chargePendingIdempotencyKey(orderId);
+        paymentOperationRepository.findByIdempotencyKey(baseKey)
                 .filter(op -> "CHARGE_PENDING".equals(op.getStatus()))
                 .ifPresent(op -> {
                     op.setStatus("FINALIZED");
@@ -710,6 +958,17 @@ public class OrderPaymentService {
                     }
                     paymentOperationRepository.updateById(op);
                 });
+        // A2 残留2：带轮次因子的差额轮痕迹（CHARGE:PENDING:<orderId>:F<已退>）一并收口
+        for (PaymentOperation trace : paymentOperationRepository.findChargePendingTraces(orderId)) {
+            if (!"CHARGE_PENDING".equals(trace.getStatus()) || baseKey.equals(trace.getIdempotencyKey())) {
+                continue;
+            }
+            trace.setStatus("FINALIZED");
+            if (tradeNo != null && !tradeNo.isBlank()) {
+                trace.setGatewayTradeNo(tradeNo);
+            }
+            paymentOperationRepository.updateById(trace);
+        }
     }
 
     /**
@@ -773,9 +1032,62 @@ public class OrderPaymentService {
         payScoreOrders().cancelPayScoreOrdersForSession(orderId);
     }
 
-    /** 本次应收差额 = 应付 − 已入账净额；余额腿与渠道腿必须共用这一条口径，否则组合腿会重复扣。 */
+    /**
+     * 本次应收差额 = 应付 − 有效实收；余额腿与渠道腿必须共用这一条口径，否则组合腿会重复扣。
+     * P1-2（2026-12-31）：有效实收统一走 {@link #effectivePaidNetCents(CabinetOrder)} 单源
+     * （流水净额 与「冻结实收 − 已退」取 max），不再在这里写第三、第四套口径。
+     */
     private int remainingChargeCents(CabinetOrder order) {
-        return order.getTotalAmountCents() - netCompletedCents(order.getOrderId());
+        // P1-4（2026-12-31 复审）：已全额退款 ⇒ 剩余可收 0（不得再扣、不得再走 ASYNC 全额完结）
+        if (fullyRefunded(order)) {
+            return 0;
+        }
+        // A2 残留3：同 session 换 orderId 重试时，旧单流水已收的部分必须扣掉（走**差额**补收而非全额）
+        return Math.max(0, order.getTotalAmountCents() - sessionEffectivePaidNetCents(order));
+    }
+
+    /** 已全额退款：毛额收过钱且已退 ≥ 毛额（P1-4）。 */
+    public boolean fullyRefunded(CabinetOrder order) {
+        return ledger().fullyRefunded(order);
+    }
+
+    /** 独立来源毛额实收 = 流水毛额 + 显式历史基数标记行（P1-2：finalize 的足额证据只认它）。 */
+    public int independentGrossReceivedCents(String orderId) {
+        return ledger().independentGrossReceivedCents(orderId);
+    }
+
+    /** 独立来源净实收 = max(0, 独立毛额实收 − 已退总额)（finalize 足额判据）。 */
+    public int independentNetReceivedCents(CabinetOrder order) {
+        return ledger().independentNetReceivedCents(order);
+    }
+
+    /** 可原路退金额 = max(0, 流水毛额 − 已退总额)（免单/全额退的应退总额口径，P1-3）。 */
+    public int refundableCents(CabinetOrder order) {
+        return ledger().refundableCents(order);
+    }
+
+    /** 已退总额 = max(流水退款, 订单 refunded_cents)。 */
+    public int refundedTotalCents(CabinetOrder order) {
+        return ledger().refundedTotalCents(order);
+    }
+
+    /** 未物化的冻结基数 = paid_amount_cents 超出现有独立来源的部分（来源不明，需人工核验补记）。 */
+    public int unmaterializedBaseCents(CabinetOrder order) {
+        return ledger().unmaterializedBaseCents(order);
+    }
+
+    /** 显式历史基数（HISTORICAL_BASE 标记行之和）。 */
+    public int historicalBaseCents(String orderId) {
+        return ledger().historicalBaseCents(orderId);
+    }
+
+    /**
+     * 有效实收净额（分）——全仓唯一口径（P1-2，2026-12-31），口径定义见
+     * {@link OrderPaymentLedgerService#effectivePaidNetCents(CabinetOrder)}：
+     * {@code max(流水净额, 冻结实收 − 已退)}，取 max 不取 sum。
+     */
+    public int effectivePaidNetCents(CabinetOrder order) {
+        return ledger().effectivePaidNetCents(order);
     }
 
     private void applyBalanceCharge(CabinetOrder order, ShoppingSession session, String idemKey) {
@@ -1149,8 +1461,41 @@ public class OrderPaymentService {
                                               RefundResumeService.OrderRefundContext refundContext) {
         CabinetOrder locked = cabinetOrderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, ApiMessages.ORDER_NOT_FOUND));
-        int netCharged = paymentOperationRepository.netCompletedCents(locked.getOrderId());
+        // P1-3（2026-12-31 复审）：可退上限要扣掉**已退总额**（max(流水退款, 订单 refunded_cents)），
+        // 把「订单列已记已退、流水还没落」的混合形态也扣掉，否则那部分会被二次退出去。
+        // 口径：净额 = 流水净额 − 订单列比流水多记的已退额（excess）。
+        int ledgerNetBefore = Math.max(0, paymentOperationRepository.netCompletedCents(locked.getOrderId()));
+        int ledgerRefundedBefore = Math.max(0, paymentOperationRepository.refundedCompletedCents(locked.getOrderId()));
+        int excessRefunded = Math.max(0, Math.max(0, locked.getRefundedCents()) - ledgerRefundedBefore);
+        int netCharged = Math.max(0, ledgerNetBefore - excessRefunded);
         if (netCharged <= 0) {
+            // P1-5（2026-12-31）：历史无流水已付单（只有冻结实收 paid_amount_cents）不能静默 skipped——
+            // 旧实现返回 skipped=true，调用方（免单退款/部分退）当「已退 0」继续收口，用户的钱被吞。
+            // 口径：冻结实收（扣已退）> 0 ⇒ 落 HIGH 异常转人工（流水缺失时拆不出渠道/余额腿，不得猜渠道）；
+            // 确实一分未收才是真 skipped。
+            int frozenNet = Math.max(0,
+                    locked.getPaidAmountCents() - Math.max(0, locked.getRefundedCents()));
+            if (frozenNet > 0) {
+                if (opsExceptionService != null) {
+                    // P1-1（复审）：HIGH 走独立事务上报——本方法抛 409 后主事务回滚，
+                    // 旧 report(...) 同事务会把 HIGH 卡一并回滚丢失。
+                    opsExceptionService.reportHighIndependent("REFUND_HISTORICAL_NO_LEDGER",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    locked.getDeviceId(), locked.getSessionId(), locked.getOrderId(),
+                                    locked.getUserId()),
+                            null,
+                            "历史无流水已付单退款需人工处置",
+                            "orderId=" + locked.getOrderId() + " 冻结实收 " + locked.getPaidAmountCents()
+                                    + " 分、已退 " + locked.getRefundedCents() + " 分，但无 payment_operation 流水；"
+                                    + "请求退款 " + amountCents + " 分，无法自动拆腿，请人工核实后原路退款");
+                } else {
+                    log.error("historical paid order refund blocked but opsExceptionService missing order={} frozenNet={}",
+                            locked.getOrderId(), frozenNet);
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "该单为历史无流水已付单（冻结实收 " + locked.getPaidAmountCents()
+                                + " 分），退款需人工处理，未自动跳过");
+            }
             log.warn("skip refund without prior charge order={} requested={}", locked.getOrderId(), amountCents);
             return new OrderRefundPrep(orderId, locked.getUserId(), 0, 0, reason, null, null, null, 0, true, false)
                     .withRefundContext(refundContext);
@@ -1642,6 +1987,12 @@ public class OrderPaymentService {
         if (isCompleted(idemKey)) {
             return new AdjustChargePrep(orderId, locked.getUserId(), deltaCents, idemKey,
                     locked.getPayChannel(), true, false);
+        }
+        // A1 残留1（2027-01-02 复审）：争议差额扣款同样**扣款前**拦截未物化基数
+        // （旧实现全程无 guard：未物化基数单改单加价，先扣 ADJUST_CHARGE 再收不了口，
+        // A1 原形态换入口重演）。delta<0 是退款，不拦。
+        if (deltaCents > 0) {
+            guardUnmaterializedBaseBeforeCharge(locked);
         }
         String channel = locked.getPayChannel() != null ? locked.getPayChannel() : PayChannels.BALANCE;
         boolean preferLive = !checkoutProperties.balanceOnly()

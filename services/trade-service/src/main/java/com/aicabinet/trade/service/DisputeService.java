@@ -1060,6 +1060,30 @@ public class DisputeService {
                         .matcher(ticket.getOperatorNote()).find();
     }
 
+    /**
+     * 消费者撤回标记里的实扣金额（P2-1）：PAID/CHARGED:0 = 0；CHARGED:n = n；
+     * 非消费者撤回返回 null。用于结案文案区分「本次实扣 0」与真扣款，避免误报「扣款 ¥x」。
+     */
+    private static Integer withdrawnChargeCents(DisputeTicket ticket) {
+        if (ticket == null || ticket.getOperatorNote() == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(^|\\| )" + WITHDRAWN_MARKER + "(PAID|CHARGED:([0-9]+))($| \\|)")
+                .matcher(ticket.getOperatorNote());
+        if (!m.find()) {
+            return null;
+        }
+        if ("PAID".equals(m.group(2))) {
+            return 0;
+        }
+        try {
+            return Integer.valueOf(m.group(3));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** 运营备注清洗：剔除撤回标记段，防经 close/reopen note 伪造幂等标记。 */
     private static String stripWithdrawnMarker(String note) {
         if (note == null) {
@@ -1073,12 +1097,15 @@ public class DisputeService {
     /**
      * 撤回已付/未付判定（与 DTO billPaid/withdrawChargeAmountCents 同源，前端二次确认
      * 文案与后端扣款分支不得各算一套）：
-     * 已付 = 订单应付为 0，或累计实扣/冻结实收已覆盖应付，或订单已进入
-     * PAID/COMPLETED/PARTIAL_REFUNDED/REFUNDED（历史单流水缺失时状态即已付证据；
-     * 部分退款后净额低于应付也不得把已退部分重新扣回）；
-     * 未付 = 无订单且有识别清单（撤回按清单确认落单扣款），或订单 PENDING
-     * （撤回走既有补缴链扣剩余应付）；其余（无清单、订单 CANCELLED、
-     * DISPUTED 但无实扣证据等）不可自助撤回，留运营处置，避免零扣款逃单。
+     * <ul>
+     *   <li>已付 = 订单应付为 0，或已全额退款（不得二次扣款），或**有效实收净额（已扣已退）**
+     *       覆盖应付，或订单状态已 REFUNDED；</li>
+     *   <li>未付 = 无订单且有识别清单（撤回按清单确认落单扣款），或订单 PENDING
+     *       （报价 = 应付 − 净实收，clamp 到 [0, 应付]，即不超过剩余可收）；</li>
+     *   <li>其余（无清单、订单 CANCELLED、非 PENDING 但净实收不足等）不可自助撤回，留运营处置。</li>
+     * </ul>
+     * P1-5（2026-12-31 复审）：旧实现拿**毛额**当已付证据（毛额 1000 已退 300 仍判「已付」⇒
+     * 少收 300），现按净额报价并扣掉已退。
      */
     WithdrawQuote withdrawQuote(DisputeTicket ticket, CabinetOrder order,
                                 Integer claimedAmountCents) {
@@ -1096,22 +1123,32 @@ public class DisputeService {
         if (totalCents <= 0) {
             return new WithdrawQuote(true, 0, null);
         }
-        var totals = orderPaymentService.completedLedgerByOrderIds(List.of(order.getOrderId()))
-                .getOrDefault(order.getOrderId(),
-                        new OrderPaymentService.LedgerTotals(0, 0));
-        int chargedCents = Math.max(0, totals.chargedCents());
-        int netCents = chargedCents - Math.max(0, totals.refundedCents());
+        // P1-5（2026-12-31 复审）：报价必须**扣掉已退**（净额口径），不能拿毛额当已付证据——
+        //   毛额 1000 已退 300 的单，净实收只有 700，若按毛额判「已付」就少收了 300。
+        // 口径（单源）：已全额退 ⇒ 不再扣（不得二次扣款）；净实收 ≥ 应付 ⇒ 已付；
+        //   否则应扣 = 应付 − 净实收（clamp 到 [0, 应付]，即不超过剩余可收范围）。
+        if (orderPaymentService.fullyRefunded(order)) {
+            return new WithdrawQuote(true, 0, null);
+        }
+        int effectivePaidCents = Math.max(0, orderPaymentService.effectivePaidNetCents(order));
         String status = order.getStatus() == null ? "" : order.getStatus().toUpperCase();
-        boolean paidEvidence = chargedCents >= totalCents
-                || order.getPaidAmountCents() >= totalCents
-                || Set.of("PAID", STATUS_COMPLETED, PARTIAL_REFUNDED,
-                        CabinetConstants.ORDER_STATUS_REFUNDED).contains(status);
-        if (paidEvidence) {
+        if (effectivePaidCents >= totalCents) {
+            return new WithdrawQuote(true, 0, null);
+        }
+        if (CabinetConstants.ORDER_STATUS_REFUNDED.equals(status)) {
+            return new WithdrawQuote(true, 0, null);
+        }
+        int remainingCents = Math.min(totalCents, Math.max(0, totalCents - effectivePaidCents));
+        if (remainingCents <= 0) {
             return new WithdrawQuote(true, 0, null);
         }
         if ("PENDING".equals(status)) {
-            return new WithdrawQuote(false,
-                    Math.min(totalCents, Math.max(0, totalCents - netCents)), null);
+            return new WithdrawQuote(false, remainingCents, null);
+        }
+        if (Set.of("PAID", STATUS_COMPLETED, PARTIAL_REFUNDED, "DISPUTED").contains(status)) {
+            // 净实收不足但订单不是待支付：报价照实给差额（不静默按 0 扣款），
+            // 自助补缴走不通时由调用方转人工（见 doWithdrawByConsumer 的状态闸）。
+            return new WithdrawQuote(false, remainingCents, null);
         }
         return WithdrawQuote.blocked(
                 "关联订单当前状态（" + status + "）不支持自助撤回，请联系客服处理");
@@ -1195,7 +1232,16 @@ public class DisputeService {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                         "补缴服务未装配，暂不能撤回未付争议");
             }
-            int netBeforeCents = Math.max(0, order.getTotalAmountCents()) - chargeCents;
+            // P1-5（2026-12-31 复审）：净实收不足的订单只有在 PENDING 时才能走补缴链
+            // （collectByUser 的 prepareForUser 要求 STATUS_PENDING）；非 PENDING 直接给明确
+            // 提示转人工，不能把 409 抛给用户看不懂、更不能按 0 扣款放行。
+            if (order != null && order.getStatus() != null
+                    && !"PENDING".equalsIgnoreCase(order.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "订单净实收不足且当前状态（" + order.getStatus() + "）不支持自助补缴，请联系客服处理");
+            }
+            // P1-2（2026-12-31）：本次实扣差额 = 有效实收增量（单源），不再用 total-chargeCents 反推。
+            int paidBeforeCents = orderPaymentService.effectivePaidNetCents(order);
             unpaidOrderService.collectByUser(userId, orderId, null);
             CabinetOrder chargedOrder = orderRepository.findBySessionId(ticket.getSessionId())
                     .orElse(null);
@@ -1205,8 +1251,9 @@ public class DisputeService {
                         "确认账单扣款未完成（应付 ¥" + String.format("%.2f", chargeCents / 100.0)
                                 + "），争议保持处理中；请充值后重试撤回，或到订单中补缴");
             }
-            int netAfterCents = orderPaymentService.netCompletedCents(orderId);
-            chargeCents = Math.max(0, netAfterCents - netBeforeCents);
+            int netAfterCents = orderPaymentService.effectivePaidNetCents(
+                    chargedOrder != null ? chargedOrder : order);
+            chargeCents = Math.max(0, netAfterCents - paidBeforeCents);
         }
         try {
             // 经 self 代理进短事务（无代理的单测直调本类）；不用 target 变量中转，
@@ -1220,9 +1267,12 @@ public class DisputeService {
             if (!paid) {
                 // 钱已扣、工单未收尾：落 HIGH 异常留痕；重试撤回走已付分支收尾，不重复扣款
                 try {
-                    opsExceptionService.report("DISPUTE_WITHDRAW_FINALIZE_FAILED", "HIGH",
+                    // P1-1（复审）：下面马上 rethrow，主事务回滚会把同事务的 HIGH 卡一并吞掉
+                    // ⇒ 走独立事务上报（REQUIRES_NEW，自带去重与失败隔离）。
+                    opsExceptionService.reportHighIndependent("DISPUTE_WITHDRAW_FINALIZE_FAILED",
                             new OpsExceptionService.ExceptionReport.ExceptionRefs(
                                     session.getDeviceId(), session.getSessionId(), orderId, userId),
+                            null,
                             "消费者撤回争议已扣款但工单收尾失败",
                             "ticketId=" + ticketId + " chargeCents=" + chargeCents
                                     + " error=" + e.getClass().getSimpleName()
@@ -1718,9 +1768,10 @@ public class DisputeService {
 
     private void reportFinalizeFailure(DisputeResolvePlan plan, RuntimeException failure) {
         try {
-            opsExceptionService.report("DISPUTE_FINALIZE_FAILED", "HIGH",
+            opsExceptionService.reportHighIndependent("DISPUTE_FINALIZE_FAILED",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
                             plan.deviceId(), plan.sessionId(), plan.orderId(), plan.userId()),
+                    null,
                     "争议资金已处理但工单收尾失败",
                     "ticketId=" + plan.ticketId() + " type=" + plan.resolutionType()
                             + " error=" + failure.getClass().getSimpleName() + ":" + failure.getMessage());
@@ -1763,13 +1814,36 @@ public class DisputeService {
             orderRepository.save(order);
             return;
         }
-        int netPaid = orderPaymentService.netCompletedCents(order.getOrderId());
-        if (netPaid <= 0) {
-            order.setStatus(order.getTotalAmountCents() <= 0 ? "PAID" : "PENDING");
-        } else if (order.getRefundedCents() > 0 && netPaid < order.getTotalAmountCents()) {
-            order.setStatus(PARTIAL_REFUNDED);
-        } else {
+        int totalCents = Math.max(0, order.getTotalAmountCents());
+        // P1-2（2026-12-31）：有效实收单源（max(流水净额, 冻结实收−已退)）——历史已付单可能
+        // 没有 payment_operation 流水（paid_amount_cents 已冻结实收），只认流水会把已付单
+        // 错置回 PENDING ⇒ pending-count+1 且 /pay 可再扣一次。
+        int netPaid = orderPaymentService.effectivePaidNetCents(order);
+        // P1-4（2026-12-31 复审）：已全额退款 ⇒ 必须落 REFUNDED（旧逻辑净额 0 ⇒ 落 PENDING ⇒
+        // /pay 可再扣一次）。只看净额分不清「没付过」和「付过又全额退」。
+        boolean fullyRefunded = orderPaymentService.fullyRefunded(order);
+        // 毛额付足证据：曾经收满过全额（流水毛额 + 显式历史基数，或 冻结毛额）才允许落 PARTIAL_REFUNDED。
+        int grossPaid = Math.max(
+                Math.max(0, orderPaymentService.chargedCompletedCents(order.getOrderId()))
+                        + Math.max(0, orderPaymentService.historicalBaseCents(order.getOrderId())),
+                order.getPaidAmountCents());
+        if (totalCents <= 0) {
             order.setStatus("PAID");
+        } else if (fullyRefunded) {
+            order.setStatus(CabinetConstants.ORDER_STATUS_REFUNDED);
+        } else if (netPaid <= 0) {
+            order.setStatus("PENDING");
+        } else if (order.getRefundedCents() > 0 && netPaid < totalCents
+                && grossPaid >= totalCents) {
+            // P1-3（2026-12-31）：PARTIAL_REFUNDED 只在「毛额付足过、退了一部分」时落。
+            // 部分支付 + 部分退款（毛额没付足）落该态会把差额锁死：该状态不能补缴，
+            // 剩余应付永远收不回 ⇒ 保持 PENDING 保留补缴入口。
+            order.setStatus(PARTIAL_REFUNDED);
+        } else if (netPaid >= totalCents) {
+            order.setStatus("PAID");
+        } else {
+            // 部分支付（0 < 有效实收 < 应付）：仍欠差额，保持待支付可补缴
+            order.setStatus("PENDING");
         }
         orderRepository.save(order);
     }
@@ -2195,6 +2269,14 @@ public class DisputeService {
                 ticket.getStatus(), displayReason, billedAmountCents, refundedAmountCents);
         String statusLabel = com.aicabinet.common.util.DisputeConsumerCopy.statusLabel(
                 ticket.getStatus(), billedAmountCents, refundedAmountCents);
+        // P2-1（2026-12-31）：消费者撤回且本次实扣 0（已付维持原账单 / 0 元单）时，
+        // 结案文案不得报「扣款 ¥x」，否则与撤回确认「不会再扣款」自相矛盾。
+        Integer withdrawnCharge = withdrawnChargeCents(ticket);
+        if (withdrawnCharge != null && withdrawnCharge <= 0) {
+            consumerCopy = com.aicabinet.common.util.DisputeConsumerCopy.withdrawnNoChargeCopy();
+            statusLabel = com.aicabinet.common.util.DisputeConsumerCopy.statusLabel(
+                    "RESOLVED", 0, refundedAmountCents);
+        }
         String amountDiff = com.aicabinet.common.util.DisputeConsumerCopy.amountDiffNote(
                 claimedAmountCents, billedAmountCents, memberDiscount, couponDiscount);
         WithdrawQuote withdrawQuote = withdrawQuote(ticket, orderOpt.orElse(null),
@@ -2371,6 +2453,14 @@ public class DisputeService {
                 ticket.getStatus(), displayReason, billedAmountCents, refundedAmountCents);
         String statusLabel = com.aicabinet.common.util.DisputeConsumerCopy.statusLabel(
                 ticket.getStatus(), billedAmountCents, refundedAmountCents);
+        // P2-1（2026-12-31）：消费者撤回且本次实扣 0（已付维持原账单 / 0 元单）时，
+        // 结案文案不得报「扣款 ¥x」，否则与撤回确认「不会再扣款」自相矛盾。
+        Integer withdrawnCharge = withdrawnChargeCents(ticket);
+        if (withdrawnCharge != null && withdrawnCharge <= 0) {
+            consumerCopy = com.aicabinet.common.util.DisputeConsumerCopy.withdrawnNoChargeCopy();
+            statusLabel = com.aicabinet.common.util.DisputeConsumerCopy.statusLabel(
+                    "RESOLVED", 0, refundedAmountCents);
+        }
         String amountDiff = com.aicabinet.common.util.DisputeConsumerCopy.amountDiffNote(
                 claimedAmountCents, billedAmountCents, memberDiscount, couponDiscount);
         WithdrawQuote withdrawQuote = withdrawQuote(ticket, orderOpt.orElse(null),

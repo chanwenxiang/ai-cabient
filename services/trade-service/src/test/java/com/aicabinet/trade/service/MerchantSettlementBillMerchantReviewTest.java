@@ -24,6 +24,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -100,7 +101,7 @@ class MerchantSettlementBillMerchantReviewTest {
     @Test
     void confirmByMerchantAdmin_adminPending_confirmsAndAuditsActor() {
         when(billRepository.selectList(any())).thenReturn(List.of(bill("PENDING")));
-        when(billRepository.update(any(MerchantSettlementBill.class), any())).thenReturn(1);
+        when(billRepository.update(any(), any())).thenReturn(1);
 
         service.confirmByMerchantAdmin(ADMIN_ID, BILL_NO, 900L);
 
@@ -110,6 +111,22 @@ class MerchantSettlementBillMerchantReviewTest {
         verify(auditService).appendLog(eq(ADMIN_ID), eq("MERCHANT_SETTLEMENT_BILL_CONFIRM"),
                 eq("MERCHANT_SETTLEMENT_BILL"), eq(BILL_NO), detail.capture());
         assertTrue(detail.getValue().contains("actor=merchant_admin"), detail.getValue());
+
+        // P1-8（2026-12-31）：确认只允许 set status/confirmed_at 两个目标列——
+        // 传 patch 实体会把 primitive 金额/单数列写 0（M20 原缺陷），必须断言到 wrapper 的 SET 列。
+        ArgumentCaptor<MerchantSettlementBill> entityCap = ArgumentCaptor.forClass(MerchantSettlementBill.class);
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper> wrapperCap =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(billRepository).update(entityCap.capture(), wrapperCap.capture());
+        assertNull(entityCap.getValue(), "确认不得传 patch 实体（primitive 字段会被 MP 写成 0）");
+        String sqlSet = wrapperCap.getValue().getSqlSet();
+        assertTrue(sqlSet.contains("status="), sqlSet);
+        assertTrue(sqlSet.contains("confirmed_at="), sqlSet);
+        for (String col : new String[]{"order_count", "gross_cents", "platform_cents",
+                "merchant_cents", "settled_cents", "pending_cents", "failed_count", "promotion_"}) {
+            assertFalse(sqlSet.contains(col),
+                    "确认只允许 set status/confirmed_at，不得碰 " + col + "：" + sqlSet);
+        }
     }
 
     @Test
@@ -118,7 +135,7 @@ class MerchantSettlementBillMerchantReviewTest {
                 () -> service.confirmByMerchantAdmin(STAFF_ID, BILL_NO, 900L));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
 
@@ -129,7 +146,7 @@ class MerchantSettlementBillMerchantReviewTest {
         MerchantSettlementBill result = service.confirmByMerchantAdmin(ADMIN_ID, BILL_NO, 900L);
 
         assertEquals("CONFIRMED", result.getStatus());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
 
@@ -143,7 +160,7 @@ class MerchantSettlementBillMerchantReviewTest {
                 () -> service.confirmByMerchantAdmin(ADMIN_ID, BILL_NO, 900L));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     @Test
@@ -160,7 +177,7 @@ class MerchantSettlementBillMerchantReviewTest {
         assertEquals("EX-1", result.exceptionId());
         assertFalse(result.alreadyOpen());
         // 不自动改账：结算单零写入，状态/金额原样
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
         assertEquals("PENDING", bill.getStatus());
         assertEquals(900, bill.getMerchantCents());
         ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
@@ -190,7 +207,7 @@ class MerchantSettlementBillMerchantReviewTest {
                 eq("MERCHANT_SETTLEMENT_BILL"), eq(BILL_NO), auditDetail.capture());
         assertTrue(auditDetail.getValue().contains("alreadyOpen=true"), auditDetail.getValue());
         assertTrue(auditDetail.getValue().contains("reason=再次提出"), auditDetail.getValue());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     @Test
@@ -201,7 +218,7 @@ class MerchantSettlementBillMerchantReviewTest {
         var result = service.objectByMerchantAdmin(ADMIN_ID, BILL_NO, "确认后发现少算");
 
         assertEquals("CONFIRMED", result.status());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     @Test
