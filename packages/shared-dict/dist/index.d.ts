@@ -902,6 +902,13 @@ export declare const DICT: {
         readonly FAILED: "处理失败";
         readonly CANCELLED: "已取消";
     };
+    /** 备货单状态（V678 ops prep order，P1 第一批）：后台备货单页共用，勿与 order_status 混用 */
+    readonly prep_order_status: {
+        readonly DRAFT: "待确认";
+        readonly LOCKED: "已生成";
+        readonly COMPLETED: "已完成";
+        readonly CANCELLED: "已撤销";
+    };
     readonly route_code: {
         readonly R01: "路线 R01";
         readonly 'R-DEMO-01': "演示路线 01";

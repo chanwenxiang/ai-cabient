@@ -167,7 +167,15 @@ const BUDGET = {
   //   重建 static/admin 后，ui-vendor(1051.6)/index(128.3)/leaflet(179.7)/echarts-vendor(510.3)/
   //   最大路由 DeviceDetailView(138.3) 分项全部达标，仅总量超旧预算 21.7KB；用户确认按推荐上调总预算，
   //   不做拆分优化（拆分优化进 backlog）。抬到 4120（≈0.45% 余量），分项阈值一律不动。
-  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4120)
+  // 2026-12-31 第十六次校准（实测 4156.4KB，越界 36.4KB = 0.88%）：P1 第1批新增
+  //   PrepOrderAdminView(11.9KB)/ProductLibraryView(25.0KB)/StockRiskView(11.0KB) 三个真实业务页面，
+  //   DashboardView 接入排行榜面板、index 增加路由/端点；分项 ui-vendor(1051.6)/index(131.7)/
+  //   leaflet(179.7)/echarts-vendor(510.3)/最大路由 DeviceDetailView(138.3) 全部达标，
+  //   无第三方整包误引入、无素材 base64 内联。抬到 4200（≈1.05% 余量），分项阈值不动。
+  //   ✅ 批准记录：4200KB 上限已获用户 2026-12-31 追认（批准）；本批只补记该批准记录，
+  //   不再抬高预算；后续超出即红，需先拿拆分优化或再次书面批准。
+  //   2026-12-31 收口重建实测 4158.0KB（≤4200，余量 42KB ≈ 1.0%），分项均达标。
+  totalJsKb: envKb('ADMIN_BUDGET_TOTAL_JS_KB', 4200)
 };
 
 function kb(bytes) {

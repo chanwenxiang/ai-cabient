@@ -188,6 +188,21 @@ public interface CabinetOrderLineMapper extends BaseTradeMapper<CabinetOrderLine
     List<LinkedHashMap<String, Object>> selectSumSoldQtyAllSince(
             @Param("since") Instant since, @Param("statuses") Collection<String> statuses);
 
+    /** 多柜 × SKU 窗口销量（CB-110 滞销视图）：一次批量取回，避免逐柜循环查。 */
+    List<LinkedHashMap<String, Object>> selectSumSoldQtyByDeviceSkuSince(
+            @Param("deviceIds") Collection<String> deviceIds,
+            @Param("since") Instant since,
+            @Param("statuses") Collection<String> statuses);
+
+    default List<Object[]> sumSoldQtyByDeviceSkuSince(
+            Collection<String> deviceIds, Instant since, Collection<String> statuses) {
+        if (deviceIds == null || deviceIds.isEmpty()) {
+            return List.of();
+        }
+        return ColumnMapRows.toObjectRows(
+                selectSumSoldQtyByDeviceSkuSince(deviceIds, since, statuses), 3);
+    }
+
     /** 全仓维度销量；状态集合同样必须与结算口径同源（见 {@link #sumSoldQtyBySkuSince}）。 */
     default List<Object[]> sumSoldQtyAllSince(Instant since, Collection<String> statuses) {
         return ColumnMapRows.toObjectRows(selectSumSoldQtyAllSince(since, statuses), 2);

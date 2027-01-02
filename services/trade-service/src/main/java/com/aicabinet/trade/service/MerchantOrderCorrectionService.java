@@ -38,7 +38,7 @@ import java.util.function.Supplier;
 /**
  * 订单纠错面（④，运营后台 admin-vue）：额外退款 / 关单 / 黑名单 / 未付催缴 / 纠错明细。
  *
- * <p>🔴 资金与状态机纪律（CB-110 官方口径）：
+ * <p>🔴 资金与状态机纪律（CB-112 官方口径）：
  * <ul>
  *   <li><b>权限双查 + 归属先于回放</b>：控制器注解 + 服务 {@code requirePermission}；订单与设备范围
  *       （及同操作人）校验<b>先于</b>幂等回放返回，防拿他人 requestNo 越权读结果。</li>

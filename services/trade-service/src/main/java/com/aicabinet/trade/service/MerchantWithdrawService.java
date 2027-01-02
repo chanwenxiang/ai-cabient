@@ -58,6 +58,8 @@ public class MerchantWithdrawService {
     private static final String PERM_OPS_MERCHANT_WITHDRAW_LIST = "ops:merchant-withdraw:list";
     private static final String MERCHANT_WITHDRAW_REVIEW = "MERCHANT_WITHDRAW_REVIEW";
     private static final String PERM_OPS_FINANCE_VIEW = "ops:finance:view";
+    /** 安全路2：欠款名单导出必须双码 AND（导出码 + 列表码），与其它导出端点同口径。 */
+    private static final String PERM_OPS_FINANCE_EXPORT = "ops:finance:export";
     private static final String STATUS_APPROVED = "APPROVED";
     private static final String WITHDRAW = "WITHDRAW";
     private static final Duration FUNDING_RETRY_DELAY = Duration.ofHours(1);
@@ -2208,8 +2210,10 @@ public class MerchantWithdrawService {
      */
     @Transactional(readOnly = true)
     public String arrearsCsv(Long operatorId) {
-        permissionService.requireAnyPermission(operatorId,
-                PERM_OPS_MERCHANT_WITHDRAW_LIST, PERM_OPS_FINANCE_VIEW, "ops:merchant:list");
+        // 安全路2：导出是列表的超集（不翻页、直接落盘且含联系电话）⇒ 双码 AND（导出码 + 列表码），
+        // 与 Controller 注解及其它导出端点同口径；service 层再各查一次防内部直调绕过。
+        permissionService.requirePermission(operatorId, PERM_OPS_FINANCE_EXPORT);
+        permissionService.requirePermission(operatorId, PERM_OPS_MERCHANT_WITHDRAW_LIST);
         Set<String> allowed = merchantScopeService.allowedMerchantIds(operatorId);
         StringBuilder sb = new StringBuilder(csvHeader());
         if (allowed.isEmpty()) {

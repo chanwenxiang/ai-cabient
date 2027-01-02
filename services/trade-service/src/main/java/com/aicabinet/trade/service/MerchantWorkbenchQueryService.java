@@ -361,7 +361,10 @@ public class MerchantWorkbenchQueryService {
         }
         // 低库存面只算在架 SKU（2026-10-30 拍板，与商户/运营库存页、洞察同一条判据）：
         // 下架行清零后会被读成「库存偏低」，连低库存提醒也会替商户催它已放弃的商品。
-        rows = rows.stream().filter(row -> onShelf.contains(row.getSkuId())).toList();
+        // V677：商户端已下架（off_shelf_at 非空）的柜×商品同样不算低库存待办
+        rows = rows.stream()
+                .filter(row -> onShelf.contains(row.getSkuId()) && !row.isOffShelf())
+                .toList();
         if (rows.isEmpty()) {
             return 0;
         }

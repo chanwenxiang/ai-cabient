@@ -410,6 +410,38 @@ export const AdminEndpoints = {
   skusImage: `${ops}/skus/image`,
   merchantsLicenseUpload: `${ops}/merchants/license-upload`,
 
+  /** P1 第1批：商品库 + 铺货模板（CB-109） */
+  productLibraryItemsList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library?${query}`
+      : `${ops}/product-library?${query.toString()}`,
+  productLibraryItem: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}`,
+  productLibraryItemOrgs: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}/orgs`,
+  productLibraryItemOrgsGet: (itemId: string | number) =>
+    `${ops}/product-library/${encodeURIComponent(String(itemId))}/orgs`,
+  productLibraryItemsExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/export?${query}`
+      : `${ops}/product-library/export?${query.toString()}`,
+  distributionTemplatesList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/templates?${query}`
+      : `${ops}/product-library/templates?${query.toString()}`,
+  distributionTemplate: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}`,
+  distributionTemplateItems: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/items`,
+  distributionTemplateItem: (templateId: string | number, itemId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/items/${encodeURIComponent(String(itemId))}`,
+  distributionTemplateDistribute: (templateId: string | number) =>
+    `${ops}/product-library/templates/${encodeURIComponent(String(templateId))}/distribute`,
+  distributionTemplatesExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/product-library/templates/export?${query}`
+      : `${ops}/product-library/templates/export?${query.toString()}`,
+
   /** 外部渠道对账导入（CB-036） */
   externalImportTemplates: `${ops}/external-import/templates`,
   externalImportPreview: `${ops}/external-import/preview`,
@@ -426,6 +458,18 @@ export const AdminEndpoints = {
   skuBarcodeLookup: (code: string) => `${ops}/skus/barcode-lookup?code=${encodeURIComponent(code)}`,
 
   /** 补货 / 效期 */
+  /** P1 第1批：运营后台备货单管理（CB-104 后台页） */
+  prepOrdersList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/prep-orders?${query}`
+      : `${ops}/prep-orders?${query.toString()}`,
+  prepOrder: (prepOrderId: string | number) =>
+    `${ops}/prep-orders/${encodeURIComponent(String(prepOrderId))}`,
+  prepOrdersBatchUpdateItems: `${ops}/prep-orders/batch-update-items`,
+  prepOrdersExport: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/prep-orders/export?${query}`
+      : `${ops}/prep-orders/export?${query.toString()}`,
   replenishmentSummary: `${ops}/replenishment/summary`,
   replenishmentPlan: `${ops}/replenishment/plan`,
   // CB-018①：按补货建议直接生成补货任务（不经路线规划）；body 可空 { deviceId, assigneeUserId? }
@@ -1148,6 +1192,18 @@ export const AdminEndpoints = {
     typeof query === 'string'
       ? `${ops}/reports/stock-health/export?${query}`
       : `${ops}/reports/stock-health/export?${query.toString()}`,
+  /** P1 第1批：滞销/风险货柜 + 首页排行榜（CB-110） */
+  slowMoverConfig: `${ops}/reports/slow-mover-config`,
+  slowMoversList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/reports/slow-movers?${query}`
+      : `${ops}/reports/slow-movers?${query.toString()}`,
+  cabinetRiskList: (query: URLSearchParams | string) =>
+    typeof query === 'string'
+      ? `${ops}/reports/cabinet-risk?${query}`
+      : `${ops}/reports/cabinet-risk?${query.toString()}`,
+  dashboardRankings: (days: number, limit = 5) =>
+    `${ops}/dashboard/rankings?days=${encodeURIComponent(String(days))}&limit=${encodeURIComponent(String(limit))}`,
   /** 补货记录明细导出（服务端整表，字段按系统实际补货行；query: fromDate/toDate=YYYY-MM-DD） */
   replenishmentRecordsExport: (query: URLSearchParams | string) =>
     typeof query === 'string'

@@ -35,14 +35,17 @@
   </sql>
 
   <!--
-    在架判据：sku_catalog.status=ACTIVE。与开门柜指标（DeviceSlotService.doorCabinetStockStats）、
+    在架判据：sku_catalog.status=ACTIVE 且未被商户端下架（V677 off_shelf_at IS NULL）。与开门柜指标（DeviceSlotService.doorCabinetStockStats）、
     设备详情已上架商品同一过滤 —— 下架品不该再进「缺货/低库存」待办与补货建议
     （2026-10-30 用户拍板；实测 500909625160 上 6 个已下架演示 SKU 仍在待办里计缺货）。
     注意：库存列表本身仍展示下架行（实货还在柜里），只收窄判据。
+    Java 侧同一判据：SkuOnShelf.isOnShelf + DeviceSkuInventory.isOffShelf()（V677）；
+    DeviceSlotService.doorCabinetStockStats 循环同样显式跳过 inv.isOffShelf()，与下方 onShelfSkuOnly 对齐。
   -->
   <sql id="onShelfSkuOnly">
     <![CDATA[
     EXISTS (SELECT 1 FROM sku_catalog s WHERE s.sku_id = i.sku_id AND UPPER(s.status) = 'ACTIVE')
+    AND i.off_shelf_at IS NULL
     ]]>
   </sql>
 
@@ -71,13 +74,15 @@
       AND <include refid="lowStockPredicate"/>
   </sql>
 
+  <!-- V677：必须带出 i.off_shelf_at——下游 ReplenishmentService 等按 row.isOffShelf() 二次判定时，不查这列 offShelfAt 恒 null -->
   <sql id="inventorySelectEffective">
     i.device_id,
     i.sku_id,
     (<include refid="effectiveSellableQty"/>) AS quantity,
     i.capacity,
     i.low_threshold,
-    i.updated_at
+    i.updated_at,
+    i.off_shelf_at
   </sql>
 
   <select id="countLowStock" resultType="long">

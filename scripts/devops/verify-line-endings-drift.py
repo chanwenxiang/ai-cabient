@@ -136,7 +136,8 @@ def inject_unmanaged_java_crlf():
     """非受管 .java 改 CRLF：用 `.git/info/attributes`（优先级高于 `.gitattributes`）
     给该路径打 `-eol` 摘除受管，再注入 CRLF（门禁按生效属性判，必须仍绿）。"""
     # git worktree 的 .git 是指向真实 gitdir 的文本文件而非目录，直接拼 .git/info 会抛
-    # NotADirectoryError（WinError 267）。用 git rev-parse --git-path 解析真实路径。
+    # NotADirectoryError（WinError 267）。用 git rev-parse --git-path 解析真实路径，
+    # 普通单仓与独立 worktree 通用（common dir 下的共享 info/attributes，测试后必还原）。
     raw_info = git("rev-parse", "--git-path", "info/attributes").strip()
     info = Path(raw_info)
     if not info.is_absolute():

@@ -49,6 +49,19 @@
               >清除</text
             >
           </view>
+          <!-- V677：上下架状态筛选（已下架商品仍可见，带徽标与上架按钮；筛选记忆随柜机/搜索一起保留） -->
+          <view class="shelf-filter" role="tablist" aria-label="按上下架状态筛选">
+            <text
+              v-for="opt in shelfFilterOptions"
+              :key="opt.value"
+              role="button"
+              class="shelf-chip"
+              :class="{ on: shelfFilter === opt.value, off: opt.value === 'off' }"
+              :aria-label="`筛选：${opt.label}`"
+              @click="setShelfFilter(opt.value)"
+              >{{ opt.label }}</text
+            >
+          </view>
           <view v-if="canEdit" class="batch-bar">
             <text role="button" class="batch-toggle" @click="toggleSelectAllFiltered">{{
               allFilteredSelected ? '取消全选' : `全选当前 ${filteredRows.length} 条`
@@ -61,7 +74,7 @@
                 class="batch-input"
                 type="digit"
                 placeholder="统一价"
-                :disabled="batchSaving"
+                :disabled="batchSaving || !!shelfBusyKey"
               />
             </view>
             <app-button
@@ -69,7 +82,7 @@
               shape="pill"
               :block="false"
               :loading="batchSaving"
-              :disabled="!selectedRows.length"
+              :disabled="!selectedRows.length || !!shelfBusyKey"
               label="批量保存"
               @click="saveBatch"
             />
@@ -129,6 +142,43 @@
               <text class="meta insight" :class="marginClass(p.effectivePriceCents, p)">
                 {{ insightText(p) }}
               </text>
+              <!-- V677：已下架行徽标 + 上架按钮；在售行给下架按钮（无权限不显示；后端为准） -->
+              <view v-if="p.offShelf || canOffShelf" class="shelf-line">
+                <text v-if="p.offShelf" class="shelf-badge">{{ shelfBadgeText(p) }}</text>
+                <app-button
+                  v-if="p.offShelf && canOnShelf"
+                  variant="ghost"
+                  size="sm"
+                  shape="pill"
+                  :block="false"
+                  :loading="shelfBusyKey === draftKey(p)"
+                  :disabled="(!!shelfBusyKey && shelfBusyKey !== draftKey(p)) || batchSaving"
+                  label="上架"
+                  @click="askOnShelf(p)"
+                />
+                <app-button
+                  v-else-if="!p.offShelf && canOffShelf"
+                  variant="ghost"
+                  size="sm"
+                  shape="pill"
+                  :block="false"
+                  :loading="shelfBusyKey === draftKey(p)"
+                  :disabled="(!!shelfBusyKey && shelfBusyKey !== draftKey(p)) || batchSaving"
+                  label="下架"
+                  @click="askOffShelf(p)"
+                />
+                <app-button
+                  v-if="p.offShelf && p.offShelfScope !== 'STORE' && canOffShelf"
+                  variant="ghost"
+                  size="sm"
+                  shape="pill"
+                  :block="false"
+                  :loading="shelfBusyKey === draftKey(p)"
+                  :disabled="(!!shelfBusyKey && shelfBusyKey !== draftKey(p)) || batchSaving"
+                  label="全店下架"
+                  @click="askStoreOffShelf(p)"
+                />
+              </view>
             </view>
             <view class="price-col">
               <text class="effective">{{ money(p.effectivePriceCents) }}</text>
@@ -257,6 +307,17 @@ import {
 import { UI_COPY } from '@aicabinet/shared-uni/ui-copy';
 import { thumbUrl } from '@aicabinet/shared-uni/product-image';
 import { readFilterMemory, writeFilterMemory } from '@/utils/filter-memory';
+import {
+  PRICING_FILTER_KEY,
+  computeBatchPricingOutcome,
+  formatBatchFailureText,
+  offShelfConfirmContent,
+  onShelfConfirmContent,
+  shelfResultToast,
+  storeOffShelfOptionLabel,
+  storeOnShelfOptionLabel,
+  type ShelfScope
+} from '@/utils/pricing-shelf';
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
 import { useAppConfirmDialog } from '@/composables/useAppConfirmDialog';
 import {
@@ -271,14 +332,19 @@ const loading = ref(true);
 const error = ref('');
 const rows = ref<MerchantSkuPricing[]>([]);
 const draft = ref<Record<string, string>>({});
-const devices = ref<{ deviceId: string; deviceName?: string }[]>([]);
-/** 第四轮 B2/B15：筛选记忆（柜机 + 搜索词），退出再进不重置 */
-const PRICING_FILTER_KEY = 'merchant-pricing-filter-v1';
-const rememberedFilter = readFilterMemory<{ deviceId: string; keyword: string }>(
+const devices = ref<{ deviceId: string; deviceName?: string; merchantId?: string }[]>([]);
+/** 第四轮 B2/B15：筛选记忆（柜机 + 搜索词 + 上下架状态），退出再进不重置；登出由 clearSession 清除 */
+const rememberedFilter = readFilterMemory<{ deviceId: string; keyword: string; shelf: string }>(
   PRICING_FILTER_KEY
 );
 const selectedDeviceId = ref(rememberedFilter.deviceId || '');
 const keyword = ref(rememberedFilter.keyword || '');
+/** V677：上下架状态筛选（all/on/off）；随筛选记忆持久化，下架/上架成功刷新后保留 */
+const shelfFilter = ref<'all' | 'on' | 'off'>(
+  rememberedFilter.shelf === 'on' || rememberedFilter.shelf === 'off'
+    ? rememberedFilter.shelf
+    : 'all'
+);
 const selectedKeys = ref<Record<string, boolean>>({});
 const batchPriceYuan = ref('');
 const batchSaving = ref(false);
@@ -289,8 +355,39 @@ const velocityLoadedDeviceIds = ref<Set<string>>(new Set());
 function persistFilterMemory() {
   writeFilterMemory(PRICING_FILTER_KEY, {
     deviceId: selectedDeviceId.value,
-    keyword: keyword.value.trim()
+    keyword: keyword.value.trim(),
+    shelf: shelfFilter.value
   });
+}
+
+/** 商品名/编码/柜机名/柜机号关键词命中（chip 计数与 filteredRows 共用同一搜索口径） */
+function matchesKeyword(p: MerchantSkuPricing, kw: string): boolean {
+  if (!kw) return true;
+  return [p.skuName, p.skuId, p.barcode, p.deviceName, p.deviceId].some((v) =>
+    String(v || '')
+      .toLowerCase()
+      .includes(kw)
+  );
+}
+
+/**
+ * V677：状态筛选 chip 计数口径 = 当前柜机 + 当前搜索词命中的行（只按上下架状态分列，
+ * 不再拿未过滤 rows.value 导致搜索后 chip 数字与下方列表条数不一致）。
+ */
+const shelfFilterOptions = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  const base = rows.value.filter((p) => matchesKeyword(p, kw));
+  return [
+    { value: 'all' as const, label: `全部 ${base.length}` },
+    { value: 'on' as const, label: `在售 ${base.filter((p) => !p.offShelf).length}` },
+    { value: 'off' as const, label: `已下架 ${base.filter((p) => !!p.offShelf).length}` }
+  ];
+});
+
+function setShelfFilter(next: 'all' | 'on' | 'off') {
+  if (shelfFilter.value === next) return;
+  shelfFilter.value = next;
+  persistFilterMemory();
 }
 
 function clearKeyword() {
@@ -313,6 +410,9 @@ let pendingReload: 'soft' | 'hard' | null = null;
 
 const canView = computed(() => hasPerm(me.value, 'merchant:pricing:view'));
 const canEdit = computed(() => canEditPricingWithPerm(me.value));
+/** V677：下架/上架各自独立权限码（仅商户管理员/店主类角色默认持有）；无权限不显示入口，后端仍为准 */
+const canOffShelf = computed(() => hasPerm(me.value, 'merchant:pricing:off-shelf'));
+const canOnShelf = computed(() => hasPerm(me.value, 'merchant:pricing:on-shelf'));
 
 const deviceOptions = computed(() => [
   { deviceId: '', label: '全部柜机' },
@@ -328,16 +428,16 @@ function draftKey(p: { skuId: string; deviceId: string }) {
   return `${p.deviceId}::${p.skuId}`;
 }
 
-/** 搜索过滤：商品名/编码/柜机名/柜机号任一命中（大小写不敏感） */
+/** 搜索 + 上下架状态过滤：商品名/编码/柜机名/柜机号任一命中（大小写不敏感） */
 const filteredRows = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
-  if (!kw) return rows.value;
-  return rows.value.filter((p) =>
-    [p.skuName, p.skuId, p.barcode, p.deviceName, p.deviceId].some((v) =>
-      String(v || '')
-        .toLowerCase()
-        .includes(kw)
-    )
+  return rows.value.filter(
+    (p) =>
+      (shelfFilter.value === 'all'
+        ? true
+        : shelfFilter.value === 'off'
+          ? !!p.offShelf
+          : !p.offShelf) && matchesKeyword(p, kw)
   );
 });
 
@@ -623,7 +723,9 @@ async function fetchPricingRows(seq: number) {
     // R11-M-N5：缓存回写须在 seq 判定之后——旧响应晚到会把柜机下拉源回写旧值
     if (seq !== loadSeq) return null;
     devices.value = deviceRows.flatMap((d) =>
-      d.deviceId ? [{ deviceId: d.deviceId, deviceName: d.deviceName }] : []
+      d.deviceId
+        ? [{ deviceId: d.deviceId, deviceName: d.deviceName, merchantId: d.merchantId }]
+        : []
     );
     // 记忆柜机已不在可见列表（解绑/换号）：标签回落「全部柜机」但请求仍按旧柜过滤会藏空
     if (
@@ -833,6 +935,130 @@ async function savePriceOnce(p: MerchantSkuPricing, silent = false): Promise<boo
     savingKeys.value = nextSaving;
   }
 }
+// ---------------- V677 商品下架 / 上架 ----------------
+
+/** 单行下架/上架在途门闩（按行 key）：防连点，同时只允许一行在途，避免并发下架/上架互相打架 */
+const shelfBusyKey = ref('');
+
+function shelfBadgeText(p: MerchantSkuPricing): string {
+  return p.offShelfScope === 'STORE' ? '已下架 · 全店' : '已下架 · 本柜';
+}
+
+function cabinetLabel(p: MerchantSkuPricing): string {
+  return p.deviceName || p.deviceId;
+}
+
+function releaseShelfBusy(p: MerchantSkuPricing) {
+  if (shelfBusyKey.value === draftKey(p)) shelfBusyKey.value = '';
+}
+
+/** 上下架统一占闩：ask 阶段即置位（防 ActionSheet 开着时点别行/连点）；batchSaving 期间互斥拒绝 */
+function tryAcquireShelfBusy(p: MerchantSkuPricing): boolean {
+  if (shelfBusyKey.value || batchSaving.value) return false;
+  shelfBusyKey.value = draftKey(p);
+  return true;
+}
+
+/** 上下架失败/异常后向服务端对账一次（CAS 冲突或超时不明时以库内真值刷新列表与徽标） */
+async function reconcileShelfAfterError(p: MerchantSkuPricing) {
+  try {
+    await load(true);
+  } catch {
+    // 对账失败不覆盖原始失败提示，筛选与旧行仍保留
+  }
+  releaseShelfBusy(p);
+}
+
+/** 下架：先选范围（仅本柜 / 全店），再按范围给出不同确认文案（警示色）；绝不默认全店 */
+function askOffShelf(p: MerchantSkuPricing) {
+  if (!canOffShelf.value || !p.deviceId) return;
+  if (!tryAcquireShelfBusy(p)) return;
+  uni.showActionSheet({
+    itemList: [`仅本柜（${cabinetLabel(p)}）`, storeOffShelfOptionLabel(devices.value, p.deviceId)],
+    success: (res) => {
+      void doOffShelf(p, res.tapIndex === 1 ? 'STORE' : 'CABINET', true);
+    },
+    fail: () => releaseShelfBusy(p)
+  });
+}
+
+/** 已单柜下架行升级为全店下架入口：直接进全店下架确认（不再弹范围二选一） */
+function askStoreOffShelf(p: MerchantSkuPricing) {
+  if (!canOffShelf.value || !p.deviceId) return;
+  void doOffShelf(p, 'STORE');
+}
+
+async function doOffShelf(p: MerchantSkuPricing, scope: ShelfScope, latchHeld = false) {
+  if (!latchHeld && !tryAcquireShelfBusy(p)) return;
+  try {
+    const ok = await askConfirm({
+      title: scope === 'STORE' ? '确认全店下架' : '确认单柜下架',
+      content: offShelfConfirmContent(p, cabinetLabel(p), scope, devices.value),
+      confirmText: '确认下架',
+      tone: 'danger'
+    });
+    if (!ok) return;
+    if (batchSaving.value) {
+      showError('批量调价进行中，请稍后再操作上下架');
+      return;
+    }
+    const result = await merchantApi.offShelfPricing(p.skuId, { scope, deviceId: p.deviceId });
+    showSuccess(shelfResultToast(result, 'OFF_SHELF'));
+    // 刷新列表（保留当前柜机/搜索/状态筛选）；不做乐观更新，以服务端结果为准
+    await load(true);
+  } catch (e) {
+    showLongError(e, '下架失败');
+    await reconcileShelfAfterError(p);
+  } finally {
+    releaseShelfBusy(p);
+  }
+}
+
+/** 上架：全店下架的行可选「仅本柜上架 / 全店上架」；单柜下架的行只恢复本柜 */
+function askOnShelf(p: MerchantSkuPricing) {
+  if (!canOnShelf.value || !p.deviceId) return;
+  if (p.offShelfScope !== 'STORE') {
+    void doOnShelf(p, 'CABINET');
+    return;
+  }
+  if (!tryAcquireShelfBusy(p)) return;
+  uni.showActionSheet({
+    itemList: [
+      `仅本柜上架（只恢复${cabinetLabel(p)}）`,
+      storeOnShelfOptionLabel(devices.value, p.deviceId)
+    ],
+    success: (res) => {
+      void doOnShelf(p, res.tapIndex === 1 ? 'STORE' : 'CABINET', true);
+    },
+    fail: () => releaseShelfBusy(p)
+  });
+}
+
+async function doOnShelf(p: MerchantSkuPricing, scope: ShelfScope, latchHeld = false) {
+  if (!latchHeld && !tryAcquireShelfBusy(p)) return;
+  try {
+    const ok = await askConfirm({
+      title: scope === 'STORE' ? '确认全店上架' : '确认单柜上架',
+      content: onShelfConfirmContent(p, cabinetLabel(p), scope, devices.value),
+      confirmText: '确认上架',
+      tone: 'default'
+    });
+    if (!ok) return;
+    if (batchSaving.value) {
+      showError('批量调价进行中，请稍后再操作上下架');
+      return;
+    }
+    const result = await merchantApi.onShelfPricing(p.skuId, { scope, deviceId: p.deviceId });
+    showSuccess(shelfResultToast(result, 'ON_SHELF'));
+    await load(true);
+  } catch (e) {
+    showLongError(e, '上架失败');
+    await reconcileShelfAfterError(p);
+  } finally {
+    releaseShelfBusy(p);
+  }
+}
+
 /**
  * 第四轮 B2 批量同价保存：显式点「批量保存」才提交（与逐行失焦保存并存）。
  * 统一价为空 = 批量取消覆盖恢复基准价。服务端逐条落库逐条回结果：
@@ -840,6 +1066,11 @@ async function savePriceOnce(p: MerchantSkuPricing, silent = false): Promise<boo
  */
 async function saveBatch() {
   if (!canEdit.value || batchSaving.value || !selectedRows.value.length) return;
+  // 上下架与批量改价互斥：有上下架确认框/请求在途时不允许开批量
+  if (shelfBusyKey.value) {
+    showError('有商品正在上下架，请完成后再批量调价');
+    return;
+  }
   const raw = batchPriceYuan.value.trim();
   const priceCents = raw === '' ? null : yuanToCents(raw);
   if (raw !== '' && (priceCents == null || priceCents < 0)) {
@@ -885,7 +1116,6 @@ async function saveBatch() {
       }))
     );
     const nextSelected = { ...selectedKeys.value };
-    let firstFailure = '';
     for (const item of result.results || []) {
       const key = `${item.deviceId}::${item.skuId}`;
       if (item.success && item.pricing) {
@@ -899,26 +1129,29 @@ async function saveBatch() {
           };
         }
         nextSelected[key] = false;
-      } else if (!firstFailure) {
-        firstFailure = item.message || '部分保存失败';
       }
     }
     selectedKeys.value = nextSelected;
-    // 未回结果的行按失败计：计数缺失/结果截断不得假报全成功
-    const returned = (result.results || []).length;
-    const successCount = (result.results || []).filter((i) => i.success && i.pricing).length;
-    const failureCount = Math.max(Number(result.failureCount) || 0, targets.length - successCount);
+    // V677：已下架 skipped 行不进失败、不占 firstFailure（computeBatchPricingOutcome 单源判据）
+    const outcome = computeBatchPricingOutcome(result, targets.length);
+    const { successCount, failureCount, skippedCount } = outcome;
     if (failureCount > 0) {
-      showLongError(
-        `成功 ${successCount} 条，失败 ${failureCount} 条：${firstFailure || (returned < targets.length ? '部分行未返回结果，请刷新核对' : '部分保存失败')}（失败行已保留勾选）`,
-        '批量调价部分失败'
-      );
+      showLongError(formatBatchFailureText(outcome, targets.length), '批量调价部分失败');
+      await load(true);
+    } else if (skippedCount > 0) {
+      batchPriceYuan.value = '';
+      showSuccess(`已批量更新 ${successCount} 条，已下架跳过 ${skippedCount} 条`);
     } else {
       batchPriceYuan.value = '';
       showSuccess(`已批量更新 ${successCount} 条`);
     }
   } catch (e) {
     showLongError(e, '批量保存失败');
+    try {
+      await load(true);
+    } catch {
+      /* 对账失败不覆盖原始错误提示 */
+    }
   } finally {
     batchSaving.value = false;
     const nextSaving = new Set(savingKeys.value);
@@ -985,6 +1218,55 @@ async function saveBatch() {
 .batch-count {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
+}
+/* V677：上下架状态筛选 chip（热区 88rpx；选中态用品牌/危险色令牌，无裸色） */
+.shelf-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-xs);
+}
+.shelf-chip {
+  min-height: 88rpx;
+  min-width: 88rpx;
+  padding: 0 var(--gap-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--page-bg);
+  border: 1rpx solid var(--color-border);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  box-sizing: border-box;
+}
+.shelf-chip.on {
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  font-weight: 600;
+}
+.shelf-chip.off.on {
+  color: var(--color-danger);
+  background: var(--page-bg);
+  border-color: var(--color-danger);
+}
+/* V677：行内下架徽标 + 上下架按钮 */
+.shelf-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-xs);
+}
+.shelf-badge {
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+  background: var(--page-bg);
+  border: 1rpx solid var(--color-danger);
+  border-radius: var(--radius-tag);
+  padding: 2rpx 12rpx;
+  line-height: 1.4;
 }
 .batch-price {
   display: flex;

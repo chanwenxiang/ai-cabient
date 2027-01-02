@@ -7,7 +7,7 @@
 --   payout_account.client_request_no 上的唯一索引与该新增列，以及本脚本新增的三权限码与授权行
 -- TABLES: payout_account（+client_request_no 列与部分唯一索引）；merchant_order_correction（新建）；
 --   ops_permission / ops_role_permission（权限种子）
--- COMPETITOR_REF: CB-109, CB-110
+-- COMPETITOR_REF: CB-111, CB-112
 -- NOTES:
 --   · 号段：2026-12-31 落码时 dev 最大 V676；按合并顺序 V677 上下架（已合入 dev）→ V678-V683 第一批
 --     → 本批取预留 V685（V681-V684 预留给第一批审查修复）；已核各 worktree、远端分支无 V685 占用。

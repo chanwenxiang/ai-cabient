@@ -212,11 +212,13 @@ function main() {
     // 9) 真仓：8 处 ↔ 8 条，方法数锚点满足（批 3b 后 9 处；批次B CabinetMonthlyPnlService#list 登记后 9→10；
     //    2026-12-29 三项分页下推修复落地：CompetitiveGapService#salesReportPage、
     //    OpsDeviceAdminService#deviceReports、CabinetMonthlyPnlService#list，10→7；
-    //    同批 StaffWalletService#listWalletsPaged keyword 分支登记后 7→8）
+    //    同批 StaffWalletService#listWalletsPaged keyword 分支登记后 7→8；
+    //    2027-01-02 p1-batch1（V678-683）新增 OpsStockRiskService#slowMovers/#riskCabinets
+    //    已登记入棘轮清单（8→10，跨 map 组装后内存分页，SQL 下推留 backlog））
     const live = checkProject(ROOT);
     assert(live.ok, `真仓应绿，实际 ${JSON.stringify(live.findings)}`);
-    assert(live.hits.length === 8, `真仓应有 8 处内存分页，实际 ${live.hits.length}`);
-    assert(live.allowlistCount === 8, `真仓应有 8 条清单，实际 ${live.allowlistCount}`);
+    assert(live.hits.length === 10, `真仓应有 10 处内存分页，实际 ${live.hits.length}`);
+    assert(live.allowlistCount === 10, `真仓应有 10 条清单，实际 ${live.allowlistCount}`);
     assert(live.pageMethods >= 60, `真仓分页方法数 ${live.pageMethods} 低于锚点`);
   } finally {
     cleanupSandboxesBestEffort(createdDirs, TAG);

@@ -101,6 +101,12 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '库存健康', group: '柜机与商品' }
   },
   {
+    path: 'stock-risk',
+    name: 'stock-risk',
+    component: () => import('@/views/reports/StockRiskView.vue'),
+    meta: { title: '滞销与风险货柜', group: '柜机与商品', perm: 'ops:stock-health:list' }
+  },
+  {
     path: 'devices',
     name: 'devices',
     component: () => import('@/views/devices/DeviceListView.vue'),
@@ -166,6 +172,12 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '商品管理', group: '柜机与商品' }
   },
   {
+    path: 'product-library',
+    name: 'product-library',
+    component: () => import('@/views/skus/ProductLibraryView.vue'),
+    meta: { title: '商品库与铺货模板', group: '柜机与商品', perm: 'ops:product-library:list' }
+  },
+  {
     path: 'sku-vision',
     name: 'sku-vision',
     component: () => import('@/views/skus/SkuVisionEnrollView.vue'),
@@ -188,6 +200,12 @@ const bizChildren: RouteRecordRaw[] = [
     name: 'replenishment',
     component: () => import('@/views/replenishment/ReplenishmentView.vue'),
     meta: { title: '补货调度', group: '补货与仓储' }
+  },
+  {
+    path: 'prep-orders',
+    name: 'prep-orders',
+    component: () => import('@/views/replenishment/PrepOrderAdminView.vue'),
+    meta: { title: '备货单管理', group: '补货与仓储', perm: 'ops:prep-order:list' }
   },
   {
     path: 'merchants',

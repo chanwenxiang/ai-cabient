@@ -148,11 +148,25 @@ const BASE_NAV: NavItem[] = [
     keywords: ['概览', '库存健康', '缺货', '断货', '临期', '柜机库存', 'stock']
   },
   {
+    path: '/stock-risk',
+    title: '滞销与风险货柜',
+    group: '柜机与商品',
+    perm: 'ops:stock-health:list',
+    keywords: ['滞销', '风险货柜', '离线', '异常', '临期', '排行榜', 'stock', 'risk']
+  },
+  {
     path: '/skus',
     title: '商品管理',
     group: '柜机与商品',
     perm: 'ops:sku:list',
     keywords: ['设备商品', 'sku', '商品', '定价', '条码', '品牌']
+  },
+  {
+    path: '/product-library',
+    title: '商品库与铺货模板',
+    group: '柜机与商品',
+    perm: 'ops:product-library:list',
+    keywords: ['商品库', '铺货模板', '多柜铺货', '组织关联', 'product', 'template']
   },
   {
     path: '/sku-review',
@@ -195,6 +209,13 @@ const BASE_NAV: NavItem[] = [
     group: '补货与仓储',
     perm: 'ops:replenishment:list',
     keywords: ['仓储履约', '补货', '开门', '路线']
+  },
+  {
+    path: '/prep-orders',
+    title: '备货单管理',
+    group: '补货与仓储',
+    perm: 'ops:prep-order:list',
+    keywords: ['备货单', '待确认', '已生成', '锁定', '撤销', 'prep', 'order']
   },
   {
     path: '/warehouse/fulfillment',

@@ -447,8 +447,9 @@ public class UnpaidOrderService {
                 if (result != null && result.smsSent()) {
                     sent++;
                 }
-                // 🔴 只有通知链路真的走通才打标（V572）；无手机号 / 24h 节流 / 通道失败一律不打标
-                // ⇒ 下一轮随窗口重扫重试（至少一次）
+                // 🔴 只有短信真的投递成功（channel=SMS）才打标（V572）；失败 / 无手机号 / 总闸关闭 /
+                // 24h 节流一律不打标 ⇒ 下一轮随窗口重扫重试（至少一次）。旧实现把 IN_APP（总闸关闭）
+                // 也算已处理，导致短信档被跳过且不再重扫。
                 if (dunningHandled(result)) {
                     orderRepository.markSmsDunned(order.getOrderId(), Instant.now());
                 } else if (result != null && "FAILED".equals(result.channel())) {
@@ -641,16 +642,15 @@ public class UnpaidOrderService {
     /**
      * 催缴动作是否真的走通（决定能否打标）。
      *
-     * <p>{@code remindBySms} 不抛异常：只有 {@code SMS}（真发短信）与 {@code IN_APP}（短信通道关闭
-     * 但站内信已落）算已处理；{@code NONE}（无手机号 / 24h 节流）与 {@code FAILED}（通道异常）
-     * 一律**不打标** ⇒ 下一轮随窗口重试。
+     * <p>{@code remindBySms} 不抛异常：只有 {@code SMS}（真实投递成功，notification_log 有 SMS/SENT）
+     * 算已处理；{@code NONE}（无手机号 / 24h 节流 / 总闸关闭）与 {@code FAILED}（通道失败 / 未送达）
+     * 一律**不打标** ⇒ 下一轮随窗口重试。{@code IN_APP} 不再算已处理（短信档被跳过）。
      */
     private static boolean dunningHandled(UnpaidDunningService.DunningResult result) {
         if (result == null) {
             return false;
         }
-        String channel = result.channel();
-        return "SMS".equals(channel) || "IN_APP".equals(channel);
+        return result.smsSent() && "SMS".equals(result.channel());
     }
 
     /**
