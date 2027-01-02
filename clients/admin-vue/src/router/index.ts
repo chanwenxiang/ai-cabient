@@ -160,6 +160,12 @@ const bizChildren: RouteRecordRaw[] = [
     meta: { title: '订单管理', group: '交易与客服' }
   },
   {
+    path: 'order-corrections',
+    name: 'order-corrections',
+    component: () => import('@/views/orders/OrderCorrectionsView.vue'),
+    meta: { title: '订单纠错', group: '交易与客服' }
+  },
+  {
     path: 'skus',
     name: 'skus',
     component: () => import('@/views/skus/SkuListView.vue'),

@@ -23,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -33,7 +34,7 @@ import java.util.regex.Pattern;
  *   <li><b>明文只进不出</b>：写入时加密、返回时只给掩码。唯一解密出口是
  *       {@link #resolveForPayout}，仅供发起打款时使用。</li>
  *   <li><b>默认账户唯一</b>：由 {@code uk_payout_account_default} 部分唯一索引保证，
- *       本类通过 {@link PayoutAccountMapper#switchDefault} 做常态路径。</li>
+ *       本类通过同事务「先清后置」两步 UPDATE（clearDefaultExcept + markDefaultActive）做常态路径。</li>
  *   <li><b>停用拦打款</b>（2026-12-02 口径变更，用户拍板）：停用既拦「新申请」，也拦「历史单
  *       打款」——两条提现链在 markPaying 后校验 {@code isActive()}，停用走失败落账（FAILED+解冻）。
  *       原口径「停用不影响历史，照常打款」已废止；本类不再承担该校验，调用方负责。</li>
@@ -84,11 +85,39 @@ public class PayoutAccountService {
     public PayoutAccount create(String ownerType, String ownerId,
                                 String accountType, String channel, String accountName,
                                 String accountNo, boolean asDefault, Long operatorId) {
+        return create(ownerType, ownerId, accountType, channel, accountName, accountNo,
+                asDefault, operatorId, null);
+    }
+
+    /**
+     * 新增收款账户（带商户端幂等键）。
+     *
+     * <p>🔴 幂等：同主体同 {@code clientRequestNo} 命中时——参数一致返回首次账户（不重复建户），
+     * 参数不一致 409（不吞不泄）；空键保持旧行为。明文只在此方法内短暂存在并立即加密。
+     */
+    @Transactional
+    public PayoutAccount create(String ownerType, String ownerId,
+                                String accountType, String channel, String accountName,
+                                String accountNo, boolean asDefault, Long operatorId,
+                                String clientRequestNo) {
         validateOwner(ownerType, ownerId);
         requirePersonalAccount(accountType);
         requireRegisteredChannel(channel);
         validateFields(channel, accountName, accountNo);
         requireHolderMatchesRealName(ownerType, ownerId, accountName);
+        String requestNo = clientRequestNo == null ? null : clientRequestNo.trim();
+        if (requestNo != null && !requestNo.matches("[A-Za-z0-9_-]{8,128}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "幂等请求号须为 8-128 位字母、数字、下划线或连字符");
+        }
+        if (requestNo != null) {
+            PayoutAccount existing = accountMapper
+                    .findByOwnerAndClientRequestNo(ownerType, ownerId.trim(), requestNo)
+                    .orElse(null);
+            if (existing != null) {
+                return replaySameIntent(existing, ownerType, accountType, channel, accountName, accountNo);
+            }
+        }
 
         PayoutAccount account = new PayoutAccount();
         account.setOwnerType(ownerType);
@@ -103,6 +132,7 @@ public class PayoutAccountService {
         account.setCreatedBy(operatorId);
         account.setCreatedAt(Instant.now());
         account.setUpdatedAt(Instant.now());
+        account.setClientRequestNo(requestNo);
         // 首个账户强制为默认：否则主体永远没有默认账户，提现会在申请时找不到收款方
         boolean shouldBeDefault = asDefault
                 || accountMapper.findActiveByOwner(ownerType, ownerId).isEmpty();
@@ -111,7 +141,7 @@ public class PayoutAccountService {
         accountMapper.insert(account);
 
         if (shouldBeDefault) {
-            accountMapper.switchDefault(ownerType, ownerId, accountType, account.getAccountId());
+            switchDefaultTx(ownerType, ownerId, accountType, account.getAccountId());
             account.setIsDefault(true);
         }
         // 🔴 日志只记 accountId + mask，绝不记明文账号
@@ -125,14 +155,23 @@ public class PayoutAccountService {
         return accountMapper.findByOwner(ownerType, ownerId);
     }
 
+    /** 同事务先清后置两步切换默认（见 Mapper 注释：避免非延迟部分唯一索引在堆序变化时误撞）。 */
+    private void switchDefaultTx(String ownerType, String ownerId, String accountType, long accountId) {
+        accountMapper.clearDefaultExcept(ownerType, ownerId, accountType, accountId);
+        accountMapper.markDefaultActive(ownerType, ownerId, accountId);
+    }
+
     /** 设为该主体该类型的默认账户。 */
     @Transactional
     public void setDefault(String ownerType, String ownerId, long accountId) {
-        PayoutAccount account = requireOwned(ownerType, ownerId, accountId);
+        // 🔴 P1 审查修复：加账户行锁（FOR UPDATE）串行化并发设默认——两个事务各自
+        //    clearDefaultExcept/markDefaultActive 交错时可能互清对方的默认标记，
+        //    出现「0 个默认」窗口（唯一索引拦得住 2 个默认，拦不住 0 个默认）。
+        PayoutAccount account = requireOwnedForUpdate(ownerType, ownerId, accountId);
         if (!account.isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已停用的账户不能设为默认");
         }
-        accountMapper.switchDefault(ownerType, ownerId, account.getAccountType(), accountId);
+        switchDefaultTx(ownerType, ownerId, account.getAccountType(), accountId);
     }
 
     /**
@@ -148,25 +187,113 @@ public class PayoutAccountService {
      */
     @Transactional
     public void disable(String ownerType, String ownerId, long accountId, Long operatorId) {
-        PayoutAccount account = requireOwned(ownerType, ownerId, accountId);
+        disableWithVersion(ownerType, ownerId, accountId, null, operatorId);
+    }
+
+    /**
+     * 停用账户（带乐观锁版本）：始终走「ACTIVE + version」CAS 更新，
+     * 0 行 = 并发已改/已停用，409 让调用方刷新（不再回退无条件 updateById）。
+     *
+     * <p>⑤ 在途守卫（2026-12-31 用户拍板）：MERCHANT 账户若仍被在途提现单
+     * （PENDING_REVIEW/APPROVED/PAYING）引用，拒绝停用（409）——因打款主链路在
+     * markPaying 后校验 {@code isActive()}，停用会让在途单直接失败解冻（违反在途不受影响）。
+     */
+    @Transactional
+    public void disableWithVersion(String ownerType, String ownerId, long accountId,
+                                   Integer expectedVersion, Long operatorId) {
+        PayoutAccount account = requireOwnedForUpdate(ownerType, ownerId, accountId);
+        requireNoInFlightWithdrawals(ownerType, accountId);
         boolean wasDefault = Boolean.TRUE.equals(account.getIsDefault());
+        int baseVersion = expectedVersion != null
+                ? expectedVersion
+                : (account.getVersion() == null ? 0 : account.getVersion());
         Instant now = Instant.now();
-        account.setStatus(PayoutAccountStatus.DISABLED);
-        account.setIsDefault(false);
-        account.setUpdatedAt(now);
-        account.setReviewedBy(operatorId);
-        accountMapper.updateById(account);
+        int updated = accountMapper.disableWithVersion(accountId, baseVersion, operatorId, now);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "收款账户已被修改或停用，请刷新后重试");
+        }
         if (wasDefault) {
             // 默认账户停用后同事务回落到最早的可用账户，避免主体无默认、
             // 提现申请被迫走隐式兜底或直接失败（默认回落显式化）。
             accountMapper.findActiveByOwner(ownerType, ownerId).stream()
                     .filter(a -> account.getAccountType().equals(a.getAccountType()))
                     .findFirst()
-                    .ifPresent(next -> accountMapper.switchDefault(
+                    .ifPresent(next -> switchDefaultTx(
                             ownerType, ownerId, account.getAccountType(), next.getAccountId()));
         }
         log.info("payout account disabled: accountId={}, ownerType={}, ownerId={}, operator={}",
                 accountId, ownerType, ownerId, operatorId);
+    }
+
+    /**
+     * 编辑收款账户（商户端）：仅改户名/通道/类型；{@code accountNo} 为空表示不换账号。
+     * 明文账号立即重加密，日志只出掩码；乐观锁冲突 409。
+     */
+    @Transactional
+    public PayoutAccount update(String ownerType, String ownerId, long accountId,
+                                String accountType, String channel, String accountName,
+                                String accountNo, Integer expectedVersion, Long operatorId) {
+        // 行锁与提现申请 resolveForApplyLocked 串行化：先拿账户行锁再数在途单，
+        // 防止「数完在途=0 到提交改账号之间插入新提现」的 TOCTOU 窗口把在途钱打去新账号。
+        PayoutAccount account = requireOwnedForUpdate(ownerType, ownerId, accountId);
+        if (!account.isActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已停用的账户不能编辑");
+        }
+        String nextType = accountType == null ? "" : accountType.trim();
+        String nextChannel = channel == null ? "" : channel.trim();
+        requirePersonalAccount(nextType);
+        requireRegisteredChannel(nextChannel);
+        if (accountNo != null && !accountNo.isBlank()) {
+            validateFields(nextChannel, accountName, accountNo);
+        } else {
+            if (isBlank(accountName) || accountName.trim().length() > 128) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "户名必填且不超过 128 字");
+            }
+        }
+        requireHolderMatchesRealName(ownerType, ownerId, accountName);
+        String trimmedNo = accountNo == null ? "" : accountNo.trim();
+        boolean hasNewNo = !trimmedNo.isEmpty();
+        if (!hasNewNo && (!nextChannel.equals(account.getChannel())
+                || !nextType.equals(account.getAccountType()))) {
+            // 密文 AAD 绑定 owner/channel/accountType：只换渠道不换账号会解不开，必须同时重加密
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "更换收款渠道或账户类型时必须重新填写收款账号");
+        }
+        String nextMask = hasNewNo ? cipher.mask(trimmedNo) : account.getAccountNoMask();
+        String nextCipher = hasNewNo
+                ? cipher.encrypt(trimmedNo, aadOf(ownerType, ownerId, nextChannel, nextType))
+                : account.getAccountNo();
+        // ⑤ 在途守卫：账户字段没变（如仅回显原值）不拦；任何字段变化且有在途引用一律 409。
+        // 🔴 P0 修复：账号只要重新提交（hasNewNo）即视为变更，不再依赖掩码比对——
+        //    掩码通常只保留尾号，同尾号换账号（如 6222...1234 → 6228...1234）掩码相同，
+        //    旧判据会绕过守卫，导致在途单打款回查实时密文时把钱打去新账号。
+        //    重填相同明文账号也会被拦（无在途账户不受影响），宁可误拦不漏拦。
+        boolean fieldsChanged = !nextType.equals(account.getAccountType())
+                || !nextChannel.equals(account.getChannel())
+                || !accountName.trim().equals(String.valueOf(account.getAccountName()).trim())
+                || hasNewNo;
+        if (fieldsChanged) {
+            requireNoInFlightWithdrawals(ownerType, accountId);
+        }
+        int baseVersion = expectedVersion != null
+                ? expectedVersion
+                : (account.getVersion() == null ? 0 : account.getVersion());
+        account.setAccountType(nextType);
+        account.setChannel(nextChannel);
+        account.setAccountName(accountName.trim());
+        account.setAccountNo(nextCipher);
+        account.setAccountNoMask(nextMask);
+        account.setUpdatedAt(Instant.now());
+        account.setReviewedBy(operatorId);
+        int updated = accountMapper.updateWithVersion(account, baseVersion);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "收款账户已被修改，请刷新后重试");
+        }
+        account.setVersion(baseVersion + 1);
+        log.info("payout account updated: accountId={}, ownerType={}, ownerId={}, channel={}, mask={}, operator={}",
+                accountId, ownerType, ownerId, nextChannel, nextMask, operatorId);
+        return account;
     }
 
     /**
@@ -175,12 +302,37 @@ public class PayoutAccountService {
      * <p>🔴 本方法<b>不解密</b>，返回的是含密文的实体 —— 上层需要的是掩码快照。
      * 真正打款走 {@link #resolveForPayout}。
      */
+    /**
+     * 默认申请选取即对账户行加 FOR UPDATE（在调用方事务内持有至提交；非事务调用由 PG 单语句自提交释放），
+     * 与 {@link #update} 的行锁互斥保证申请快照与账户密文版本一致。
+     */
     public PayoutAccount resolveForApply(String ownerType, String ownerId, Long accountId) {
-        PayoutAccount account = accountId == null
-                ? accountMapper.findDefault(ownerType, ownerId)
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
-                                "未配置收款账户，请先在「收款账户」中配置微信/支付宝个人账户后再提现"))
-                : requireOwned(ownerType, ownerId, accountId);
+        return resolveForApply(ownerType, ownerId, accountId, true);
+    }
+
+    /**
+     * 申请选取收款账户；{@code lockRow=true} 时对该账户行加 FOR UPDATE 行锁（须在事务内调用），
+     * 与 {@link #update} 的行锁互斥，保证申请快照与账户密文读到同一版本。
+     */
+    public PayoutAccount resolveForApply(String ownerType, String ownerId, Long accountId,
+                                         boolean lockRow) {
+        PayoutAccount account;
+        if (accountId == null) {
+            Optional<PayoutAccount> picked = lockRow
+                    ? accountMapper.findDefaultForUpdate(ownerType, ownerId)
+                    : accountMapper.findDefault(ownerType, ownerId);
+            account = picked.orElseThrow(() -> new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "未配置收款账户，请先在「收款账户」中配置微信/支付宝个人账户后再提现"));
+            if (!ownerType.equals(account.getOwnerType())
+                    || !ownerId.trim().equals(account.getOwnerId())) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在");
+            }
+        } else {
+            account = lockRow
+                    ? requireOwnedForUpdate(ownerType, ownerId, accountId)
+                    : requireOwned(ownerType, ownerId, accountId);
+        }
 
         if (!account.isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "所选收款账户已停用，请另选一个");
@@ -425,6 +577,72 @@ public class PayoutAccountService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在");
         }
         return account;
+    }
+
+    private PayoutAccount requireOwnedForUpdate(String ownerType, String ownerId, long accountId) {
+        if (isBlank(ownerType) || isBlank(ownerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerType 与 ownerId 必填");
+        }
+        PayoutAccount account = accountMapper.findByAccountIdForUpdate(accountId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在"));
+        if (!ownerType.equals(account.getOwnerType()) || !ownerId.trim().equals(account.getOwnerId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "收款账户不存在");
+        }
+        return account;
+    }
+
+    /** ⑤ 在途守卫（MERCHANT 账户）：被在途提现引用时拒绝变更/停用，409 给出可执行下一步。 */
+    /**
+     * 并发撞 `uk_payout_account_client_request` 唯一索引后由外层（事务外）调用回放：
+     * 查同主体同 requestNo 行并复核账户身份四要素（类型/渠道/户名/掩码），异参 409。
+     * 注意：不比 `isDefault`——首户强制默认或后续改默认会改变该标记，但它不是账户身份属性。
+     */
+    /** 按主体与幂等号只读查询（事务外冲突甄别用）。 */
+    public Optional<PayoutAccount> findByClientRequestNo(String ownerType, String ownerId,
+                                                         String clientRequestNo) {
+        if (ownerType == null || ownerId == null || clientRequestNo == null) {
+            return Optional.empty();
+        }
+        return accountMapper.findByOwnerAndClientRequestNo(
+                ownerType, ownerId.trim(), clientRequestNo.trim());
+    }
+
+    public PayoutAccount replayCreateByRequestNo(String ownerType, String ownerId, String clientRequestNo,
+                                                 String accountType, String channel,
+                                                 String accountName, String accountNo) {
+        PayoutAccount existing = accountMapper
+                .findByOwnerAndClientRequestNo(ownerType, ownerId.trim(), clientRequestNo.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "收款账户并发创建冲突，请刷新后重试"));
+        return replaySameIntent(existing, ownerType, accountType, channel, accountName, accountNo);
+    }
+
+    private PayoutAccount replaySameIntent(PayoutAccount existing, String ownerType,
+                                           String accountType, String channel,
+                                           String accountName, String accountNo) {
+        boolean sameIntent = accountType.equals(existing.getAccountType())
+                && channel.equals(existing.getChannel())
+                && accountName.trim().equals(existing.getAccountName() == null
+                        ? "" : existing.getAccountName().trim())
+                && cipher.mask(accountNo.trim()).equals(existing.getAccountNoMask());
+        if (!sameIntent) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该请求编号已用于另一收款账户，请更换请求编号后重试");
+        }
+        return existing;
+    }
+
+    private void requireNoInFlightWithdrawals(String ownerType, long accountId) {
+        if (!PayoutConstants.PAYEE_OWNER_MERCHANT.equals(ownerType)) {
+            return;
+        }
+        long inFlight = withdrawMapper.countInFlightByPayoutAccountId(accountId);
+        if (inFlight > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "该收款账户有 " + inFlight
+                            + " 笔在途提现，为保证款项按申请时原账户到账，须待提现完成后再修改或停用；"
+                            + "如需更换收款账户，请新建账户并设为默认");
+        }
     }
 
     private static boolean isBlank(String v) {

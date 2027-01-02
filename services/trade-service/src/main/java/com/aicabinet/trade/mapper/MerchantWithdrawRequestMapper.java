@@ -4,6 +4,8 @@ import com.aicabinet.trade.domain.MerchantWithdrawRequest;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.Instant;
 import java.util.List;
@@ -146,6 +148,61 @@ public interface MerchantWithdrawRequestMapper extends BaseTradeMapper<MerchantW
             }
         }
         return sum;
+    }
+
+    /**
+     * ⑤ 渠道余额拆分：某商户某渠道的在途提现金额合计（分）。
+     * 在途 = PENDING_REVIEW / APPROVED / PAYING + FAILED（只排除 channel_rejected = true，
+     * 人工重试的 FAILED 也算在途——重试复用原账户打款）——与在途守卫
+     * {@link #countInFlightByPayoutAccountId} 同一状态集合，两处必须同改。
+     * 金额在 SQL SUM 下推聚合，不把明细行全量拉回 Java。
+     */
+    @Select("""
+            SELECT COALESCE(SUM(amount_cents), 0)
+              FROM merchant_withdraw_request
+             WHERE merchant_id = #{merchantId}
+               AND pay_channel = #{channel}
+               AND (status IN ('PENDING_REVIEW', 'APPROVED', 'PAYING')
+                    OR (status = 'FAILED'
+                        AND (channel_rejected IS DISTINCT FROM TRUE)))
+            """)
+    Long sumInTransitByMerchantAndChannel(@Param("merchantId") String merchantId,
+                                          @Param("channel") String channel);
+
+    /**
+     * ⑤ 在途守卫：引用该收款账户且处于在途口径的提现单数。
+     *
+     * <p>口径（复审①修复：FAILED 待重试纳入在途，只排除渠道明确拒绝）：
+     * <ul>
+     *   <li>PENDING_REVIEW / APPROVED / PAYING 全计（冻结中或待打款）；</li>
+     *   <li>FAILED 一律计入，**只排除 channel_rejected = true**（渠道明确拒绝、
+     *       不会再打款）——无论备付自动重试还是人工重试，重试都会复用同一
+     *       payoutAccountId 重新打款，改账号/停用会改变重试打款目标或让重试失败，
+     *       必须与守卫同拦。不按 last_payout_block_reason 过滤：该标记只在自动
+     *       备付重试时写入，人工重试路径没有它，按它过滤会把人工重试的 FAILED
+     *       漏出守卫。</li>
+     * </ul>
+     * 与 {@link #sumInTransitByMerchantAndChannel} 为同一状态集合，两处必须同改。
+     * 谓词真值表由 {@code MerchantWithdrawInTransitPredicateTest} 钉住。
+     */
+    default long countInFlightByPayoutAccountId(long accountId) {
+        return selectCount(Wrappers.<MerchantWithdrawRequest>lambdaQuery()
+                .eq(MerchantWithdrawRequest::getPayoutAccountId, accountId)
+                .and(w -> w.in(MerchantWithdrawRequest::getStatus, "PENDING_REVIEW", "APPROVED", "PAYING")
+                        .or(w2 -> w2.eq(MerchantWithdrawRequest::getStatus, "FAILED")
+                                .ne(MerchantWithdrawRequest::getChannelRejected, true))));
+    }
+
+    /**
+     * 在途谓词真值源（复审①）：供 SQL/lambdaQuery 同口径引用与单测真值表钉住。
+     * FAILED 只排除 channel_rejected=true（渠道明确拒绝、不再打款）；人工重试的
+     * FAILED（无 last_payout_block_reason 登记）也算在途，改账号/停用同样拦截。
+     */
+    static boolean countsAsInTransit(String status, Boolean channelRejected) {
+        if ("PENDING_REVIEW".equals(status) || "APPROVED".equals(status) || "PAYING".equals(status)) {
+            return true;
+        }
+        return "FAILED".equals(status) && !Boolean.TRUE.equals(channelRejected);
     }
 
     /**

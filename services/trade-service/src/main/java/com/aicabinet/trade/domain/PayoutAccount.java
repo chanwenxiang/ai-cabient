@@ -67,7 +67,7 @@ public class PayoutAccount {
     /**
      * 版本号：<b>预留，当前未参与并发校验</b>。V307 的列注释写「防止并发改账户」是目标态——
      * 本仓既没有 {@code @Version}，也没注册乐观锁拦截器，写入路径（{@code insert}、
-     * {@link com.aicabinet.trade.mapper.PayoutAccountMapper#switchDefault}、
+     * {@link com.aicabinet.trade.service.PayoutAccountService#setDefault}、
      * {@code PayoutAccountService#disable} 的 {@code updateById}）都<b>不</b>递增它。
      *
      * <p>要接成真锁，必须所有写路径一起改（含 {@code switchDefault} 的 SQL 里
@@ -80,6 +80,8 @@ public class PayoutAccount {
     private Long reviewedBy;
     private Instant createdAt;
     private Instant updatedAt;
+    /** 商户端新增收款账户幂等键（V685）；运营/线长创建为空 */
+    private String clientRequestNo;
 
     public boolean isActive() {
         return PayoutAccountStatus.ACTIVE.equals(status);

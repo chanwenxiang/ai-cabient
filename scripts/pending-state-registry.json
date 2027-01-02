@@ -1759,6 +1759,37 @@
       ]
     },
     {
+      "entity": "MerchantOrderCorrection",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/MerchantOrderCorrection.java",
+      "terminal": [
+        "SUCCEEDED",
+        "FAILED"
+      ],
+      "advancers": [
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantOrderCorrectionService.java",
+          "anchor": "markSuccess",
+          "from": [
+            "PENDING"
+          ],
+          "to": "SUCCEEDED",
+          "threshold": "同步请求内即时推进（无定时器等待：业务调用或支付流水对账确认成功即 CAS 推进）",
+          "alert": ""
+        },
+        {
+          "class": "services/trade-service/src/main/java/com/aicabinet/trade/service/MerchantOrderCorrectionService.java",
+          "anchor": "markFailure",
+          "from": [
+            "PENDING"
+          ],
+          "to": "FAILED",
+          "threshold": "同步请求内业务拒绝/渠道异常或催缴未送达即时 CAS 落 FAILED；同 clientRequestNo 重试经 reopenIfFailed 重开 PENDING",
+          "alert": ""
+        }
+      ],
+      "gaps": []
+    },
+    {
       "entity": "ProductLibraryItem",
       "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/ProductLibraryItem.java",
       "terminal": [],

@@ -477,6 +477,11 @@
       "why": "业务/配置实体"
     },
     {
+      "table": "merchant_order_correction",
+      "policy": "RETAIN",
+      "why": "订单纠错审计台账（额外退款/关单/拉黑/催缴的幂等凭据与追溯，资金纠错凭证永不清理）"
+    },
+    {
       "table": "merchant_payment_onboarding",
       "policy": "RETAIN",
       "why": "业务/配置实体"

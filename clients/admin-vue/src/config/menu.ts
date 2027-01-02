@@ -51,6 +51,13 @@ const BASE_NAV: NavItem[] = [
     keywords: ['交易履约', 'order']
   },
   {
+    path: '/order-corrections',
+    title: '订单纠错',
+    group: '交易与客服',
+    perm: 'ops:order-correction:list',
+    keywords: ['额外退款', '纠错明细', '关单', '黑名单', '催缴', '异常订单']
+  },
+  {
     path: '/sessions',
     title: '开门记录',
     group: '交易与客服',

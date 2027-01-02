@@ -17,6 +17,19 @@ public interface PaymentOperationMapper extends BaseTradeMapper<PaymentOperation
     return Optional.ofNullable(selectOne(Wrappers.<PaymentOperation>lambdaQuery().eq(PaymentOperation::getIdempotencyKey, idempotencyKey)));
     }
 
+    /**
+     * 幂等键前缀查询（复审③④）：订单纠错额外退款「同 clientRequestNo 续退剩余」时，
+     * 渠道退款键按剩余金额派生为 {@code baseKey + ":RM" + remaining}，对账需把本 intent
+     * 全部派生键流水合计——固定键集（基键+腿键）枚举不了 RM 派生键，用前缀查询兜全。
+     */
+    default java.util.List<PaymentOperation> findByIdempotencyKeyStartingWith(String prefix) {
+        if (prefix == null || prefix.isEmpty()) {
+            return java.util.List.of();
+        }
+        return selectList(Wrappers.<PaymentOperation>lambdaQuery()
+                .likeRight(PaymentOperation::getIdempotencyKey, prefix));
+    }
+
     default Optional<PaymentOperation> findByIdempotencyKeyForUpdate(String idempotencyKey) {
         return Optional.ofNullable(selectOne(Wrappers.<PaymentOperation>lambdaQuery()
                 .eq(PaymentOperation::getIdempotencyKey, idempotencyKey)

@@ -95,6 +95,21 @@ export const AdminEndpoints = {
   orderRemind: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/remind`,
   orderCollect: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/collect`,
   orderCancel: (orderId: string) => `${ops}/orders/${encodeURIComponent(orderId)}/cancel`,
+  /** ④ 订单纠错面（V685）：列表/明细与四类纠错动作；额外退款独立权限 ops:order-correction:refund */
+  orderCorrections: (query?: URLSearchParams | string) => {
+    if (!query) return `${ops}/order-corrections`;
+    return typeof query === 'string'
+      ? `${ops}/order-corrections?${query}`
+      : `${ops}/order-corrections?${query.toString()}`;
+  },
+  orderCorrectionExtraRefund: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/extra-refund`,
+  orderCorrectionClose: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/close`,
+  orderCorrectionRemind: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/remind`,
+  orderCorrectionBlacklist: (orderId: string) =>
+    `${ops}/order-corrections/${encodeURIComponent(orderId)}/blacklist`,
   /** 批量退款（V611）：按柜 + 时段预览/建批/执行/查批，权限 ops:order:refund */
   batchRefundPreview: `${ops}/batch-refunds/preview`,
   batchRefunds: `${ops}/batch-refunds`,

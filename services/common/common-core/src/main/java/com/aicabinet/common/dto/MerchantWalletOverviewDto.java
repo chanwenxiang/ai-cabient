@@ -13,8 +13,26 @@ public record MerchantWalletOverviewDto(
         Long pendingSettleCents,
         List<MerchantWalletLedgerDto> recentLedgers,
         List<MerchantWithdrawRequestDto> recentWithdraws,
-        List<PayoutAccountOptionDto> payoutAccounts
+        List<PayoutAccountOptionDto> payoutAccounts,
+        /** ⑤：按提现渠道拆分的可提现池/在途金额（可提现为共享池，在途按渠道） */
+        List<PayoutChannelBalanceDto> channelBalances
 ) {
+    public MerchantWalletOverviewDto(
+            boolean bound,
+            String merchantId,
+            String merchantName,
+            Long balanceCents,
+            Long frozenCents,
+            Long availableCents,
+            Long pendingSettleCents,
+            List<MerchantWalletLedgerDto> recentLedgers,
+            List<MerchantWithdrawRequestDto> recentWithdraws,
+            List<PayoutAccountOptionDto> payoutAccounts
+    ) {
+        this(bound, merchantId, merchantName, balanceCents, frozenCents, availableCents,
+                pendingSettleCents, recentLedgers, recentWithdraws, payoutAccounts, List.of());
+    }
+
     public MerchantWalletOverviewDto(
             boolean bound,
             String merchantId,
@@ -27,6 +45,6 @@ public record MerchantWalletOverviewDto(
             List<MerchantWithdrawRequestDto> recentWithdraws
     ) {
         this(bound, merchantId, merchantName, balanceCents, frozenCents, availableCents,
-                pendingSettleCents, recentLedgers, recentWithdraws, List.of());
+                pendingSettleCents, recentLedgers, recentWithdraws, List.of(), List.of());
     }
 }

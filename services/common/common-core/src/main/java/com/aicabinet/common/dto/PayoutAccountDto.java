@@ -2,7 +2,6 @@ package com.aicabinet.common.dto;
 
 import java.time.Instant;
 
-/** 收款账户（只含掩码，绝不含明文账号/密文——CB-066 三铁律之一）。 */
 public record PayoutAccountDto(
         Long accountId,
         String accountType,
@@ -15,5 +14,14 @@ public record PayoutAccountDto(
         String taxNo,
         Boolean isDefault,
         String status,
-        Instant createdAt
-) {}
+        Instant createdAt,
+        /** 乐观锁版本号（编辑账户时回传 expectedVersion） */
+        Integer version
+) {
+    public PayoutAccountDto(Long accountId, String accountType, String channel, String accountName,
+                            String accountNoMask, String bankName, String bankBranch, String taxNo,
+                            Boolean isDefault, String status, Instant createdAt) {
+        this(accountId, accountType, channel, accountName, accountNoMask, bankName, bankBranch,
+                taxNo, isDefault, status, createdAt, null);
+    }
+}

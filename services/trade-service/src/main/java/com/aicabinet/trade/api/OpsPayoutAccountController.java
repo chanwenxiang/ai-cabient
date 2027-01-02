@@ -157,7 +157,8 @@ public class OpsPayoutAccountController {
                 a.getTaxNo(),
                 a.getIsDefault(),
                 a.getStatus(),
-                a.getCreatedAt()
+                a.getCreatedAt(),
+                a.getVersion()
         );
     }
 }
