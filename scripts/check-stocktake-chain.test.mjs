@@ -9,12 +9,15 @@
  *   ② --selftest 输出覆盖本批新增的三条柜机详情判据（防只删新用例假通过）；
  *   ③ 主门禁在真实仓面通过（fail-closed 锚点齐全）。
  *
+ * 子进程必须走 lib/async-spawn 的 runAsync（同步 spawnSync 在 WorkBuddy 下 EBUSY，
+ * check:gate-runtime-hygiene 判红）。
+ *
  *   node scripts/check-stocktake-chain.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runAsync } from './lib/async-spawn.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(ROOT, 'scripts', 'check-stocktake-chain.mjs');
@@ -27,15 +30,13 @@ function check(name, fn) {
   console.log(`  ✓ ${name}`);
 }
 
-function run(args) {
-  return spawnSync(process.execPath, [GATE, ...args], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    shell: false
-  });
+async function run(args) {
+  const r = await runAsync(process.execPath, [GATE, ...args], { cwd: ROOT });
+  assert.equal(r.spawnError, null, `子进程起不来：${r.spawnError}`);
+  return r;
 }
 
-const selftest = run(['--selftest']);
+const selftest = await run(['--selftest']);
 
 check('--selftest 全用例通过且含负向', () => {
   assert.equal(selftest.status, 0, selftest.stderr || selftest.stdout);
@@ -49,10 +50,14 @@ check('--selftest 覆盖本批新增三条柜机详情判据（防删用例假�
   assert.ok(out.includes('openStocktakeDoor'), '缺「详情页直调开门判红」负向用例');
 });
 
+const live = await run([]);
+
 check('主门禁在真实仓面绿（锚点齐全）', () => {
-  const r = run([]);
-  assert.equal(r.status, 0, r.stderr || r.stdout);
-  assert.ok(r.stdout.includes('OK') || r.stderr.includes('OK'));
+  assert.equal(live.status, 0, live.stderr || live.stdout);
+  assert.ok(
+    `${live.stdout}${live.stderr}`.includes('OK'),
+    `主门禁输出缺 OK：${live.stdout}${live.stderr}`
+  );
 });
 
 console.log(`${TAG} OK：${checks} 项断言全过`);
