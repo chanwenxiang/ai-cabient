@@ -76,6 +76,8 @@ public class UnpaidDunningService {
     /** 催付公众号模板消息（2026-12-07）：用专用模板而非"消费成功通知"。 */
     private final WeChatOfficialAccountClient officialClient;
     private final WeChatOfficialAccountProperties officialProperties;
+    /** A3（2027-01-02 复审）：催缴金额走未收单一口径（有效实收单源），不得按应付全额算。 */
+    private final OrderPaymentLedgerService ledgerService;
 
     public UnpaidDunningService(UnpaidDunningRecordMapper dunningRepository,
                                 UserInfoMapper userInfoRepository,
@@ -83,7 +85,8 @@ public class UnpaidDunningService {
                                 SystemConfigService systemConfigService,
                                 NotifyChannelSwitchService notifyChannelSwitch,
                                 WeChatOfficialAccountClient officialClient,
-                                WeChatOfficialAccountProperties officialProperties) {
+                                WeChatOfficialAccountProperties officialProperties,
+                                OrderPaymentLedgerService ledgerService) {
         this.dunningRepository = dunningRepository;
         this.userInfoRepository = userInfoRepository;
         this.notificationService = notificationService;
@@ -91,6 +94,7 @@ public class UnpaidDunningService {
         this.notifyChannelSwitch = notifyChannelSwitch;
         this.officialClient = officialClient;
         this.officialProperties = officialProperties;
+        this.ledgerService = ledgerService;
     }
 
     /**
@@ -223,6 +227,12 @@ public class UnpaidDunningService {
         if (order == null || order.getUserId() == null) {
             return new DunningResult(false, "NONE", "订单无用户，无法催缴");
         }
+        // A3（2027-01-02 复审）：金额走未收单一口径（有效实收单源）；未付为 0 不发催缴
+        // （旧实现按应付全额催：已付足的 PENDING 单被短信误催、部分已付金额报高）。
+        int unpaidCents = ledgerService.unpaidCents(order);
+        if (unpaidCents <= 0) {
+            return new DunningResult(false, "NONE", "订单已付足（未收 0 分），无需催缴");
+        }
         Long userId = order.getUserId();
         UserInfo user = userInfoRepository.findById(userId).orElse(null);
         if (user == null || user.getPhoneNumber() == null || user.getPhoneNumber().isBlank()) {
@@ -241,7 +251,8 @@ public class UnpaidDunningService {
             return new DunningResult(false, "NONE",
                     "催缴短信通道未开启（NOTIFY_SMS_ENABLED=false），本轮不发短信，下轮重试");
         }
-        String amount = BigDecimal.valueOf(order.getTotalAmountCents(), 2).stripTrailingZeros().toPlainString();
+        // A3：金额走未收口径（unpaidCents），不是应付全额
+        String amount = BigDecimal.valueOf(unpaidCents, 2).stripTrailingZeros().toPlainString();
         try {
             notificationService.notifyConsumer(
                     userId,
@@ -296,6 +307,10 @@ public class UnpaidDunningService {
      * @return 未绑定公众号/未配模板/发送失败 均返回 {@code notified=false}，由调用方决定是否回退订阅消息
      */
     public DunningResult remindByOfficial(CabinetOrder order, String goodsName, long unpaidCents) {
+        // A3（2027-01-02 复审）：未付为 0（已付足）不发催缴
+        if (unpaidCents <= 0) {
+            return new DunningResult(false, "NONE", "订单已付足（未收 0 分），无需催缴");
+        }
         String templateId = systemConfigService.getValue(OFFICIAL_UNPAID_TEMPLATE_KEY, "");
         if (templateId == null || templateId.isBlank()) {
             return new DunningResult(false, "NONE", "未配置公众号催付模板（wechat.official.unpaid_template）");

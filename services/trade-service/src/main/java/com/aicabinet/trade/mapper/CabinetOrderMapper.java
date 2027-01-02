@@ -92,11 +92,15 @@ public interface CabinetOrderMapper extends BaseTradeMapper<CabinetOrder> {
         """)
     int clearOrderCouponColumns(@Param("orderId") String orderId, @Param("updatedAt") Instant updatedAt);
 
-    /** B1-B：订单是否存在未收口的渠道扣款痕迹（forceCancel 409 判据）。 */
+    /**
+     * B1-B：订单是否存在未收口的渠道扣款痕迹（forceCancel 409 判据）。
+     * A2 残留2（2027-01-02 复审）：差额轮痕迹键带轮次因子 {@code <pendingKey>:F<已退>}，按前缀一并命中。
+     */
     @Select("""
         SELECT EXISTS(
             SELECT 1 FROM payment_operation
-             WHERE idempotency_key = #{pendingKey}
+             WHERE (idempotency_key = #{pendingKey}
+                    OR idempotency_key LIKE #{pendingKey} || ':%')
                AND status = 'CHARGE_PENDING')
         """)
     boolean existsChargePending(@Param("pendingKey") String pendingKey);

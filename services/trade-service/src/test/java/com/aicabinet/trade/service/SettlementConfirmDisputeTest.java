@@ -93,6 +93,16 @@ class SettlementConfirmDisputeTest {
             return Optional.of(s);
         });
         lenient().when(revenueSplitService.findStatusByOrderId(anyString())).thenReturn(Optional.empty());
+        // A1 残留1（2027-01-02 复审）：prepare 按有效实收定 delta、finalize(DISPUTED→PAID) 按独立净实收
+        // 判足额证据。本类夹具里原单已付足原价 ⇒ effective == 当前 total（prepare 调用发生在改单前）。
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            return o == null ? 0 : o.getTotalAmountCents();
+        });
+        lenient().when(orderPaymentService.independentNetReceivedCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            return o == null ? 0 : o.getTotalAmountCents();
+        });
     }
 
     @Test
@@ -522,5 +532,140 @@ class SettlementConfirmDisputeTest {
         verify(orderPaymentService, org.mockito.Mockito.never()).applyPaymentDelta(any(), anyInt());
         verify(orderRepository, org.mockito.Mockito.never()).save(any());
         verify(revenueSplitService, org.mockito.Mockito.never()).adjustSplitAfterOrderChange(any(), anyInt());
+    }
+    // ── A1 残留1（2027-01-02 复审）：争议差额扣款也要看的 guard / 有效实收 delta / DISPUTED 收口证据 ──
+
+    /** 部分已付（有效实收 150）改单加价：delta = 新应付 − 有效实收 = 800 − 150 = 650（不再按原价差 400）。 */
+    @Test
+    void confirmDisputedItems_partiallyPaid_deltaBasedOnEffectivePaid() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-PART");
+        session.setUserId(10001L);
+        session.setDeviceId("CAB-1");
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-PART");
+        order.setSessionId("S-PART");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PAID");
+        order.setTotalAmountCents(400);
+        order.setInventoryDeducted(true);
+        order.setLines(new ArrayList<>(List.of(line("SKU-A", "A", 1, 400))));
+
+        when(orderRepository.findBySessionId("S-PART")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-PART")).thenReturn(Optional.of(order));
+        SkuCatalog skuA = sku("SKU-A");
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(skuA));
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", skuA))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
+        when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
+        when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
+        when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(true);
+        when(inventoryService.adjustForOrder(anyString(), anyList(), anyList(), anyMap(), any())).thenReturn(Map.of());
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(orderLineRepository).deleteByOrderId(anyString());
+        when(orderLineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(orderPaymentService).applyPaymentDelta(any(), anyInt());
+        // 只实收 150（部分已付）——旧口径 delta = 800 − 400 = 400（少收 250）
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenReturn(150);
+
+        var result = settlementService.confirmDisputedItems(
+                session,
+                List.of(new RecognizedItem("SKU-A", 2, 1f)));
+
+        assertEquals(400, result.originalAmountCents());
+        assertEquals(800, result.finalAmountCents());
+        assertEquals(650, result.adjustmentCents(), "delta = 新应付 800 − 有效实收 150");
+        verify(orderPaymentService).applyPaymentDelta(order, 650);
+    }
+
+    /** 未物化基数单改单加价：扣款前 guard 用**新应付**拦截（fail 即不调 applyPaymentDelta/不动库存）。 */
+    @Test
+    void confirmDisputedItems_unmaterializedBase_blockedBeforeCharge() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-UNMAT");
+        session.setUserId(10001L);
+        session.setDeviceId("CAB-1");
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-UNMAT");
+        order.setSessionId("S-UNMAT");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("DISPUTED");
+        order.setTotalAmountCents(400);
+        order.setPaidAmountCents(400);
+        order.setInventoryDeducted(true);
+        order.setLines(new ArrayList<>(List.of(line("SKU-A", "A", 1, 400))));
+
+        when(orderRepository.findBySessionId("S-UNMAT")).thenReturn(Optional.of(order));
+        SkuCatalog skuA = sku("SKU-A");
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(skuA));
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", skuA))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
+        when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
+        when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT, "未物化基数拦截"))
+                .when(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order, 800);
+
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settlementService.confirmDisputedItems(session,
+                        List.of(new RecognizedItem("SKU-A", 2, 1f))));
+
+        verify(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order, 800);
+        verify(orderPaymentService, org.mockito.Mockito.never()).applyPaymentDelta(any(), anyInt());
+        verify(inventoryService, org.mockito.Mockito.never())
+                .adjustForOrder(anyString(), anyList(), anyList(), anyMap(), any());
+    }
+
+    /** DISPUTED→PAID 证据不足（独立来源净实收 400 < 新应付 800）：不置 PAID、不分账。 */
+    @Test
+    void finalizeConfirmDispute_disputedUnderpaidEvidence_blocked() {
+        ShoppingSession session = new ShoppingSession();
+        session.setSessionId("S-EVID");
+        session.setUserId(10001L);
+        session.setDeviceId("CAB-1");
+
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-EVID");
+        order.setSessionId("S-EVID");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("DISPUTED");
+        order.setTotalAmountCents(400);
+        order.setInventoryDeducted(true);
+        order.setLines(new ArrayList<>(List.of(line("SKU-A", "A", 1, 400))));
+
+        when(orderRepository.findBySessionId("S-EVID")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-EVID")).thenReturn(Optional.of(order));
+        SkuCatalog skuA = sku("SKU-A");
+        when(skuCatalogRepository.findById("SKU-A")).thenReturn(Optional.of(skuA));
+        when(skuPricingService.resolveUnitPriceQuote("CAB-1", skuA))
+                .thenReturn(new MerchantSkuPricingService.PriceQuote(400, false, 0));
+        when(memberService.applyMemberPriceDiscount(10001L, 400)).thenReturn(400);
+        when(slotRepository.findByIdDeviceId("CAB-1")).thenReturn(List.of());
+        when(userValidationService.canChargeViaPasswordFree(10001L, null)).thenReturn(true);
+        doNothing().when(orderPaymentService).applyPaymentDelta(any(), anyInt());
+        // 独立来源净实收只有 400（少收 400）
+        lenient().when(orderPaymentService.independentNetReceivedCents(any())).thenReturn(400);
+
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> settlementService.confirmDisputedItems(session,
+                        List.of(new RecognizedItem("SKU-A", 2, 1f))));
+
+        assertEquals("DISPUTED", order.getStatus(), "证据不足不得把 DISPUTED 置 PAID");
+        verify(revenueSplitService, org.mockito.Mockito.never())
+                .adjustSplitAfterOrderChange(any(), anyInt(), anyString());
+        verify(inventoryService, org.mockito.Mockito.never())
+                .adjustForOrder(anyString(), anyList(), anyList(), anyMap(), any());
+    }
+
+    private static SkuCatalog sku(String id) {
+        SkuCatalog s = new SkuCatalog();
+        s.setSkuId(id);
+        s.setSkuName(id);
+        return s;
     }
 }

@@ -157,8 +157,14 @@ public class UnpaidOrderService {
         String message;
         // 2026-12-07 用户拍板：优先走**公众号专用模板**（字段 thing6 商品/character_string1 订单号/
         // amount2 金额/time4 时间），发不出去（未关注/未配模板）才回退小程序订阅消息。
-        long unpaidForNotify = Math.max(0,
-                order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId()));
+        // P1-2（2026-12-31）：催缴金额走有效实收单源（历史已付/部分已付单不再按全额误催）
+        // A3（2027-01-02 复审）：统一走 OrderPaymentService.unpaidCents 单一口径（与自动短信/电话档一致）
+        long unpaidForNotify = orderPaymentService.unpaidCents(order);
+        if (unpaidForNotify <= 0) {
+            // 未付为 0（已付足）：不发催缴（旧实现按应付全额催，已付足的 PENDING 单被误催）
+            return new UnpaidOrderActionResultDto(orderId, order.getStatus(),
+                    "订单已付足（未收 0 分），无需催缴", false, false);
+        }
         CabinetOrderLine firstGoods = orderLineRepository.findByOrderId(orderId)
                 .stream().findFirst().orElse(null);
         UnpaidDunningService.DunningResult official =
@@ -186,8 +192,7 @@ public class UnpaidOrderService {
                 message = "消费者订阅模板未配置（WECHAT_CONSUMER_SUBSCRIBE_TEMPLATE），微信催付已跳过，改用短信兜底";
                 log.warn("jiangyi/unpaid remind skipped wechat: consumer template missing orderId={}", orderId);
             } else {
-                long unpaidCents = Math.max(0,
-                        order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId()));
+                long unpaidCents = orderPaymentService.unpaidCents(order);
                 Map<String, String> data;
                 if (templateId.equals(unpaidTemplateId)) {
                     // 专用模板字段：thing1 商品名称 / character_string2 订单号 / amount3 金额 / time4 时间
@@ -206,7 +211,8 @@ public class UnpaidOrderService {
                     data.put("time4", CALL_TIME_FMT.format(order.getCreatedAt() == null
                             ? Instant.now() : order.getCreatedAt()));
                 } else {
-                    String amount = String.format("¥%.2f", order.getTotalAmountCents() / 100.0);
+                    // A3（2027-01-02 复审）：回退模板金额同样走未收单一口径（不得按应付全额报高）
+                    String amount = String.format("¥%.2f", unpaidForNotify / 100.0);
                     data = Map.of(
                             "thing8", "待支付订单提醒",
                             "thing2", amount + " " + TIME_FMT.format(Instant.now()));
@@ -237,8 +243,18 @@ public class UnpaidOrderService {
             // HIGH 拦截，但手动关单漏了这道守卫——带预授权冲抵实收的 PENDING 单被关掉会「货回库
             // 但钱已扣」，用户白付且不退款。此处与自动关单同源：净实收>0 或在途渠道扣款未回执
             // 一律禁止关单，转运营走退款处置（预授权冲抵钱已到账，不能当普通欠款单关掉）。
-            if (orderPaymentService.netCompletedCents(orderId) > 0
+            // P1-2（2026-12-31）：守卫走有效实收单源——历史无流水已付单（只有冻结实收）关单同样要拦。
+            if (orderPaymentService.effectivePaidNetCents(order) > 0
                     || orderPaymentService.hasChargePending(orderId)) {
+                // P1-1（复审）：旧代码先 report 再 throw，HIGH 卡随主事务回滚丢失。
+                opsExceptionService.reportHighIndependent("UNPAID_CANCEL_NET_BLOCKED",
+                        new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                null, null, order.getOrderId(), order.getUserId()),
+                        null,
+                        "待支付单存在净入账，禁止直接关单",
+                        "订单 " + order.getOrderId() + " 有效实收 "
+                                + orderPaymentService.effectivePaidNetCents(order)
+                                + " 分 > 0 或在途扣款未回执，手动关单已拦截；请人工核对后退款处置");
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "该单已有扣款/在途扣款记录，禁止直接关单，请走退款处置");
             }
@@ -411,7 +427,7 @@ public class UnpaidOrderService {
             if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
                 continue;
             }
-            long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
+            long unpaidCents = orderPaymentService.unpaidCents(order);
             // 2026-12-07 用户拍板：不设金额门槛——只要有欠款就出待办，打不打电话由客服判断。
             // 仍保留 unpaidCents > 0 的前置：0 元单没有可催的钱，不该占用客服队列。
             if (unpaidCents <= 0 || unpaidCents < callMinCents) {
@@ -439,6 +455,10 @@ public class UnpaidOrderService {
         int smsFailures = 0;
         for (CabinetOrder order : scanUnmarkedBand(smsDeadline, since, "短信催缴", true)) {
             if (!payScoreOrderMapper.findByOrderId(order.getOrderId()).isEmpty()) {
+                continue;
+            }
+            // A3（2027-01-02 复审）：未付为 0（已付足）不发催缴，避免已付足的 PENDING 单被短信误催
+            if (orderPaymentService.unpaidCents(order) <= 0) {
                 continue;
             }
             try {
@@ -706,15 +726,18 @@ public class UnpaidOrderService {
         // R21-3a：这道守卫此前只在锁外做一次快照检查，锁内未复查——抢到锁的窗口里可能已发生
         // 扣款（预授权冲抵/在途渠道回执），锁外查 0、锁内已 >0，仍会误关单。现在下移进锁内，
         // 在 findByIdForUpdate 拿到行后、restoreInventory 之前复查净实收与在途扣款。
-        if (orderPaymentService.netCompletedCents(order.getOrderId()) > 0) {
-            opsExceptionService.report(
+        // P1-2（2026-12-31）：有效实收单源（流水净额 与 冻结实收−已退 取 max），
+        // 历史无流水已付单不再因为「流水净额=0」被当欠款单误关。
+        int effectivePaidCents = orderPaymentService.effectivePaidNetCents(order);
+        if (effectivePaidCents > 0) {
+            opsExceptionService.reportHighIndependent(
                     "UNPAID_CANCEL_NET_BLOCKED",
-                    "HIGH",
                     new OpsExceptionService.ExceptionReport.ExceptionRefs(
                             null, null, order.getOrderId(), order.getUserId()),
+                    null,
                     "待支付单存在净入账，禁止自动取消",
                     "订单 " + order.getOrderId() + " 净额 "
-                            + orderPaymentService.netCompletedCents(order.getOrderId())
+                            + effectivePaidCents
                             + " 分 > 0（预授权冲抵保留），自动取消会造成已扣款+已回库；请人工核对后退款处置");
             return false;
         }
@@ -724,7 +747,7 @@ public class UnpaidOrderService {
         // 判据：订单有商品行（识别到取货）且未收金额 > 0 ⇒ 欠款单，保持 PENDING 以保留补缴入口，
         // 同时「有未付订单 ⇒ 禁开门」这条限制自然一直生效（不需要额外拉黑）。
         // 0 元零结单（无商品行）没有钱可收，仍按原逻辑关单。
-        long unpaidCents = order.getTotalAmountCents() - orderPaymentService.netCompletedCents(order.getOrderId());
+        long unpaidCents = orderPaymentService.unpaidCents(order);
         boolean hasGoods = !orderLineRepository.findByOrderId(order.getOrderId()).isEmpty();
         if (hasGoods && unpaidCents > 0) {
             opsExceptionService.report(
@@ -744,13 +767,13 @@ public class UnpaidOrderService {
                 return null;
             }
             // 锁内复查：快照检查（锁外）之后、抢到锁之前的窗口里可能已发生扣款或在途回执。
-            if (orderPaymentService.netCompletedCents(order.getOrderId()) > 0
+            if (orderPaymentService.effectivePaidNetCents(locked) > 0
                     || orderPaymentService.hasChargePending(order.getOrderId())) {
-                opsExceptionService.report(
+                opsExceptionService.reportHighIndependent(
                         "UNPAID_CANCEL_NET_BLOCKED",
-                        "HIGH",
                         new OpsExceptionService.ExceptionReport.ExceptionRefs(
                                 null, null, order.getOrderId(), order.getUserId()),
+                        null,
                         "待支付单存在净入账或在途扣款，禁止自动取消",
                         "订单 " + order.getOrderId() + " 锁内复查发现扣款记录，自动取消已拦截；请人工核对后退款处置");
                 return null;
@@ -791,11 +814,16 @@ public class UnpaidOrderService {
     /** B1-B 段1：短事务内校验 + 选券落单 + 定腿；不发起渠道 HTTP。 */
     private PreparedCollect prepareOrder(CabinetOrder order, String requestedChannel) {
         hydrate(order);
-        int alreadyPaidCents = orderPaymentService.netCompletedCents(order.getOrderId());
+        // P1-2（2026-12-31）：有效实收单源（max(流水净额, 冻结实收−已退)）——历史已付单
+        // （无 payment_operation、只有 paid_amount_cents）已付足直接收口，绝不再发起扣款。
+        int alreadyPaidCents = orderPaymentService.effectivePaidNetCents(order);
         if (alreadyPaidCents >= order.getTotalAmountCents()) {
             closeNetCovered(order, alreadyPaidCents);
             return new PreparedCollect(order, null, true);
         }
+        // A1（2027-01-02 复审）：混合未物化基数单在**扣款前**拦截（一分未扣 + HIGH 卡转人工）——
+        // 旧实现放行扣款、finalize 再 409，用户付满仍被催、幂等键短路永远收不了口。
+        orderPaymentService.guardUnmaterializedBaseBeforeCharge(order);
         OrderPaymentService.ChargePlan plan = orderPaymentService.resolveChargePlan(order, requestedChannel);
         if (plan == null || plan.leg() != OrderPaymentService.ChargeLeg.COMPLETED) {
             // 创建 PENDING 时未占券；补扣时再选最优券后扣款并核销
@@ -856,7 +884,8 @@ public class UnpaidOrderService {
             // chargeOrder 会回落同步扣款（余额/渠道）并真实落账——此时钱已到账却留
             // PENDING 会让欠款闸误拦、催缴误发。只认实收证据：净实收覆盖应付才收口；
             // 证据不足（真 ASYNC 等回调）保持 PENDING 返回，绝不 finalize 置 PAID。
-            int netCents = orderPaymentService.netCompletedCents(order.getOrderId());
+            // P1-2/P1-4（2026-12-31）：复检同样走有效实收单源（冻结实收也是钱）。
+            int netCents = orderPaymentService.effectivePaidNetCents(order);
             if (order.getTotalAmountCents() > 0 && netCents < order.getTotalAmountCents()) {
                 log.info("collect async payscore leg kept PENDING order={} net={} total={}",
                         order.getOrderId(), netCents, order.getTotalAmountCents());
@@ -933,24 +962,30 @@ public class UnpaidOrderService {
                     "订单状态 " + order.getStatus() + " 不可收口为已支付");
         }
         if (order.getTotalAmountCents() > 0) {
-            int netCents = orderPaymentService.netCompletedCents(orderId);
+            // P1-2（2026-12-31 复审）：足额证据**只认独立来源**——已完成扣款流水毛额 + 显式历史基数
+            // 标记行（HISTORICAL_BASE），或支付分单 DONE 实收；不拿「本事务刚写进 paid_amount_cents
+            // 的数」自证。旧写法先 freezePaidAmount(order) 再读 effectivePaidNetCents：同一计算结果
+            // 自己证明自己足额，少收（或来源不明的冻结基数）也能被置成 PAID。
+            // A2 残留3（2027-01-02 复审）：同 session 换 orderId 重试时旧单流水也算实收证据
+            //（sessionIndependent* = 本单 + 同 session 旧单；常规单等价于 independent*）。
+            int grossReceived = orderPaymentService.sessionIndependentGrossReceivedCents(order);
+            int netReceived = orderPaymentService.sessionIndependentNetReceivedCents(order);
             // 已 PAID 重入（对账补痕迹）用毛额证据：部分退款后净额 < 应付不否定到账事实，
             // 否则对账每轮抛错、痕迹永不收口；PENDING 首次置 PAID 必须净额覆盖。
-            boolean grossEvidence = netCents < order.getTotalAmountCents()
-                    && "PAID".equals(order.getStatus())
-                    && orderPaymentService.chargedCompletedCents(orderId)
-                    >= order.getTotalAmountCents();
-            if (netCents < order.getTotalAmountCents() && !grossEvidence
+            boolean grossEvidence = "PAID".equals(order.getStatus())
+                    && grossReceived >= order.getTotalAmountCents();
+            if (netReceived < order.getTotalAmountCents() && !grossEvidence
                     && !hasPayScoreDoneEvidence(order)) {
-                log.warn("finalizeCollected refused without paid evidence order={} net={} total={}",
-                        orderId, netCents, order.getTotalAmountCents());
+                reportFinalizeInsufficient(order, netReceived, grossReceived);
+                log.warn("finalizeCollected refused without independent paid evidence order={} net={} gross={} total={}",
+                        orderId, netReceived, grossReceived, order.getTotalAmountCents());
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "实收证据不足（净实收 " + netCents + " 分 < 应付 "
+                        "实收证据不足（独立来源净实收 " + netReceived + " 分 < 应付 "
                                 + order.getTotalAmountCents() + " 分），订单保持待支付");
             }
         }
         order.setStatus("PAID");
-        // F-9（CB-057）：补扣成功 ⇒ 冻结实收毛额（含此前的开门冲抵行）
+        // F-9（CB-057）：补扣成功 ⇒ 冻结实收毛额（只由显式来源推进：流水毛额 + 显式历史基数）。
         orderPaymentService.freezePaidAmount(order);
         orderRepository.save(order);
         // R2-D1：save=updateById 跳过 null ⇒ 清券列必须走显式 UPDATE
@@ -974,6 +1009,31 @@ public class UnpaidOrderService {
         // 最后才终结痕迹：前面任一步失败 ⇒ 痕迹保留，reconciler 可重试
         orderPaymentService.finalizeChargePending(orderId, order.getPayTradeNo());
         return order;
+    }
+
+    /**
+     * P1-2：收口证据不足（少收 / 来源不明的冻结基数）——保持 PENDING 之外必须留痕可追踪：
+     * HIGH 卡走独立事务（REQUIRES_NEW），不会随本事务回滚丢失。
+     */
+    private void reportFinalizeInsufficient(CabinetOrder order, int netReceived, int grossReceived) {
+        int unmaterialized = orderPaymentService.unmaterializedBaseCents(order);
+        String type = unmaterialized > 0 ? "FINALIZE_PAID_BASE_UNVERIFIED" : "FINALIZE_UNDERPAID";
+        String title = unmaterialized > 0
+                ? "收口证据不足：冻结实收含未物化基数，需人工核验"
+                : "收口证据不足：独立来源实收少于应付";
+        String detail = "orderId=" + order.getOrderId() + " 独立来源毛额实收=" + grossReceived
+                + " 分、净实收=" + netReceived + " 分、应付=" + order.getTotalAmountCents()
+                + " 分、paid_amount_cents=" + order.getPaidAmountCents()
+                + " 分（其中未物化基数=" + unmaterialized + " 分）"
+                + "；未置 PAID，请核对渠道流水/人工核验后补记 HISTORICAL_BASE 或按差额补收";
+        try {
+            opsExceptionService.reportHighIndependent(type,
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                    null, title, detail);
+        } catch (RuntimeException e) {
+            log.error("finalize insufficient report failed order={}", order.getOrderId(), e);
+        }
     }
 
     /** W-1：支付分终态证据——状态 DONE 且渠道实收金额（整数分）覆盖应付。 */
@@ -1024,11 +1084,11 @@ public class UnpaidOrderService {
     }
 
     private void reportChargePendingAbnormal(CabinetOrder order, int chargeCents, String detail) {
-        opsExceptionService.report(
+        opsExceptionService.reportHighIndependent(
                 "CHARGE_PENDING_RECONCILE_MANUAL",
-                "HIGH",
                 new OpsExceptionService.ExceptionReport.ExceptionRefs(
                         null, null, order.getOrderId(), order.getUserId()),
+                null,
                 "渠道扣款成功但无法自动收口",
                 "订单 " + order.getOrderId() + " 渠道已确认扣款 " + chargeCents + " 分（" + detail
                         + "），未自动改单，请人工核对");

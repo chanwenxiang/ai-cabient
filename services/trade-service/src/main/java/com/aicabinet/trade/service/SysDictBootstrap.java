@@ -606,6 +606,17 @@ public class SysDictBootstrap implements ApplicationRunner {
                 "WECHAT_REFUND_STATUS_UNHANDLED", "微信退款渠道状态未自动收口",
                 // 2026-12-15 N-003：渠道退款落 REFUND_FAILED 终态的单笔挂账（复用 ops_exception，标签取 report 站点 title 原文）
                 "REFUND_FAILED_MANUAL", "渠道退款失败待人工处置",
+                // 2026-12-31 P1-5：历史无流水已付单退款（只有冻结实收，拆不出渠道/余额腿）
+                // 不再静默 skipped，落 HIGH 异常转人工（标签取 report 站点 title 原文）
+                "REFUND_HISTORICAL_NO_LEDGER", "历史无流水已付单退款需人工处置",
+                // 2026-12-31 复审 P1-2/P1-3：收口证据不足（少收/未物化基数）与免单里退不回去的冻结基数
+                "FINALIZE_PAID_BASE_UNVERIFIED", "收口证据不足：冻结实收含未物化基数，需人工核验",
+                // 2027-01-02 A1：混合未物化基数单在**扣款前**拦截（一分未扣 + HIGH 卡转人工）
+                "CHARGE_BLOCKED_UNMAT_BASE", "扣款前拦截：冻结实收含未物化基数，需人工核验",
+                // 2027-01-02 复审 A2 残留3：支付分 DONE 到账净额不足应付（未置 PAID，走差额补收）
+                "PAYSCORE_DONE_UNDERPAID", "支付分扣款到账净额不足应付",
+                "FINALIZE_UNDERPAID", "收口证据不足：独立来源实收少于应付",
+                "WAIVE_UNREFUNDABLE_BASE", "免单含无法原路退的冻结基数，需人工处置",
                 // 2026-12-15 N-001：过期批次自动报废配套告警（OPEN 下架任务超时 / 无批次账本效期提示，标签取 report 站点 title 原文）
                 "PULL_OFF_TASK_OVERDUE", "下架任务超期未处理",
                 "EXPIRY_UNTRACKED_SKU", "有货 SKU 无批次账本（效期不可控）",

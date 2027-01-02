@@ -24,6 +24,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -285,7 +287,7 @@ class MerchantSettlementBillRebuildTest {
         assertEquals(2, captor.getAllValues().size());
         // 审计 §10#62：写入必须是原子 upsert（裸 insert 撞键在 PG 里会把整月打成 aborted）
         verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     /** F5：CONFIRMED 行由 upsert 的 WHERE status<>'CONFIRMED' 挡掉（返回 0，不改金额/状态）。 */
@@ -298,7 +300,7 @@ class MerchantSettlementBillRebuildTest {
 
         assertEquals(0, written);
         verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     @Test
@@ -341,7 +343,7 @@ class MerchantSettlementBillRebuildTest {
 
         assertEquals(0, written);
         verify(billRepository, never()).insert(any(MerchantSettlementBill.class));
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
         verify(billRepository, never()).upsertSnapshot(any());
     }
 
@@ -361,14 +363,21 @@ class MerchantSettlementBillRebuildTest {
     void confirm_pendingBill_writesConfirmedStatusAndAudit() {
         MerchantSettlementBill bill = pendingBill(900);
         when(billRepository.selectList(any())).thenReturn(List.of(bill));
-        when(billRepository.update(any(MerchantSettlementBill.class), any())).thenReturn(1);
+        when(billRepository.update(any(), any())).thenReturn(1);
 
         service.confirm(7L, "SB202609-M1", 900L);
 
-        ArgumentCaptor<MerchantSettlementBill> patch = ArgumentCaptor.forClass(MerchantSettlementBill.class);
-        verify(billRepository).update(patch.capture(), any());
-        assertEquals("CONFIRMED", patch.getValue().getStatus());
-        assertNotNull(patch.getValue().getConfirmedAt());
+        // P0-1 回归：确认只 set status/confirmed_at，绝不能把 primitive 金额/单数默认 0 写库。
+        ArgumentCaptor<Wrapper<MerchantSettlementBill>> wrapper = ArgumentCaptor.forClass(Wrapper.class);
+        verify(billRepository).update(org.mockito.ArgumentMatchers.isNull(), wrapper.capture());
+        String sqlSet = ((com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<MerchantSettlementBill>)
+                wrapper.getValue()).getSqlSet();
+        assertTrue(sqlSet.contains("status"), sqlSet);
+        assertTrue(sqlSet.contains("confirmed_at"), sqlSet);
+        assertFalse(sqlSet.contains("gross_cents"), sqlSet);
+        assertFalse(sqlSet.contains("platform_cents"), sqlSet);
+        assertFalse(sqlSet.contains("merchant_cents"), sqlSet);
+        assertFalse(sqlSet.contains("order_count"), sqlSet);
         verify(auditService).appendLog(org.mockito.ArgumentMatchers.eq(7L),
                 org.mockito.ArgumentMatchers.eq("MERCHANT_SETTLEMENT_BILL_CONFIRM"),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
@@ -386,14 +395,14 @@ class MerchantSettlementBillRebuildTest {
                         () -> service.confirm(7L, "SB202609-M1", 800L));
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     /** 状态 CAS 挡并发：WHERE status='PENDING' 未命中（0 行）→ 409，不再重复写审计。 */
     @Test
     void confirm_statusCasMiss_isRejected() {
         when(billRepository.selectList(any())).thenReturn(List.of(pendingBill(900)));
-        when(billRepository.update(any(MerchantSettlementBill.class), any())).thenReturn(0);
+        when(billRepository.update(any(), any())).thenReturn(0);
 
         org.springframework.web.server.ResponseStatusException error =
                 org.junit.jupiter.api.Assertions.assertThrows(
@@ -429,7 +438,7 @@ class MerchantSettlementBillRebuildTest {
                         () -> service.confirm(7L, bill.getBillNo(), 900L));
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
         verify(auditService, never()).appendLog(any(), any(), any(), any(), any());
     }
 
@@ -446,7 +455,7 @@ class MerchantSettlementBillRebuildTest {
                         () -> service.voidBill(7L, bill.getBillNo(), "本月误作废"));
 
         assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
-        verify(billRepository, never()).update(any(MerchantSettlementBill.class), any());
+        verify(billRepository, never()).update(any(), any());
     }
 
     /** 未来账期重建 → 400，不生成错月份单据，也不取账期锁。 */

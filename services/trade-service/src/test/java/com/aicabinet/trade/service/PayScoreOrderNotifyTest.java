@@ -141,6 +141,8 @@ when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
         when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
                 org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        // A2 残留3：DONE 置 PAID 前看净额（已收净额覆盖应付）——mock 下显式给足额证据
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(350);
 
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
@@ -333,6 +335,8 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
         when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
         when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
         when(payScoreOrderMapper.update(any(), any())).thenReturn(0);
+        // A2 残留3：DONE 证据看净额（毛额 350 ≥ 应付 350）——迟到的 EXPIRED 才被当已收忽略
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(350);
         PayScoreOrder fresh = po("DONE", "1792659779535535992400");
         when(payScoreOrderMapper.selectById(any())).thenReturn(fresh);
 
@@ -405,6 +409,8 @@ when(payScoreOrderMapper.update(any(), any())).thenReturn(1);
         when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
                 org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(0);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        // A2 残留3：净额足额（350）才会走到 markPaidFromPayScore
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(350);
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
                 .put("state", "DONE");
@@ -514,7 +520,8 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
         when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
                 org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
         when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
-        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(350);
+        // A2 残留3：净额 = 毛额 900 − 订单列已退 500 = 400 ≥ 应付 350 ⇒ 允许置 PAID
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(900);
 
         var event = new ObjectMapper().createObjectNode()
                 .put("out_order_no", "1792659000000000000001")
@@ -522,12 +529,73 @@ verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
                 .put("transaction_id", "WX-TF-C");
         service.handleOrderNotify(event);
 
-        verify(cabinetOrderMapper).markPaidFromPayScore(eq(o.getOrderId()), eq("WX-TF-C"), eq(350), any());
+        verify(cabinetOrderMapper).markPaidFromPayScore(eq(o.getOrderId()), eq("WX-TF-C"), eq(900), any());
         verify(cabinetOrderMapper, never()).updateById(any(CabinetOrder.class));
         assertEquals(500, o.getRefundedCents(), "回写路径不碰 refunded_cents（不再整行覆盖）");
+    }
+
+    // ── A2 残留3（2027-01-02 复审）：支付分 DONE 回调加净额检查 ──
+
+    /**
+     * DONE 实际到账 200 < 应付 350（净额不足）：不得置 PAID、不得分账；保持 PENDING 走差额补收，
+     * 并落 HIGH（PAYSCORE_DONE_UNDERPAID）。实扣的 200 仍落 CHARGE 流水（钱确实到了）。
+     */
+    @Test
+    void doneEvent_insufficientNet_doesNotMarkPaid_reportsHigh() {
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        po.setActualAmountCents(200);
+        CabinetOrder o = order("PENDING");
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(cabinetOrderMapper.markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(1);
+        when(paymentOperationMapper.findByIdempotencyKey(any())).thenReturn(Optional.empty());
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(200);
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "DONE")
+                .put("transaction_id", "WX-TF-U");
+        service.handleOrderNotify(event);
+
+        verify(cabinetOrderMapper, never()).markPaidFromPayScore(any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any());
+        verify(revenueSplitService, never()).recordSplit(any(CabinetOrder.class));
+        verify(opsExceptionService).reportHighIndependent(eq("PAYSCORE_DONE_UNDERPAID"), any(), any(), any(),
+                org.mockito.ArgumentMatchers.contains("已收净额"));
+        assertEquals("PENDING", o.getStatus(), "净额不足：订单保持待支付走差额补收");
+        ArgumentCaptor<com.aicabinet.trade.domain.PaymentOperation> opCap =
+                ArgumentCaptor.forClass(com.aicabinet.trade.domain.PaymentOperation.class);
+        verify(paymentOperationMapper).insert(opCap.capture());
+        assertEquals(200, opCap.getValue().getAmountCents(), "实扣 200 仍要落 CHARGE 流水（钱确实到了）");
+    }
+
+    /**
+     * 净额不足的 DONE 不能当「已收证据」短路迟到催缴事件：快照 USER_PAYING、CAS 落到 DONE 后
+     * 重读 → paidEvidence(DONE) 因净额不足返回 null → 照常记欠款催缴（旧实现 DONE 无条件算已收）。
+     */
+    @Test
+    void expiredEvent_casLostToDoneWithInsufficientNet_escalatesDunning() {
+        PayScoreOrder po = po("USER_PAYING", "1792659779535535992400");
+        CabinetOrder o = order("PENDING");
+        when(payScoreOrderMapper.selectList(any())).thenReturn(List.of(po));
+        when(cabinetOrderMapper.selectById("1792659779535535992400")).thenReturn(o);
+        when(payScoreOrderMapper.update(any(), any())).thenReturn(0, 1);
+        when(paymentOperationMapper.chargedCompletedCents(any())).thenReturn(200); // 净额 200 < 350
+        PayScoreOrder fresh = po("DONE", "1792659779535535992400");
+        when(payScoreOrderMapper.selectById(any())).thenReturn(fresh);
+
+        var event = new ObjectMapper().createObjectNode()
+                .put("out_order_no", "1792659000000000000001")
+                .put("state", "EXPIRED");
+        service.handleOrderNotify(event);
+
+        verify(unpaidDunningService).recordUnpaidAndEscalate(10002L);
+        assertEquals("EXPIRED", fresh.getOrderState());
     }
 
     private static void assertFalse(boolean b) {
         org.junit.jupiter.api.Assertions.assertFalse(b);
     }
 }
+

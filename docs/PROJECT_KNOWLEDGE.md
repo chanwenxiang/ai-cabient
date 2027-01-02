@@ -769,6 +769,62 @@ gross − member − activity − coupon = total      （部分退款单例外�
 - **静态门禁**：新增 `check:off-shelf-shortage-guard`（`scripts/check-off-shelf-shortage-guard.mjs` + sibling `.test.mjs`）：方法体切片级判定引用 `SkuOnShelf` 且承担缺货/低库存/滞销/在架过滤职责的方法须含下架排除原语（防同文件别的方法假绿、注释掩码防假原语、扫描数与命中数下限 fail-closed、`estimateStockoutLoss` 豁免带陈旧棘轮），已接入 `package.json` 与 `check:audit-gates:part2`，经真仓注入探针负向验证（绿→红→还原绿）及 `check-audit-gates-wiring`。
 - **验证（本地实测）**：后端定向单测 9 类 71 例全过（其中 `MerchantSkuShelfServiceTest`(19) / `MerchantSkuPricingOffShelfTest`(4) / `MerchantSlowMoverServiceTest`(5) / `DeviceSlotOffShelfFilterTest`(3) / `MerchantInventoryOffShelfFilterTest`(3)）；真库 IT `MerchantSkuShelfSqlIT`(8) 全过（含并发双提交只生效一次、全店上架不复活单柜下架、低库存 SQL 排除、按权限码分组种子断言、空集合守卫）；merchant-mp `type-check` 通过、vitest 74 文件 592 例全过（含新增 `pricing-shelf.test.ts`、`pricing-shelf-wiring.test.ts`）；`write-endpoint-attribution` 基线重种 604/445 → 606/447。提交/推送/三端 release 构建与测试服部署状态见任务回执。
 
+### 2026-12-31（80 项验收 P0-1/P0-2/P1-1 紧急修复：月结确认清零 / 撤回错置待支付 / 报损 NPE）
+
+- **P0-1 M20 月结确认清零**：`MerchantSettlementBillService.doConfirm/voidBill` 原先用 `new MerchantSettlementBill()` primitive patch 经 MP `update(entity, wrapper)` 把未写列刷成 0；改 `update(null, UpdateWrapper)` 仅 `set(status/confirmed_at)`，CAS/幂等/审计不变。新增门禁 `check:primitive-patch-clear`（含负夹具）同时扫「primitive 实体 patch」与「嵌套三元混 null/primitive 拆箱」；`check-status-write-cas` 基线摘除 `voidBill` 站点。
+- **P0-2 C13 撤回错置 PENDING**：`alignOrderStatusAfterDisputeResolve` 无流水时以 `paid_amount_cents`（扣已退）兜底实际支付事实；`UnpaidOrderService.prepareOrder` / `OrderPaymentService.remainingChargeCents` 同口径防二次扣款（部分支付仍待补）；P2-1 撤回实扣 0 文案改「已撤回争议/未产生扣款」。
+- **P1-1 M11 报损 NPE**：`InventoryAdjustmentService.saveWriteOffLedger` 嵌套三元拆箱改显式 if/else，未知成本台账 `cost_cents=NULL` 不伪造 0（未知成本仍强制审批）。
+- **P1 回派 8 项（同一日续批）**：
+  - 有效实收收口到**单源** `OrderPaymentLedgerService.effectivePaidNetCents(order)` = `max(流水净额, paid_amount_cents − refunded_cents)`（**取 max 不取 sum**）；覆盖面：`prepareOrder` / `remainingChargeCents` / `alignOrderStatusAfterDisputeResolve` / `withdrawQuote` / `finalizeCollected` / ASYNC 复检 / 关单守卫（手动+自动）/ 催缴金额 / 免单退款金额 / 退款预估。
+  - `freezePaidAmount` 改纯函数 `frozenPaidAfter(paid, gross, total)`：历史无流水冻结基数（paid>0 且 gross>paid）**叠加**而非覆盖（400+600=1000），并以 `max(paid, 应付)` 为上限；`finalizeCollected` 先冻结再以有效实收判证据，修「钱扣单不收口」。
+  - `PARTIAL_REFUNDED` 需「毛额付足证据」（`max(chargedCompletedCents, paid_amount_cents) ≥ 应付`），部分支付+部分退款保持 `PENDING` 保留补缴入口。
+  - 支付分 ASYNC 全额完结腿加有效实收守卫（`resolveChargePlan` + `tryCompleteWeChatPayScore`），已收过钱不走全额完结。
+  - 历史无流水退款不再静默 skipped：落 HIGH `REFUND_HISTORICAL_NO_LEDGER`（已入 `exception_type` 字典）+ 409 转人工。
+  - 门禁 `check-primitive-patch-clear` 重写为全文本事件流扫描（内联 new / `saveOrUpdate` / 跨行 / 别名 / 作用域回收），main 增锚点类 `MerchantSettlementBill`/`CabinetOrder` + primitive 类数下限 200 + 文件数下限 500；负夹具真跑 `buildPrimitiveClassMap`/`scanRepo`（22 断言）。
+  - 恢复手册 `docs/P0_ACCEPTANCE_RECOVERY_2026-12-31.md` 补：`DO` 块 `GET DIAGNOSTICS` 0 行即 `RAISE EXCEPTION` 中止 + 审计 `INSERT … WHERE NOT EXISTS` 幂等守卫、10 个 primitive 列逐列真值表（含 promotion_* 三列口径 SQL）、余额/分账期望值、术语统一。
+  - 测试：IT 逐列断言 `settled/pending/failed/promotion_*` + 真库 `upsertSnapshot` CONFIRMED 冻结/PENDING 对照；商户确认断言 `update(null, wrapper)` 的 SET 列不含任何金额列；新增 max 非 sum、叠加冻结、ASYNC 守卫、无流水退款 HIGH 用例。
+- **复审第二轮（同日晚，P1 11 项）**：
+  - HIGH 异常改**独立事务**上报 `OpsExceptionService.reportHighIndependent`（REQUIRES_NEW + 失败隔离 + 同 dedup_key 复用），6 个 HIGH 站点切换；
+  - 冻结基数改**显式来源**：`HISTORICAL_BASE` 标记行（`recordHistoricalBase`，不进任何金额口径）+ 流水毛额；`frozenPaidAfter(paid, gross, base)` 不再推断叠加；`finalizeCollected` 足额证据改 `independentNetReceivedCents`（不得自证），少收/未物化基数保持 PENDING 并落 HIGH `FINALIZE_PAID_BASE_UNVERIFIED`/`FINALIZE_UNDERPAID`；
+  - `refundableCents`（流水毛额−已退总额）作应退总额；免单 `WaiveRefundPrep.waivedCents` 单列免除额（HIGH `WAIVE_UNREFUNDABLE_BASE`），`refunded_cents` 只写实际退回的流水部分；
+  - `fullyRefunded(order)` 单源：`resolveChargePlan`/`chargeOrderUnderLock`/`tryCompleteWeChatPayScore` 拒绝再扣，`align` 落 REFUNDED 不落 PENDING，`remainingChargeCents` 归 0；`withdrawQuote` 改净额报价（扣已退、clamp ≥0 且 ≤应付）；
+  - 门禁 `check-primitive-patch-clear` 重写：块作用域链 + 条件分支 persist 不算数 + 重赋值失效 + 别名；三元改语句级三元树（赋值/return/实参/字段/分支内，单层不误报）；文本块掩码与类表解析 fail-closed（未闭合/畸形抛错）；负夹具 50 断言；
+  - 恢复脚本 `scripts/sql/p0_acceptance_recovery_20261231.sql`：DO 内复算真值 + 10 列逐列核对 + 状态分支（受损零值→回填；已是真值→只补审计；其它→中止）；真库 IT `AcceptanceP0RecoverySqlIT`（16 用例：10 列参数化不一致、预检过期、回滚重试、缺审计补写、幂等重放）。
+- **测试**：定向 176 + 相邻回归 443 全绿；新增真库 IT `AcceptanceP0SettlementBillSqlIT`（4/4，确认/作废保留 10 列金额快照 + 重建冻结 + 主事务回滚后 HIGH 卡存活）。无新增迁移（V677 上下架/V678–V680 StepCode 已占；本批从 V681 起预留未用）；受损数据恢复手册 `docs/P0_ACCEPTANCE_RECOVERY_2026-12-31.md`（未执行 SQL、不改测试服）。
+
+- **复审第三轮（同日晚，P0 批复审残留 9 组 A–I）**：
+  - **A 有效实收扣 excess 已退**：`effectivePaidNetCents` 收成单一公式 `max(0, max(流水毛额, 冻结实收) − max(流水退款, 订单列已退))`（旧实现与「流水净额」取 max ⇒ 流水收 1000 / 订单列已退 300 时误算 1000 ⇒ 报价少收、催缴少报、waived 虚高）；单测 + 报价/催缴/免单三处调用点用例。
+  - **B HIGH 独立事务 FK 死锁**：`reportHighIndependent` 改走 `reportIndependentBounded`（`set_config('lock_timeout','250ms',true)` + REQUIRES_NEW）；被外层行锁挡住（`ops_exception` 的 order/session/device/user 外键要 FOR KEY SHARE）时降级为「去外键列」独立上报（同一 dedup_key、标识写 detail）⇒ 不挂死、不丢卡；真 PG 持锁 IT（`AcceptanceP0SettlementBillSqlIT.highReport_whenOuterTxHoldsRowLock_*`）。
+  - **C–G 门禁**（`scripts/check-primitive-patch-clear.mjs`）：不确定上下文（无花括号条件 / lambda / 匿名类）内 persist 不洗白；同名变量遮蔽按栈解析；`updateBatchById(List.of(x))` / 列表变量实参按元素展开；来源 fail-closed（形参 patch / builder / 跨方法返回 patch / 无法证明来源 ⇒ 判红，不再 `continue` 跳过；仓储读/`Optional.get()` 链/helper 返回仓储读/for-each 仓储结果/同方法 insert 或 if-else upsert/形参方法体有仓储读/调用点实参有仓储证据 才放行）；类表补**包私有字段**与**继承**闭包（record 组件/构造器形参/局部变量不算字段）。
+  - **H/I 恢复脚本单轨 + 订单段脚本化**：手册删掉内联恢复 SQL，只引用 `scripts/sql/p0_acceptance_recovery_20261231.sql`；脚本新增 **§B 订单恢复段**（状态分支 PENDING→PAID / 已 PAID 幂等 / 其它中止 + 写 `HISTORICAL_BASE` 标记行（幂等键 `HISTORICAL_BASE:<orderId>`，不进任何金额口径）+ 争议 RESOLVED/CONSUMER_WITHDRAWN:PAID、余额、分账事务内复核 + 审计幂等）；IT `orderRecovery_*` 8 个。
+  - **验证**：门禁 `check-primitive-patch-clear`（74 夹具断言 / 1741 文件 / 146 primitive 类 / 0 违规）；定向+相邻 762 tests 0 fail；IT 29 tests（24 + 5）0 fail；其余门禁链全绿。
+
+  - **复审第四轮（2026-12-31 晚，P0 残留 8 组补修 B–I；A 未回退）**：
+    - **B 降级卡自愈**：去重命中回填 `order_id/session_id/device_id/user_id`（只补空不覆盖）；降级路径同样 bounded（`reportIndependentBounded`）；标识前置进 detail 防 1000 字截断（单测 1c）；真 PG 持锁 IT + 回填后商户范围可见（`AcceptanceP0SettlementBillSqlIT.highReport_whenOuterTxHoldsRowLock_*`）。
+    - **门禁 C–G 重写**（`scripts/check-primitive-patch-clear.mjs`）：persist 必须**仓储接收者** + **顺序** + **支配 update**（条件块/lambda/匿名类/局部类/三元分支/短路右侧内 persist 不洗白，if/else 与 if-return 的 upsert 形态除外）+ 无重赋值；变量表改**惰性解析绑定**（`ensureSource`，可解析文件后部声明）；lambda 形参、`instanceof` 模式变量为声明事件（不得解析到外层同名 safe）；集合实参全查（多元素/非裸元素/`List.copyOf`/`ArrayList.add`/容器 `values()/stream()` 按元素来源，不再无条件 safe）；来源**变量级追踪**（去掉「方法体有仓储读就整块放行」与「单调用点洗白」；仓储任意方法/复合三元/orElse/helper 重载/`Optional` 别名/FQCN/强转/`requireNonNull`/字段/数组/内联 builder/重赋值重分类/多声明符）；类表补 `char`、FQCN extends、嵌套类/第二顶层类、同名不同包并集、`package-info` 跳过、包私有 helper 在前不假绿；三元检测扩到双括号/boolean/char/`intValue()`/基本类型变量/`Math.min`/lambda 内，括号实参重置 nested、未闭合 char fail-closed；负夹具 125 断言。
+    - **H/I**：手册 §2.4/§3.4 改为**可直接执行顺序**（`BEGIN` → `[X-1] CREATE TEMP` → `[X-2] INSERT 期望（恰 1 行）` → `[X-3] DO` → `COMMIT`；§A/§B 互不阻断；[A-4] 脚本化回滚 CAS + 审计；幂等重跑门槛）；IT 阻断用例补审计未写断言；脚本 §A 校验调整单 0 / `confirmed_at` 非空 / expect 恰 1 行，§B 校验 `paid−refunded≥total`、已有真实流水防 `HISTORICAL_BASE` 双算、`base_cents>0`、争议绑 session + 精确 token、余额/分账（platform/状态集/商户）全校验、标记行全字段一致、审计幂等键含 target_type/operator/detail。
+    - **验证**：门禁 125 夹具断言 + 实跑 0 违规（1741 文件 / 161 primitive 类）；`OpsExceptionHighIndependentTest` 7/7；本轮 Docker 不可用 ⇒ 两个真库 IT 未跑（上一轮 29/29 绿，本轮仅补审计断言、已编译）。
+
+  - **复审第五轮（2027-01-02，A 资金三项 + H/I 真库实跑）**：
+    - **A1 混合未物化基数单扣款前拦截**：`OrderPaymentService.guardUnmaterializedBaseBeforeCharge`（`unmaterializedBaseCents>0` 且未付足 ⇒ 409 + HIGH `CHARGE_BLOCKED_UNMAT_BASE`（已入 `exception_type` 字典）+ **一分未扣**），挂 `resolveChargePlan` / `chargeOrderUnderLock` / `chargeOrderUnderLockWithPlan` 三处入口，`UnpaidOrderService.prepareOrder` 显式先调（扣款前拦截，不再「先扣差额 finalize 再 409」）。人工核验补记 `HISTORICAL_BASE` 后同一条补缴可正常收口 PAID。
+    - **A2 excess 全额流水单差额补收**：`isChargeCompleted` 改**净额口径**（`effectivePaidNetCents ≥ 应付` 才算完成；同 session 换 orderId 的重试仍按 session 幂等短路）；新增 `chargeIdemKeyFor(order)`——全额键已被 COMPLETED 占用而净额不足（流水 1000 + 订单列已退 300 ⇒ 净 700）时，差额补收走**独立键** `CHARGE:S:<session>:<差额>`，不被既有键幂等短路。
+    - **A3 催缴单一口径**：新增 `OrderPaymentService.unpaidCents` / `OrderPaymentLedgerService.unpaidCents`（`max(0, 应付 − 有效实收)`）；`UnpaidDunningService.remindBySms`（注入 `OrderPaymentLedgerService`）与 `UnpaidOrderService.remind` 回退模板/专用模板/公众号/电话档/自动短信档/关单挂账全部改走它，**未付为 0 不发催缴**（公众号模板同样拦截）。
+    - **H/I 真库实跑**：Docker 恢复（本会话环境缺 `APPDATA`/`ProgramData`/`USERNAME` 导致 Docker Desktop 后端崩溃，补齐后启动）⇒ `AcceptanceP0SettlementBillSqlIT` **5/5**、`AcceptanceP0RecoverySqlIT` **42/42** 全绿；顺手修 IT `loadScript` 的「相对下标互比」假红（改绝对偏移断言：CREATE TEMP 在 INSERT 模板与 DO 之前、§A/§B 各自含 DO 块）。
+    - **验证**：定向 105（`OrderPaymentChargeInvariantTest` 38 + `OrderPaymentIdempotencyTest` 18 + `UnpaidOrderConcurrencyTest` 32 + `UnpaidDunningServiceTest` 17）；相邻回归 781 + 260 全绿；IT 47（5 + 42）全绿；门禁链全绿（含 `check-primitive-patch-clear` 126 断言 / 0 违规）。
+
+    - **第六轮（2027-01-02 晚，A1/A2 复核 + H/I 残留补修）**：
+      - **A1/A2 现码复核**：已在码（`OrderPaymentService.guardUnmaterializedBaseBeforeCharge` 挂 4 个扣款入口、`isChargeCompleted` 净额口径 + `chargeIdemKeyFor` 差额独立键）；复跑定向 105 全绿，无需再改。
+      - **H [A-4] 三道守卫**：① 显式确认 `p0.rollback_ack`（缺失 ⇒ 中止，整段误贴不会「恢复后立刻回滚」）；② 绑定 `RECOVERY_P0_1_SETTLEMENT_BILL_RESTORE` 恢复审计（真值但无恢复审计 ⇒ 拒绝，不清零不写审计）；③ DO 内复算真值（期望 == 复算 == 当前才 CAS 清零）。
+      - **I [B-3] ③ 流水复核**：改为查该订单**全部** `payment_operation` 按 type/status 分类，任何非 `HISTORICAL_BASE` 一律中止（补住 CHARGE_PENDING / CHARGE/FINALIZED / REFUND_INITIATED / REFUND_PROCESSING / REFUND_FAILED）；`HISTORICAL_BASE` **任意键至多 1 行**且全字段一致（防异键第二行把基数累加成 600）。
+      - **IT 新增**：`AcceptanceP0RecoverySqlIT` 41 → **58**（参数化 10 个 type/status + 异键/双行标记行 + 真值无恢复审计 / 缺 ack / 整段误贴 / 复算不一致 4 例）；负向验证：把守卫打回旧行为后 3 例（H）+ 8 例（I）确实变红。真库实跑 `RecoverySqlIT` **58/58** + `SettlementBillSqlIT` **5/5**。
+
+  - **复审第六轮（2027-01-02，A1 残留1 + A2 残留1/2/3）**：
+    - **A1 残留1（争议差额绕过未物化基数 guard）**：`OrderPaymentService.guardUnmaterializedBaseBeforeCharge(order, payableTotal)` 新重载（新应付判足额）；`prepareAdjustCharge(delta>0)` 接 guard（扣款前拦截 / 一分未扣 + HIGH `CHARGE_BLOCKED_UNMAT_BASE`）；`SettlementConfirmDisputeService.prepareAdjustInTx` delta 改 `finalTotal − effectivePaidNetCents`（原「新应付 − 原应付」少收），并在 delta>0 时按**新应付**调 guard；`finalizeConfirmDispute` DISPUTED→PAID 加独立来源净实收证据门槛（不足 409、不置 PAID 不分账）。
+    - **A2 残留1（差额键第二轮碰撞）**：`chargeIdemKeyFor` 差额键带轮次因子 `:F<累计已退总额>`（含同 session 旧单已退），第二轮退款后再补不撞第一轮键；`remain<=0` 回落全额键。
+    - **A2 残留2（对账补记/痕迹未对齐差额键）**：`recordReconciledCharge` 用 `chargeIdemKeyFor`（不再固定全额键被静默跳过）；`CHARGE_PENDING` 痕迹键带同轮次因子 `CHARGE:PENDING:<orderId>:F<已退>`，`hasChargePending/finalizeChargePending/hasUnsettledCharge` 用 `findChargePendingTraces`（含轮次键）；`existsChargePending` SQL 按前缀命中；`recordChargePending`/`finalizeChargePending` 走新键。
+    - **A2 残留3（session 短路绕过净额）**：`isChargeCompleted` 的「流水挂旧 orderId」分支改为 session 有效实收净额 ≥ 应付才短路（`sessionEffectivePaidNetCents` = 本单 + 同 session 旧单）；`remainingChargeCents` 同源（走差额补收）；`finalizeCollected` 收口证据改 `sessionIndependentGross/NetReceivedCents`；`PayScoreOrderNotifyService` DONE 回调：`handlePaid` 净额不足不置 PAID/不分账并落 HIGH `PAYSCORE_DONE_UNDERPAID`（新字典项），`paidEvidence("DONE")` 净额不足不再短路催缴。**渠道腿幂等轴未变（out_trade_no=orderId，真渠道同单第二笔未验证，如实声明）**。
+    - **验证**：定向 191（`OrderPaymentChargeInvariantTest` 47 + `SettlementConfirmDisputeTest` 13 + `PayScoreOrderNotifyTest` 22 + `UnpaidOrderConcurrencyTest` 33 + …）；相邻回归 796 + 431；真库 IT 65（Recovery 58 / SettlementBill 5 / PaidAmountSnapshot 2）；门禁 `check-primitive-patch-clear` 0 违规 + 126 夹具、异常字典 PASS（75⊆92）。
+
 ### 2026-12-30（收口批：V663–V676 迁移 / 多轴审查修复 / 三端契约与门禁收口）
 
 - **迁移**：Flyway 推进到 V676（V663–V676 连续无倒挂；V671 保持容器已执行原稿 3098B、checksum 580162792；V670 权限父节点修复 UPDATE 在 seed/schema 分离门禁精确登记，不改已执行迁移）。

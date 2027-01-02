@@ -29,7 +29,8 @@ assert(body.length > 100, 'GUARDED 清单提取失败（结构变了要先同步
 const entries = [...body.matchAll(/\[\s*'([^']+\.java)'\s*,\s*\{([\s\S]*?)\}\s*\]/g)];
 // 2026-12-01 合并批新增 5 条 *IT.java 登记（60 条）；
 // 2026-12-27 补 V647/V648 迁移 SqlIT 两条后真实登记 70 条，下限随真实登记收紧，防止提取器失效时静默少读
-assert(entries.length >= 70, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
+// 2027-01-02 P0 验收修复批补 AcceptanceP0RecoverySqlIT / AcceptanceP0SettlementBillSqlIT 两条后真实登记 73 条，下限收紧 70→73
+assert(entries.length >= 73, `GUARDED 条目数异常（读到 ${entries.length}，提取器可能失效）`);
 
 const JOBS = new Set(['integration', 'build']);
 let badJob = 0;

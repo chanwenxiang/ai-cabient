@@ -41,24 +41,205 @@ public class OrderPaymentLedgerService {
     }
 
     /**
+     * 显式「历史冻结基数」标记行的 operation_type（只作来源标记，**不计入任何金额口径**：
+     * netCompletedCents / chargedCompletedCents / refundedCompletedCents 都按显式类型集合过滤，
+     * 不含本类型）。由人工核验后的修复路径写入（{@link #recordHistoricalBase}）。
+     */
+    public static final String HISTORICAL_BASE = "HISTORICAL_BASE";
+
+    /**
      * F-9（CB-057）：把「这张单当初实际收到多少」冻结进 {@code paidAmountCents}。
      * 必须在**扣款成功之后**调用；退款、按行部分退、争议改单都不得再改写它，
      * 否则佣金基数会把同一笔退款扣两遍（{@link CommissionBaseCalc#netCents}）。
-     * 冻结值定义与 V384 回填一致（COMPLETED 的 CHARGE/ADJUST_CHARGE/PREAUTH_CAPTURE 之和）；
-     * 唯一差异见 {@link com.aicabinet.trade.mapper.PaymentOperationMapper#chargedCompletedCents}：
-     * 本路径逐行 clamp、V384 原样求和，只影响历史上的负入账行（现网不产生）。
+     * 冻结值只由**显式来源**推进：流水毛额 + 显式历史基数（{@link #HISTORICAL_BASE} 标记行）。
      * 只增不减：收入行只会被追加，重放本方法不会把已冻结的值改小。调用方负责 save。
      */
     public void freezePaidAmount(CabinetOrder order) {
-        int gross = chargedCompletedCents(order.getOrderId());
-        if (gross > order.getPaidAmountCents()) {
-            order.setPaidAmountCents(gross);
+        int gross = Math.max(0, chargedCompletedCents(order.getOrderId()));
+        int base = Math.max(0, historicalBaseCents(order.getOrderId()));
+        int target = frozenPaidAfter(order.getPaidAmountCents(), gross, base);
+        if (target > order.getPaidAmountCents()) {
+            order.setPaidAmountCents(target);
         }
+    }
+
+    /**
+     * 冻结毛额推进规则（纯函数；{@code PayScoreOrderNotifyService} 内联等价复用，避免它依赖本服务）。
+     *
+     * <p>P1-2（2026-12-31 复审）：<b>不再做「paid + gross」推断式叠加</b>——那种叠加分不清
+     * 哪个数是历史冻结基数、哪个是本次入账毛额（来源不可区分 ⇒ finalize 拿同一个计算结果自证足额）。
+     * 现在只认两类**显式来源**：已完成扣款流水毛额、显式历史基数标记行（{@link #HISTORICAL_BASE}），
+     * 两者互斥不相交（标记行不进任何金额口径），所以 {@code gross + base} 就是独立来源的毛额实收。
+     * 既有冻结值（旧版本写入的 paid）只做「只增不减」的保留，不参与推进计算。
+     *
+     * @param currentPaidCents     当前 {@code paid_amount_cents}
+     * @param ledgerGrossCents     已完成扣款流水毛额（CHARGE/ADJUST_CHARGE/PREAUTH_CAPTURE）
+     * @param historicalBaseCents  显式历史基数标记行之和
+     * @return 推进后的冻结毛额（≥ currentPaidCents，只增不减）
+     */
+    public static int frozenPaidAfter(int currentPaidCents, int ledgerGrossCents, int historicalBaseCents) {
+        int explicit = Math.max(0, ledgerGrossCents) + Math.max(0, historicalBaseCents);
+        return Math.max(Math.max(0, currentPaidCents), explicit);
+    }
+
+    /**
+     * 显式历史冻结基数（分）：人工核验后补记的 {@code HISTORICAL_BASE} 行之和。
+     * 仅限修复路径（{@link #recordHistoricalBase} / 恢复 SQL）写入；只读路径拿它做**独立来源**核验。
+     */
+    public int historicalBaseCents(String orderId) {
+        if (orderId == null || orderId.isBlank()) {
+            return 0;
+        }
+        List<PaymentOperation> rows = paymentOperationRepository.selectList(
+                Wrappers.<PaymentOperation>lambdaQuery()
+                        .eq(PaymentOperation::getOrderId, orderId)
+                        .eq(PaymentOperation::getOperationType, HISTORICAL_BASE)
+                        .eq(PaymentOperation::getStatus, STATUS_COMPLETED));
+        if (rows == null) {
+            return 0;
+        }
+        int sum = 0;
+        for (PaymentOperation op : rows) {
+            // 防御式再过滤一遍（查询条件已带三列；若上游返回未过滤的行也不能把别的类型算进来）
+            if (!HISTORICAL_BASE.equals(op.getOperationType())
+                    || !STATUS_COMPLETED.equals(op.getStatus())
+                    || !orderId.equals(op.getOrderId())) {
+                continue;
+            }
+            Integer amount = op.getAmountCents();
+            sum += Math.max(0, amount == null ? 0 : amount);
+        }
+        return sum;
+    }
+
+    /**
+     * 记一条显式历史基数标记（幂等键 {@code HISTORICAL_BASE:<orderId>}，重复调用只落一行）。
+     * 只允许人工核验后的修复路径调用（运营改单/恢复 SQL），金额必须与冻结实收的「无流水部分」一致。
+     */
+    public void recordHistoricalBase(String orderId, int amountCents, String reason) {
+        if (orderId == null || orderId.isBlank() || amountCents <= 0) {
+            return;
+        }
+        String idemKey = HISTORICAL_BASE + ":" + orderId;
+        if (paymentOperationRepository.findByIdempotencyKey(idemKey).isPresent()) {
+            return;
+        }
+        PaymentOperation op = new PaymentOperation();
+        op.setOperationId(com.aicabinet.trade.util.BizIds.nextNumeric());
+        op.setOrderId(orderId);
+        op.setOperationType(HISTORICAL_BASE);
+        op.setAmountCents(amountCents);
+        op.setChannel("HISTORICAL");
+        op.setStatus(STATUS_COMPLETED);
+        op.setIdempotencyKey(idemKey);
+        op.setReason(reason == null ? "历史无流水已付基数（人工核验补记）" : reason);
+        paymentOperationRepository.save(op);
+    }
+
+    /**
+     * 独立来源的毛额实收（分）= 流水毛额 + 显式历史基数标记行。
+     * <b>finalize（置 PAID）只认这一口径</b>：它是从行记录算出来的，不是「本事务刚写进
+     * paid_amount_cents 的那个数」，因此不会被同一计算结果自证足额。
+     */
+    public int independentGrossReceivedCents(String orderId) {
+        if (orderId == null || orderId.isBlank()) {
+            return 0;
+        }
+        return Math.max(0, chargedCompletedCents(orderId)) + Math.max(0, historicalBaseCents(orderId));
+    }
+
+    /** 已退总额（分）= max(流水退款合计, 订单 refunded_cents)。 */
+    public int refundedTotalCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        int ledgerRefunded = Math.max(0, refundedCompletedCents(order.getOrderId()));
+        return Math.max(ledgerRefunded, Math.max(0, order.getRefundedCents()));
+    }
+
+    /** 独立来源的净实收（分）= max(0, 独立毛额实收 − 已退总额)。finalize 的足额判据。 */
+    public int independentNetReceivedCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        return Math.max(0, independentGrossReceivedCents(order.getOrderId()) - refundedTotalCents(order));
+    }
+
+    /**
+     * 可原路退金额（分）= max(0, 流水毛额 − 已退总额)。
+     * 免单/全额退的「应退总额」必须用它（流水腿能真退回去的钱），不能拿有效实收（含无流水冻结基数）。
+     */
+    public int refundableCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        return Math.max(0, Math.max(0, chargedCompletedCents(order.getOrderId())) - refundedTotalCents(order));
+    }
+
+    /** 未物化的冻结基数（分）= 冻结实收 超出 独立来源毛额 的部分（来源不明，需人工核验补记）。 */
+    public int unmaterializedBaseCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        return Math.max(0, order.getPaidAmountCents() - independentGrossReceivedCents(order.getOrderId()));
+    }
+
+    /**
+     * 已全额退款：毛额收过钱（独立来源毛额 或 冻结实收）且已退 ≥ 毛额。
+     * 该状态下不得再扣款、不得再走支付分全额完结（P1-4，2026-12-31 复审）。
+     */
+    public boolean fullyRefunded(CabinetOrder order) {
+        if (order == null) {
+            return false;
+        }
+        int gross = Math.max(independentGrossReceivedCents(order.getOrderId()),
+                Math.max(0, order.getPaidAmountCents()));
+        return gross > 0 && refundedTotalCents(order) >= gross;
+    }
+
+    /**
+     * 有效实收净额（分）——状态对齐/报价口径（P1-2，2026-12-31；P1-4 复审补来源）：
+     * {@code max(0, max(独立来源毛额, 冻结实收) − 已退总额)}（**取 max 不取 sum**；
+     * 不再与「流水净额」取 max——见方法内 A 注释）。
+     *
+     * <p>为什么取 max 不取 sum：同一笔钱常常既落了 {@code payment_operation} 又冻结进
+     * {@code paid_amount_cents}，相加会把一笔钱算两遍（多扣/误催/误关单的根因）。
+     * 冻结实收是历史支付事实（P0-2 的状态对齐要靠它）；但**收口置 PAID 的证据**走
+     * {@link #independentNetReceivedCents(CabinetOrder)}，不拿本方法的结果自证。
+     *
+     * <p>覆盖面：补缴差额（prepare/remainingChargeCents）、争议结案对齐、撤回报价、
+     * ASYNC 复检、关单守卫、催缴金额、退款预估、免单退款金额。
+     */
+    public int effectivePaidNetCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        // A（2026-12-31 第三轮复审）：只保留单一公式 max(0, 毛额基准 − 已退总额)。
+        // 旧实现 max(流水净额, 毛额基准 − 已退) 里「流水净额」不扣订单列 excess 已退
+        // （流水 CHARGE 1000、订单 refunded_cents=300、流水无 REFUND 行 ⇒ 流水净额 1000），
+        // max 取到 1000 ⇒ 报价少收 / 催缴少报 / 免单 waived 虚高。
+        // 毛额基准 ≥ 流水毛额、已退总额 ≥ 流水退款 恒成立，故本式单调覆盖两者，不再需要 max。
+        int gross = Math.max(independentGrossReceivedCents(order.getOrderId()),
+                Math.max(0, order.getPaidAmountCents()));
+        return Math.max(0, gross - refundedTotalCents(order));
     }
 
     /** 已完成退款合计（分）。 */
     public int refundedCompletedCents(String orderId) {
         return paymentOperationRepository.refundedCompletedCents(orderId);
+    }
+
+    /**
+     * 未收金额（分）——催缴**单一口径**（A3，2027-01-02 复审）：{@code max(0, 应付 − 有效实收)}。
+     *
+     * <p>小程序订阅（含回退模板）/公众号/自动短信/电话档/批量催缴都必须用它，
+     * 不得各自按应付全额算（已付足/部分已付单会被误催、金额报高）。</p>
+     */
+    public int unpaidCents(CabinetOrder order) {
+        if (order == null) {
+            return 0;
+        }
+        return Math.max(0, Math.max(0, order.getTotalAmountCents()) - effectivePaidNetCents(order));
     }
 
     /**

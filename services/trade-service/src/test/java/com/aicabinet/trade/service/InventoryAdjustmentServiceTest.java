@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -730,6 +731,89 @@ class InventoryAdjustmentServiceTest {
         assertEquals(InventoryAdjustmentService.STATUS_APPROVED, result.get(0).status());
         verify(opsExceptionService).report(eq("WRITE_OFF_UNDETERMINED"), eq("MEDIUM"),
                 any(), eq(DOC + ":" + SKU), anyString(), anyString());
+    }
+
+    /**
+     * P1-1（2026-12-31）：成本未知（costCents=null / totalCostCents=null，实际报损行
+     * costCents 为 null）审批通过不得 NPE，必须扣库存并写台账（costCents=null 不伪造 0）。
+     */
+    @Test
+    void reviewLoss_approve_unknownCost_writesLedgerWithoutNpe() {
+        InventoryAdjustment row = pendingLossRow();
+        row.setCostCents(null);
+        row.setTotalCostCents(null);
+        row.setClaimAmountCents(null);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        when(approvalWorkflowService.isInstanceApproved(
+                InventoryAdjustmentService.LOSS_BIZ_TYPE, DOC)).thenReturn(true);
+
+        var result = service.review(9L, DOC, true, "同意未知成本报损");
+
+        assertEquals(InventoryAdjustmentService.STATUS_APPROVED, result.get(0).status());
+        verify(inventoryLotService).stocktakeAdjust(DEV, SKU, 7, 88L, DOC, 10);
+        var captor = ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).save(captor.capture());
+        assertEquals(3, captor.getValue().getQuantity());
+        assertNull(captor.getValue().getCostCents());
+        assertNull(captor.getValue().getClaimAmountCents());
+        assertEquals("UNDETERMINED", captor.getValue().getResponsibleParty());
+        verify(opsExceptionService).report(eq("WRITE_OFF_UNDETERMINED"), eq("MEDIUM"),
+                any(), eq(DOC + ":" + SKU), anyString(), contains("costCents=null"));
+    }
+
+    /** P1-1 成本已知回归：totalCostCents 优先，台账金额不变。 */
+    @Test
+    void reviewLoss_approve_knownTotalCost_keepsLedgerAmount() {
+        InventoryAdjustment row = pendingLossRow();
+        row.setCostCents(null);
+        row.setTotalCostCents(750L);
+        row.setResponsibleParty(InventoryAdjustmentService.PARTY_MERCHANT);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        when(approvalWorkflowService.isInstanceApproved(
+                InventoryAdjustmentService.LOSS_BIZ_TYPE, DOC)).thenReturn(true);
+
+        service.review(9L, DOC, true, "同意已知总成本报损");
+
+        var captor = ArgumentCaptor.forClass(com.aicabinet.trade.domain.InventoryWriteOff.class);
+        verify(writeOffRepository).save(captor.capture());
+        assertEquals(750, captor.getValue().getCostCents());
+        assertEquals(750L, captor.getValue().getClaimAmountCents());
+    }
+
+    /** P1-1 驳回回归：成本未知报损驳回不拆箱、不扣库存、不写台账。 */
+    @Test
+    void reviewLoss_reject_unknownCost_noStockNoLedger() {
+        InventoryAdjustment row = pendingLossRow();
+        row.setCostCents(null);
+        row.setTotalCostCents(null);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+        when(approvalWorkflowService.instanceStatus(InventoryAdjustmentService.LOSS_BIZ_TYPE, DOC))
+                .thenReturn(java.util.Optional.of("REJECTED"));
+
+        var result = service.review(9L, DOC, false, "驳回未知成本报损");
+
+        assertEquals(InventoryAdjustmentService.STATUS_REJECTED, result.get(0).status());
+        verify(inventoryLotService, never()).stocktakeAdjust(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), anyString(), any());
+        verify(writeOffRepository, never()).save(any());
+    }
+
+    /** P1-1 幂等：已通过/已驳回再次审批 409，不重复扣库存/写台账。 */
+    @Test
+    void reviewLoss_approve_repeat_isRejectedWithoutSecondLedger() {
+        InventoryAdjustment row = pendingLossRow();
+        row.setCostCents(null);
+        row.setTotalCostCents(null);
+        row.setStatus(InventoryAdjustmentService.STATUS_APPROVED);
+        when(adjustmentRepository.findByDocNoOrderByAdjustmentIdAsc(DOC)).thenReturn(List.of(row));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.review(9L, DOC, true, "重复通过"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(inventoryLotService, never()).stocktakeAdjust(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), anyString(), any());
+        verify(writeOffRepository, never()).save(any());
     }
 
     @Test

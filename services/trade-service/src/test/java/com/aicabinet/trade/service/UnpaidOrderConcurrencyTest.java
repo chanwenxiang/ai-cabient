@@ -1,5 +1,6 @@
 package com.aicabinet.trade.service;
 
+import com.aicabinet.common.dto.UnpaidOrderActionResultDto;
 import com.aicabinet.trade.domain.CabinetOrder;
 import com.aicabinet.trade.domain.CabinetOrderLine;
 import com.aicabinet.trade.mapper.AdminAuditLogMapper;
@@ -38,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -88,6 +90,80 @@ class UnpaidOrderConcurrencyTest {
                 notificationService, distributedLockService, apiRateLimitService,
                 opsExceptionService, unpaidDunningService, new TrackingTxManager(), payScoreOrderMapper,
                 org.mockito.Mockito.mock(PlatformCouponCostLedgerService.class));
+        // P1-2（2026-12-31）：有效实收单源在 mock 下按同式实现 max(流水净额, 冻结实收−已退)，
+        // 避免单测口径与 OrderPaymentLedgerService.effectivePaidNetCents 漂移。
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            // A（2026-12-31 第三轮复审）：单源 = max(0, max(流水毛额, 冻结实收) − max(流水退款, 订单列已退))
+            // —— 必须扣「订单列已退」的 excess（流水无 REFUND 行时旧口径会多算）。
+            int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+            int ledgerRefunded = orderPaymentService.refundedCompletedCents(o.getOrderId());
+            int ledgerNet = orderPaymentService.netCompletedCents(o.getOrderId());
+            int ledgerGross = charged > 0 ? charged : Math.max(0, ledgerNet + ledgerRefunded);
+            int gross = Math.max(Math.max(0, ledgerGross), Math.max(0, o.getPaidAmountCents()));
+            int refunded = Math.max(Math.max(0, ledgerRefunded), Math.max(0, o.getRefundedCents()));
+            return Math.max(0, gross - refunded);
+        });
+
+        // P1-2（2026-12-31 复审）：finalize 的足额证据只认独立来源（流水毛额 + 显式基数）。
+        // mock 下把 chargedCompletedCents 折算成「毛额」，未 stub 时退化为 netCompletedCents，
+        // 与各用例原本的 net 语义保持一致；显式基数（HISTORICAL_BASE）默认 0。
+        lenient().when(orderPaymentService.independentGrossReceivedCents(anyString())).thenAnswer(inv -> {
+            String id = inv.getArgument(0);
+            int charged = orderPaymentService.chargedCompletedCents(id);
+            int base = orderPaymentService.historicalBaseCents(id);
+            return (charged > 0 || base > 0) ? charged + base
+                    : Math.max(0, orderPaymentService.netCompletedCents(id));
+        });
+        lenient().when(orderPaymentService.independentNetReceivedCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            int gross = orderPaymentService.independentGrossReceivedCents(o.getOrderId());
+            int refunded = Math.max(o.getRefundedCents(), orderPaymentService.refundedCompletedCents(o.getOrderId()));
+            return Math.max(0, gross - refunded);
+        });
+        // A2 残留3（2027-01-02 复审）：finalizeCollected 的收口证据改用 session 维度
+        // （本单 + 同 session 旧单）；单测里等价于 independent*（无同 session 旧单）。
+        lenient().when(orderPaymentService.sessionIndependentGrossReceivedCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            return o == null ? 0 : orderPaymentService.independentGrossReceivedCents(o.getOrderId());
+        });
+        lenient().when(orderPaymentService.sessionIndependentNetReceivedCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            return o == null ? 0 : orderPaymentService.independentNetReceivedCents(o);
+        });
+        lenient().when(orderPaymentService.unmaterializedBaseCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            return Math.max(0, o.getPaidAmountCents()
+                    - orderPaymentService.independentGrossReceivedCents(o.getOrderId()));
+        });
+        lenient().when(orderPaymentService.fullyRefunded(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return false;
+            }
+            int gross = Math.max(o.getPaidAmountCents(),
+                    orderPaymentService.independentGrossReceivedCents(o.getOrderId()));
+            int refunded = Math.max(o.getRefundedCents(), orderPaymentService.refundedCompletedCents(o.getOrderId()));
+            return gross > 0 && refunded >= gross;
+        });
+        // A3（2027-01-02）：催缴单一口径 unpaidCents = max(0, 应付 − 有效实收)
+        lenient().when(orderPaymentService.unpaidCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            return Math.max(0, o.getTotalAmountCents() - orderPaymentService.effectivePaidNetCents(o));
+        });
+
     }
 
     /** B1-B 形态钉：补缴入口不得再挂外层事务（否则行锁又会横跨渠道 HTTP）。 */
@@ -387,6 +463,292 @@ class UnpaidOrderConcurrencyTest {
         assertTrue(data.getValue().get("thing2").matches("¥12\\.00 \\d{2}-\\d{2} \\d{2}:\\d{2}"));
     }
 
+    /**
+     * A（2026-12-31 第三轮复审）：订单列已退 300 但流水无 REFUND 行时，催缴金额必须扣这 300
+     * （有效实收 700 ⇒ 欠 300），旧口径会按 1000 少报/不催。
+     */
+    @Test
+    void remind_excessRefundColumn_reportsNetUnpaidAmount() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-EXC-REMIND");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PENDING");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(300);
+        when(orderRepository.findByIdForUpdate("O-EXC-REMIND")).thenReturn(Optional.of(order));
+        when(auditLogRepository.findByTargetTypeAndTargetIdOrderByCreatedAtAsc("ORDER", "O-EXC-REMIND"))
+                .thenReturn(List.of());
+        when(unpaidDunningService.remindByOfficial(any(), any(), anyLong()))
+                .thenReturn(new UnpaidDunningService.DunningResult(false, "NONE", "未配置公众号催付模板"));
+        when(userInfoRepository.findById(10001L)).thenReturn(Optional.empty());
+
+        service.remind(100L, "O-EXC-REMIND");
+
+        verify(unpaidDunningService).remindByOfficial(any(), any(), eq(300L));
+    }
+
+    // ── A1（2027-01-02 复审）：混合未物化基数单扣款前拦截（绝不先扣后 409）──────────────
+
+    /**
+     * A1：历史已付 400 / 应付 1000 / 无 HISTORICAL_BASE 标记行 ⇒ 补缴在**扣款前**被拦
+     * （409 + HIGH `CHARGE_BLOCKED_UNMAT_BASE`），一分未扣、订单保持 PENDING。
+     */
+    @Test
+    void collectByUser_unmaterializedBase_blockedBeforeCharge_noMoneyMoves() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-UNMAT-BLK");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-UNMAT");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(400);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-UNMAT-BLK"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-UNMAT-BLK")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-UNMAT-BLK")).thenReturn(0);
+        when(orderPaymentService.chargedCompletedCents("O-UNMAT-BLK")).thenReturn(0);
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "订单含未核验的历史冻结实收（未物化基数 400 分），补缴前需人工核验；已拒绝扣款"))
+                .when(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.collectByUser(10001L, "O-UNMAT-BLK", null));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order);
+        // 扣款前被拦：任何扣款入口都不得被调用（一分未扣）
+        verify(orderPaymentService, never()).resolveChargePlan(any(), any());
+        verify(orderPaymentService, never()).chargeOrderWithPlan(any(), any(), any());
+        verify(orderPaymentService, never()).chargeOrder(any(), any());
+        assertEquals("PENDING", order.getStatus(), "被拦后订单保持待支付");
+    }
+
+    /**
+     * A1：同幂等键重试仍然被拦、仍然一分未扣（不重复扣、也不因失败把订单短路成已付/已关）。
+     */
+    @Test
+    void collectByUser_unmaterializedBase_retryStillBlocked_noDoubleCharge_noShortCircuit() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-UNMAT-RETRY");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-UNMAT-R");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(400);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-UNMAT-RETRY"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-UNMAT-RETRY")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-UNMAT-RETRY")).thenReturn(0);
+        when(orderPaymentService.chargedCompletedCents("O-UNMAT-RETRY")).thenReturn(0);
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "订单含未核验的历史冻结实收（未物化基数 400 分），补缴前需人工核验；已拒绝扣款"))
+                .when(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order);
+
+        for (int i = 0; i < 2; i++) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> service.collectByUser(10001L, "O-UNMAT-RETRY", null));
+            assertEquals(HttpStatus.CONFLICT, ex.getStatusCode(), "第 " + (i + 1) + " 次重试仍被拦");
+        }
+        verify(orderPaymentService, times(2)).guardUnmaterializedBaseBeforeCharge(order);
+        verify(orderPaymentService, never()).chargeOrderWithPlan(any(), any(), any());
+        verify(orderPaymentService, never()).chargeOrder(any(), any());
+        assertEquals("PENDING", order.getStatus(), "多次被拦不得短路成已付/已关");
+    }
+
+    /**
+     * A1：人工核验并物化基数（HISTORICAL_BASE 400）后，补缴 600 可正常收口 PAID
+     * （独立来源毛额 = 流水 600 + 基数 400 = 1000 ≥ 应付），且 guard 在 resolveChargePlan 之前。
+     */
+    @Test
+    void collectByUser_afterBaseMaterialized_chargesDifferenceAndFinalizes() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-UNMAT-MAT");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-UNMAT-M");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(400);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-UNMAT-MAT"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-UNMAT-MAT")).thenReturn(Optional.of(order));
+        // 物化后：独立来源毛额 = 流水毛额 + 显式基数 400（扣 600 前 0+400=400，扣后 600+400=1000）
+        java.util.concurrent.atomic.AtomicBoolean charged = new java.util.concurrent.atomic.AtomicBoolean(false);
+        when(orderPaymentService.netCompletedCents("O-UNMAT-MAT")).thenAnswer(inv -> charged.get() ? 1000 : 0);
+        when(orderPaymentService.chargedCompletedCents("O-UNMAT-MAT")).thenAnswer(inv -> charged.get() ? 600 : 0);
+        when(orderPaymentService.historicalBaseCents("O-UNMAT-MAT")).thenReturn(400);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.BALANCE));
+        org.mockito.Mockito.doAnswer(inv -> {
+            charged.set(true);
+            return null;
+        }).when(orderPaymentService).chargeOrderWithPlan(any(), any(), any());
+        when(couponService.selectBestCoupon(eq(10001L), eq(1000), any()))
+                .thenReturn(java.util.Optional.empty());
+
+        service.collectByUser(10001L, "O-UNMAT-MAT", null);
+
+        assertEquals("PAID", order.getStatus(), "物化基数后补缴 600 应能收口 PAID");
+        verify(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order);
+        verify(orderPaymentService).chargeOrderWithPlan(eq(order), isNull(), any());
+    }
+
+    /**
+     * A2（2027-01-02 复审）：excess 全额流水单（流水 CHARGE 1000 已完成 + 订单列 refunded_cents=300、
+     * 流水无 REFUND 行 ⇒ 有效实收 700）——collectByUser 按差额 300 补收后能收口 PAID
+     * （独立来源净实收 = 毛额 1300 − 已退 300 = 1000 ≥ 应付 1000）。
+     */
+    @Test
+    void collectByUser_excessRefundNetShortfall_chargesDifferenceAndFinalizes() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-EXC-1");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-EXC");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(300);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-EXC-1"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-EXC-1")).thenReturn(Optional.of(order));
+        // 补收差额 300 前：流水毛额 1000（有效实收 700）；补收后：流水毛额 1300（有效实收 1000）
+        java.util.concurrent.atomic.AtomicBoolean charged = new java.util.concurrent.atomic.AtomicBoolean(false);
+        when(orderPaymentService.chargedCompletedCents("O-EXC-1")).thenAnswer(inv -> charged.get() ? 1300 : 1000);
+        when(orderPaymentService.netCompletedCents("O-EXC-1")).thenAnswer(inv -> charged.get() ? 1300 : 1000);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.BALANCE));
+        org.mockito.Mockito.doAnswer(inv -> {
+            charged.set(true);
+            return null;
+        }).when(orderPaymentService).chargeOrderWithPlan(any(), any(), any());
+        when(couponService.selectBestCoupon(eq(10001L), eq(1000), any()))
+                .thenReturn(java.util.Optional.empty());
+
+        service.collectByUser(10001L, "O-EXC-1", null);
+
+        assertEquals("PAID", order.getStatus(), "差额补收 300 后（净额 1000）应能收口 PAID");
+        verify(orderPaymentService).chargeOrderWithPlan(eq(order), isNull(), any());
+        assertEquals(0, orderPaymentService.unpaidCents(order), "收口后未收归 0");
+    }
+
+    /** A1：guard 必须在 resolveChargePlan（选腿）之前调用（扣款前拦截，不是扣款后）。 */
+    @Test
+    void collectByUser_guardRunsBeforeResolveChargePlan() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-GUARD-ORDER");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-GUARD");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(0);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-GUARD-ORDER"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-GUARD-ORDER")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-GUARD-ORDER")).thenReturn(0, 1000);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.BALANCE));
+        when(couponService.selectBestCoupon(eq(10001L), eq(1000), any()))
+                .thenReturn(java.util.Optional.empty());
+
+        service.collectByUser(10001L, "O-GUARD-ORDER", null);
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(orderPaymentService);
+        inOrder.verify(orderPaymentService).guardUnmaterializedBaseBeforeCharge(order);
+        inOrder.verify(orderPaymentService, org.mockito.Mockito.atLeastOnce()).resolveChargePlan(order, null);
+        inOrder.verify(orderPaymentService).chargeOrderWithPlan(eq(order), isNull(), any());
+    }
+
+    // ── A3（2027-01-02 复审）：催缴两通道走 unpaidCents 单一口径，未付 0 不发 ────────────
+
+    /** A3：回退模板（通用消费者模板）金额也走未收差额，不按应付全额报高。 */
+    @Test
+    void remind_fallbackTemplate_usesUnpaidDifference() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-FALLBACK");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PENDING");
+        order.setTotalAmountCents(1200);
+        order.setPaidAmountCents(400);
+        when(orderRepository.findByIdForUpdate("O-FALLBACK")).thenReturn(Optional.of(order));
+        when(auditLogRepository.findByTargetTypeAndTargetIdOrderByCreatedAtAsc("ORDER", "O-FALLBACK"))
+                .thenReturn(List.of());
+        UserInfo user = new UserInfo();
+        user.setUserId(10001L);
+        user.setWxOpenId("openid-1");
+        when(userInfoRepository.findById(10001L)).thenReturn(Optional.of(user));
+        // 专用模板未配置 ⇒ 回退通用消费者模板（旧实现在这里按 total 报 ¥12.00）
+        when(systemConfigService.getValue(anyString(), anyString())).thenReturn("");
+        when(weChatMiniAppProperties.resolveConsumerTemplateId()).thenReturn("consumer-tpl");
+        when(weChatMiniAppClient.sendSubscribeMessage(eq("openid-1"), eq("consumer-tpl"),
+                eq("pages/orders/orders"), anyMap(), eq(MiniAppTarget.CONSUMER))).thenReturn(true);
+        when(unpaidDunningService.remindByOfficial(any(), any(), anyLong()))
+                .thenReturn(new UnpaidDunningService.DunningResult(false, "NONE", "未配置公众号催付模板"));
+
+        service.remind(100L, "O-FALLBACK");
+
+        verify(unpaidDunningService).remindByOfficial(any(), any(), eq(800L));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, String>> data = ArgumentCaptor.forClass(Map.class);
+        verify(weChatMiniAppClient).sendSubscribeMessage(eq("openid-1"), eq("consumer-tpl"),
+                eq("pages/orders/orders"), data.capture(), eq(MiniAppTarget.CONSUMER));
+        assertTrue(data.getValue().get("thing2").startsWith("¥8.00 "),
+                "回退模板金额应为未收差额 8.00：" + data.getValue().get("thing2"));
+    }
+
+    /** A3：已付足（未收 0）⇒ 两个通道都不发催缴。 */
+    @Test
+    void remind_paidInFull_skipsAllChannels() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-PAIDFULL");
+        order.setUserId(10001L);
+        order.setDeviceId("CAB-1");
+        order.setStatus("PENDING");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(1000);
+        when(orderRepository.findByIdForUpdate("O-PAIDFULL")).thenReturn(Optional.of(order));
+
+        UnpaidOrderActionResultDto result = service.remind(100L, "O-PAIDFULL");
+
+        assertFalse(result.notified(), "已付足不得发催缴");
+        assertTrue(result.message().contains("已付足"), result.message());
+        verify(unpaidDunningService, never()).remindByOfficial(any(), any(), anyLong());
+        verify(weChatMiniAppClient, never()).sendSubscribeMessage(anyString(), anyString(), anyString(),
+                anyMap(), any());
+        verify(unpaidDunningService, never()).remindBySms(any(), anyBoolean());
+    }
+
+    /** A3：自动短信档（批量催缴）遇到已付足单直接跳过（不调 remindBySms、不打标）。 */
+    @Test
+    void autoRemind_smsBand_skipsPaidInFullOrder() {
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_SMS_DELAY_MINUTES, 720)).thenReturn(720);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_AFTER_MINUTES, 1440)).thenReturn(1440);
+        when(systemConfigService.getInt(SystemConfigService.UNPAID_CALL_MIN_CENTS, 2000)).thenReturn(2000);
+        CabinetOrder paidFull = new CabinetOrder();
+        paidFull.setOrderId("O-AUTO-PAID");
+        paidFull.setUserId(10001L);
+        paidFull.setStatus("PENDING");
+        paidFull.setTotalAmountCents(1000);
+        paidFull.setPaidAmountCents(1000);
+        paidFull.setCreatedAt(java.time.Instant.now().minus(java.time.Duration.ofHours(13)));
+
+        when(orderRepository.findPendingForCallTodo(any(), any(), any(), eq(200))).thenReturn(List.of());
+        when(orderRepository.findPendingForSmsDunning(any(), any(), any(), eq(200)))
+                .thenReturn(List.of(paidFull), List.of());
+        when(payScoreOrderMapper.findByOrderId("O-AUTO-PAID")).thenReturn(List.of());
+
+        service.autoRemindUnpaidOrders();
+
+        verify(unpaidDunningService, never()).remindBySms(any(), anyBoolean());
+        verify(orderRepository, never()).markSmsDunned(any(), any());
+    }
+
     // ── MA-154：支付入口的归属闸（钱会动的那条；此前只钉过「锁忙」与本人正向）──────
 
     @Test
@@ -514,6 +876,130 @@ class UnpaidOrderConcurrencyTest {
                 OrderPaymentService.orderPaymentLockKey("O-NET-FULL"));
     }
 
+    /**
+     * P0-2（2026-12-31）：历史已付单无 payment_operation 流水，paid_amount_cents=300 覆盖应付
+     * ⇒ /pay（collectByUser）必须直接收口 PAID，绝不发起二次扣款。
+     */
+    @Test
+    void collectByUser_historicalPaidNoLedger_marksPaidWithoutCharge() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-HIST-PAID");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-HIST");
+        order.setTotalAmountCents(300);
+        order.setPaidAmountCents(300);
+        order.setPaymentOperationId("OP-HIST");
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-HIST-PAID"), 60L, 5L))
+                .thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-HIST-PAID")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-HIST-PAID")).thenReturn(0);
+
+        service.collectByUser(10001L, "O-HIST-PAID", null);
+
+        assertEquals("PAID", order.getStatus(), "historical paid order must close PAID from paidAmountCents fact");
+        org.mockito.Mockito.verify(orderPaymentService, org.mockito.Mockito.never())
+                .resolveChargePlan(any(), any());
+        org.mockito.Mockito.verify(orderPaymentService, org.mockito.Mockito.never())
+                .chargeOrder(any(), any());
+        org.mockito.Mockito.verify(orderPaymentService, org.mockito.Mockito.never())
+                .chargeOrderWithPlan(any(), any(), any());
+    }
+
+    /**
+     * P1-2（2026-12-31 复审）：收口证据只认独立来源（流水毛额 + 显式历史基数），不得自证——
+     * 冻结实收 400 没有流水也没有 HISTORICAL_BASE 标记时，补缴收口必须拒绝（保持 PENDING）
+     * 并落 HIGH 卡（FINALIZE_PAID_BASE_UNVERIFIED）转人工核验。
+     */
+    @Test
+    void collectByUser_unmaterializedFrozenBase_refusesFinalizeAndReportsHigh() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-BASE-UNVERIFIED");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-BASE");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(400);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-BASE-UNVERIFIED"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-BASE-UNVERIFIED")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-BASE-UNVERIFIED")).thenReturn(0);
+        when(orderPaymentService.chargedCompletedCents("O-BASE-UNVERIFIED")).thenReturn(0);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.BALANCE));
+        when(couponService.selectBestCoupon(eq(10001L), eq(1000), any()))
+                .thenReturn(java.util.Optional.empty());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.collectByUser(10001L, "O-BASE-UNVERIFIED", null));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("PENDING", order.getStatus(), "证据不足必须保持待支付，不得置 PAID");
+        verify(opsExceptionService).reportHighIndependent(
+                eq("FINALIZE_PAID_BASE_UNVERIFIED"), any(), any(), any(), contains("未物化基数"));
+    }
+
+    /** P1-2：刚好足额 / 多收 都能收口；零元单无需证据。 */
+    @Test
+    void collectByUser_exactAndOverpay_finalizePaid() {
+        CabinetOrder exact = new CabinetOrder();
+        exact.setOrderId("O-EXACT");
+        exact.setUserId(10001L);
+        exact.setStatus("PENDING");
+        exact.setSessionId("S-EXACT");
+        exact.setTotalAmountCents(350);
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-EXACT"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-EXACT")).thenReturn(Optional.of(exact));
+        when(orderPaymentService.netCompletedCents("O-EXACT")).thenReturn(350);
+        service.collectByUser(10001L, "O-EXACT", null);
+        assertEquals("PAID", exact.getStatus(), "刚好足额应收口 PAID");
+
+        CabinetOrder over = new CabinetOrder();
+        over.setOrderId("O-OVER");
+        over.setUserId(10001L);
+        over.setStatus("PENDING");
+        over.setSessionId("S-OVER");
+        over.setTotalAmountCents(350);
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-OVER"), 60L, 5L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-OVER")).thenReturn(Optional.of(over));
+        when(orderPaymentService.netCompletedCents("O-OVER")).thenReturn(400);
+        service.collectByUser(10001L, "O-OVER", null);
+        assertEquals("PAID", over.getStatus(), "多收（400 ≥ 350）也应能收口");
+    }
+
+    /** P0-2 部分支付口径：历史单 paid_amount_cents=400/1000 未付足 ⇒ 仍需走补缴（不误判已付）。 */
+    @Test
+    void collectByUser_historicalPartialPaid_stillNeedsCollect() {
+        CabinetOrder order = new CabinetOrder();
+        order.setOrderId("O-HIST-PART");
+        order.setUserId(10001L);
+        order.setStatus("PENDING");
+        order.setSessionId("S-HIST-PART");
+        order.setTotalAmountCents(1000);
+        order.setPaidAmountCents(400);
+
+        when(distributedLockService.tryLock(
+                OrderPaymentService.orderPaymentLockKey("O-HIST-PART"), 60L, 5L))
+                .thenReturn(true);
+        when(orderRepository.findByIdForUpdate("O-HIST-PART")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-HIST-PART")).thenReturn(0, 1000);
+        when(orderPaymentService.resolveChargePlan(any(), any())).thenReturn(
+                OrderPaymentService.ChargePlan.of(OrderPaymentService.ChargeLeg.BALANCE));
+        when(couponService.selectBestCoupon(eq(10001L), eq(1000), any()))
+                .thenReturn(java.util.Optional.empty());
+
+        service.collectByUser(10001L, "O-HIST-PART", null);
+
+        assertEquals("PAID", order.getStatus());
+        org.mockito.Mockito.verify(orderPaymentService, org.mockito.Mockito.atLeastOnce()).resolveChargePlan(order, null);
+        org.mockito.Mockito.verify(orderPaymentService).chargeOrderWithPlan(eq(order), isNull(), any());
+    }
+
     /** F1-C 净额三分支②：净额部分覆盖（F1 竞态单）⇒ 委托 chargeOrder 按净额口径只补差额。 */
     /** B1-B1 结构验证：prepare/finalize 在 tx 内，渠道 HTTP 在 tx 外（真栈 pg_locks 需真实慢渠道）。 */
     @Test
@@ -600,8 +1086,8 @@ class UnpaidOrderConcurrencyTest {
         assertEquals("PENDING", order.getStatus());
         verify(orderPaymentService).recordReconciledCharge(order, 100, "WECHAT", 40, "TXN-R");
         verify(orderPaymentService).finalizeChargePending("O-R", "TXN-R");
-        verify(opsExceptionService).report(eq("CHARGE_PENDING_RECONCILE_MANUAL"), eq("HIGH"),
-                any(), eq("渠道扣款成功但无法自动收口"), contains("订单总额"));
+        verify(opsExceptionService).reportHighIndependent(eq("CHARGE_PENDING_RECONCILE_MANUAL"),
+                any(), any(), eq("渠道扣款成功但无法自动收口"), contains("订单总额"));
     }
 
     private static CabinetOrder reconcileOrder(int totalCents) {

@@ -39,6 +39,10 @@ public class SettlementWaiveRefundService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ProviderProfitSharingService providerProfitSharingService;
 
+    /** P1-3：免除但退不回去的冻结基数要留 HIGH 痕迹（可选注入，单测不装配时不落卡）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OpsExceptionService opsExceptionService;
+
     /** 退款终态通知；同步、mock、争议免单与续跑统一在本 finalizer 收口。 */
     @org.springframework.beans.factory.annotation.Autowired
     private NotificationService notificationService;
@@ -103,13 +107,45 @@ public class SettlementWaiveRefundService {
                 throw new org.springframework.web.server.ResponseStatusException(
                         org.springframework.http.HttpStatus.CONFLICT, "退款尚未确认，请稍后重试");
             }
+            // P1-3（2026-12-31 复审）：应退总额 / 已退总额 / 免除总额分别对账，不重复：
+            //   refundCents  = 可原路退的流水净额（真金白银退回去）
+            //   waivedCents  = 有效实收里「没有流水支撑、退不回去」的冻结基数（只能免单挂账，不得写成已退）
+            // 免除部分必须留痕转人工（独立事务 HIGH 卡），不得静默当已退。
+            if (prep.waivedCents() > 0 && opsExceptionService != null) {
+                try {
+                    opsExceptionService.reportHighIndependent("WAIVE_UNREFUNDABLE_BASE",
+                            new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                                    prep.order().getDeviceId(), prep.order().getSessionId(),
+                                    prep.order().getOrderId(), prep.order().getUserId()),
+                            null,
+                            "免单含无法原路退的冻结基数，需人工处置",
+                            "orderId=" + prep.order().getOrderId() + " 应退(流水可退)=" + prep.refundCents()
+                                    + " 分、免除(无流水冻结基数)=" + prep.waivedCents()
+                                    + " 分、冻结实收=" + prep.order().getPaidAmountCents()
+                                    + " 分：免除部分未原路退回，请人工核实后处置（勿直接改 refunded_cents）");
+                } catch (RuntimeException e) {
+                    log.error("waive unrefundable base report failed order={}", prep.order().getOrderId(), e);
+                }
+            }
             int refunded = self.finalizeWaiveRefund(prep);
             orderPaymentService.markRefundContextDone(prep.order().getOrderId(), context.resumeToken());
             return refunded;
         });
     }
 
-    public record WaiveRefundPrep(CabinetOrder order, int refundCents, String reason, boolean restoreInventory) {}
+    /**
+     * 免单退款准备结果。
+     *
+     * @param refundCents 可原路退的金额（流水净额口径，真退回去的钱）
+     * @param waivedCents 免除但退不回去的金额（无流水支撑的冻结基数；只免单挂账，**不写 refunded_cents**）
+     */
+    public record WaiveRefundPrep(CabinetOrder order, int refundCents, int waivedCents, String reason,
+                                  boolean restoreInventory) {
+        /** 兼容既有 4 参构造（续跑/单测）：无免除部分。 */
+        public WaiveRefundPrep(CabinetOrder order, int refundCents, String reason, boolean restoreInventory) {
+            this(order, refundCents, 0, reason, restoreInventory);
+        }
+    }
 
     @Transactional
     public WaiveRefundPrep prepareWaiveRefund(String sessionId, boolean restoreInventory) {
@@ -129,11 +165,18 @@ public class SettlementWaiveRefundService {
         if (CabinetConstants.ORDER_STATUS_REFUNDED.equals(order.getStatus())) {
             return null;
         }
-        int amount = Math.max(0, orderPaymentService.netCompletedCents(order.getOrderId()));
+        // P1-3（2026-12-31 复审）：混合形态（渠道腿/钱包腿/流水/冻结基数/免除）逐项对账——
+        //   应退总额 = 流水可退（流水毛额 − 已退总额，走 prepareOrderRefund 同一口径）
+        //   免除总额 = 有效实收 − 应退（无流水支撑的冻结基数，退不回去，只能免单挂账）
+        // 旧实现把「有效实收」整笔当退款额：refundOrder 被流水夹到 600 只退 600，finalize 却把
+        // refunded_cents 写成 1000（虚假已退），且 400 的基数去向无人知晓。
+        int refundable = Math.max(0, orderPaymentService.refundableCents(order));
+        int effective = Math.max(0, orderPaymentService.effectivePaidNetCents(order));
+        int waived = Math.max(0, effective - refundable);
         String reason = restoreInventory ? "争议免单退款(回库)" : "争议免单退款(不回库)";
-        log.info("waive prepare session={} order={} refund={} restoreInventory={}",
-                session.getSessionId(), order.getOrderId(), amount, restoreInventory);
-        return new WaiveRefundPrep(order, amount, reason, restoreInventory);
+        log.info("waive prepare session={} order={} refundable={} waived={} effective={} restoreInventory={}",
+                session.getSessionId(), order.getOrderId(), refundable, waived, effective, restoreInventory);
+        return new WaiveRefundPrep(order, refundable, waived, reason, restoreInventory);
     }
 
     @Transactional
@@ -150,6 +193,8 @@ public class SettlementWaiveRefundService {
         if (order.getRefundedAt() == null) {
             order.setRefundedAt(java.time.Instant.now());
         }
+        // P1-3：refunded_cents 只能等于「真退回去的钱」= prep.refundCents（可原路退的流水净额）；
+        // waivedCents（免除但退不回去的冻结基数）不得写成已退，否则对账虚增已退额。
         if (prep.refundCents() > 0 && order.getRefundedCents() < prep.refundCents()) {
             int flowDelta = prep.refundCents() - Math.max(0, order.getRefundedCents());
             order.setRefundedCents(prep.refundCents());

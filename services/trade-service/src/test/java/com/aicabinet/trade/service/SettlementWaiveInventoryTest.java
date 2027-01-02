@@ -71,6 +71,37 @@ class SettlementWaiveInventoryTest {
             s.setSessionId(inv.getArgument(0));
             return Optional.of(s);
         });
+        // P1-2（2026-12-31）：有效实收单源在 mock 下按同式实现 max(流水净额, 冻结实收−已退)，
+        // 避免单测口径与 OrderPaymentLedgerService.effectivePaidNetCents 漂移。
+        // P1-3（2026-12-31 复审）：应退总额 = 可原路退（流水毛额 − 已退），mock 下按同式委托
+        lenient().when(orderPaymentService.refundableCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+            int refunded = Math.max(o.getRefundedCents(), orderPaymentService.refundedCompletedCents(o.getOrderId()));
+            if (charged > 0) {
+                return Math.max(0, charged - refunded);
+            }
+            return Math.max(0, orderPaymentService.netCompletedCents(o.getOrderId()));
+        });
+        lenient().when(orderPaymentService.effectivePaidNetCents(any())).thenAnswer(inv -> {
+            CabinetOrder o = inv.getArgument(0);
+            if (o == null) {
+                return 0;
+            }
+            // A（2026-12-31 第三轮复审）：单源 = max(0, max(流水毛额, 冻结实收) − max(流水退款, 订单列已退))
+            // —— 必须扣「订单列已退」的 excess（流水无 REFUND 行时旧口径会多算）。
+            int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+            int ledgerRefunded = orderPaymentService.refundedCompletedCents(o.getOrderId());
+            int ledgerNet = orderPaymentService.netCompletedCents(o.getOrderId());
+            int ledgerGross = charged > 0 ? charged : Math.max(0, ledgerNet + ledgerRefunded);
+            int gross = Math.max(Math.max(0, ledgerGross), Math.max(0, o.getPaidAmountCents()));
+            int refunded = Math.max(Math.max(0, ledgerRefunded), Math.max(0, o.getRefundedCents()));
+            return Math.max(0, gross - refunded);
+        });
+
     }
 
     /** I3: WAIVE 默认回库 → restoreForOrder，不写 REFUND_KEPT。 */
@@ -144,6 +175,97 @@ class SettlementWaiveInventoryTest {
         settlementService.waiveAndRefund(session, false);
         verify(inventoryService).recordRefundKeptGoods(anyString(), anyList(), anyMap(), eq("O-KEPT-RETRY"));
         assertEquals("REFUNDED", order.getStatus());
+    }
+
+    /**
+     * P1-3（2026-12-31 复审）：混合形态（流水 600 + 无流水冻结基数 400）免单——
+     * 只退流水能退的 600，refunded_cents 只能写 600（不得写成 1000 的虚假已退），
+     * 400 的免除部分落 HIGH 卡转人工。
+     */
+    @Test
+    void waiveAndRefund_mixedForm_refundsLedgerPartOnly_andNeverInflatesRefundedCents() {
+        ShoppingSession session = session("S-MIX");
+        CabinetOrder order = deductedOrder("O-MIX", "S-MIX");
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(0);
+        order.setInventoryDeducted(false);
+
+        when(orderRepository.findBySessionId("S-MIX")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-MIX")).thenReturn(Optional.of(order));
+        // 流水：CHARGE 600（可退 600）；冻结实收 1000（含 400 无流水基数）
+        when(orderPaymentService.netCompletedCents("O-MIX")).thenReturn(600);
+        when(orderPaymentService.chargedCompletedCents("O-MIX")).thenReturn(600);
+        when(orderPaymentService.refundOrder(any(), eq(600), anyString(), any(), any()))
+                .thenAnswer(inv -> {
+                    order.setRefundedCents(order.getRefundedCents() + 600);
+                    return true;
+                });
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-MIX", "MERCHANT");
+
+        int refunded = settlementService.waiveAndRefund(session, false);
+
+        assertEquals(600, refunded, "只退流水能退的 600（不得把 1000 当退款额）");
+        assertEquals(600, order.getRefundedCents(), "refunded_cents 只能写实际退回去的 600");
+        assertEquals("REFUNDED", order.getStatus());
+    }
+
+    /**
+     * A（2026-12-31 第三轮复审）：订单列已退 300、流水只有 CHARGE 1000（无 REFUND 行）时，
+     * 有效实收必须扣这 300（=700）⇒ 免单免除额 waived=0，不得虚高成 300。
+     */
+    @Test
+    void waiveAndRefund_excessRefundColumn_doesNotInflateWaivedAmount() {
+        ShoppingSession session = session("S-EXC");
+        CabinetOrder order = deductedOrder("O-EXC", "S-EXC");
+        order.setPaidAmountCents(1000);
+        order.setRefundedCents(300);
+        order.setInventoryDeducted(false);
+
+        when(orderRepository.findBySessionId("S-EXC")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-EXC")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-EXC")).thenReturn(1000);
+        when(orderPaymentService.chargedCompletedCents("O-EXC")).thenReturn(1000);
+        when(orderPaymentService.refundOrder(any(), eq(700), anyString(), any(), any()))
+                .thenAnswer(inv -> {
+                    order.setRefundedCents(order.getRefundedCents() + 700);
+                    return true;
+                });
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-EXC", "MERCHANT");
+
+        int refunded = settlementService.waiveAndRefund(session, false);
+
+        assertEquals(700, refunded, "应退 = 流水毛额 1000 − 订单列已退 300 = 700（不得按 1000 退）");
+        assertEquals(1000, order.getRefundedCents(), "已退 300 + 本次 700 = 1000，不超过毛额");
+        assertEquals("REFUNDED", order.getStatus());
+    }
+
+    /**
+     * P1-3：纯免除形态（只有冻结基数 300、无流水）——一分钱也退不回去，不得调用退款，
+     * refunded_cents 必须保持 0（不得写虚假已退），状态照常 REFUNDED（免单成立）。
+     */
+    @Test
+    void waiveAndRefund_unmaterializedBaseOnly_waivesWithoutRefundingOrInflatingRefunded() {
+        ShoppingSession session = session("S-BASE");
+        CabinetOrder order = deductedOrder("O-BASE", "S-BASE");
+        order.setPaidAmountCents(300);
+        order.setRefundedCents(0);
+        order.setInventoryDeducted(false);
+
+        when(orderRepository.findBySessionId("S-BASE")).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate("O-BASE")).thenReturn(Optional.of(order));
+        when(orderPaymentService.netCompletedCents("O-BASE")).thenReturn(0);
+        when(orderPaymentService.chargedCompletedCents("O-BASE")).thenReturn(0);
+        when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        doNothing().when(revenueSplitService).voidSplitOnFullRefund("O-BASE", "MERCHANT");
+
+        int refunded = settlementService.waiveAndRefund(session, false);
+
+        assertEquals(0, refunded, "无流水可退：不产生退款额");
+        assertEquals(0, order.getRefundedCents(), "不得把 300 的冻结基数写成已退");
+        assertEquals("REFUNDED", order.getStatus(), "免单仍成立（订单置 REFUNDED）");
+        verify(orderPaymentService, never()).refundOrder(any(), org.mockito.ArgumentMatchers.anyInt(), anyString(), any(), any());
     }
 
     @Test

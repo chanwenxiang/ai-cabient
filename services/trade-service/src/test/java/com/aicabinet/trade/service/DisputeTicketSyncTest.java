@@ -104,6 +104,22 @@ class DisputeTicketSyncTest {
                 .thenReturn(true);
         org.mockito.Mockito.lenient().when(fileAttachmentService.listDisputeEvidence(anyString()))
                 .thenReturn(List.of());
+        // P1-2（2026-12-31）：有效实收单源在 mock 下按同式实现 max(流水净额, 冻结实收−已退)，
+        // 否则各用例 stub 的 netCompletedCents 会变成无用桩（STRICT_STUBS 报 UnnecessaryStubbing）。
+        org.mockito.Mockito.lenient().when(orderPaymentService.effectivePaidNetCents(any()))
+                .thenAnswer(inv -> {
+                    CabinetOrder o = inv.getArgument(0);
+                    if (o == null) {
+                        return 0;
+                    }
+                    int charged = orderPaymentService.chargedCompletedCents(o.getOrderId());
+                    int ledgerRefunded = orderPaymentService.refundedCompletedCents(o.getOrderId());
+                    int ledgerNet = orderPaymentService.netCompletedCents(o.getOrderId());
+                    int ledgerGross = charged > 0 ? charged : Math.max(0, ledgerNet + ledgerRefunded);
+                    int gross = Math.max(Math.max(0, ledgerGross), Math.max(0, o.getPaidAmountCents()));
+                    int refunded = Math.max(Math.max(0, ledgerRefunded), Math.max(0, o.getRefundedCents()));
+                    return Math.max(0, gross - refunded);
+                });
     }
 
     @Test

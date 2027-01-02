@@ -270,6 +270,16 @@ public class PayScoreOrderNotifyService {
             op.setReason("微信支付分扣款到账（回调）");
             paymentOperationMapper.insert(op);
         }
+        // A2 残留3（2027-01-02 复审）：DONE 到账也看**有效实收净额**——已收净额覆盖应付才置 PAID + 分账；
+        // 净额不足（同 session 旧单部分补缴 / 全额后退款 / 回调实扣金额小于应付）不得置 PAID（少收还分账），
+        // 保持 PENDING 走差额补收 + 催缴，并落 HIGH 交运营核对。
+        int netReceived = new OrderPaymentLedgerService(paymentOperationMapper).effectivePaidNetCents(order);
+        if (order.getTotalAmountCents() > 0 && netReceived < order.getTotalAmountCents()) {
+            log.error("wechat payscore DONE with insufficient net order={} outOrderNo={} net={} total={}",
+                    order.getOrderId(), po.getOutOrderNo(), netReceived, order.getTotalAmountCents());
+            reportDoneUnderpaid(po, order, amount, netReceived);
+            return;
+        }
 // R21-2（支付分回调审计）：结算收口时该单还是 USER_PAYING（微信尚未扣款），
         // finalizePaidSettlement.freezePaidAmount 那时没有 COMPLETED 的 CHARGE 流水，
         // paidAmountCents 留在 0。现在 CHARGE 流水已补插（上方 COMPLETED），必须在这里
@@ -279,7 +289,12 @@ public class PayScoreOrderNotifyService {
         // OrderPaymentService（后者依赖 PayScoreService，会成环），chargedCompletedCents
         // 走已注入的 paymentOperationMapper default 方法，口径与 V384 回填逐字一致。
 int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId());
-        int frozenPaidCents = Math.max(order.getPaidAmountCents(), grossCents);
+        // P1-2（2026-12-31 复审）：冻结规则收口到 OrderPaymentLedgerService.frozenPaidAfter 单源，
+        // 只认显式来源（流水毛额 + 显式历史基数 HISTORICAL_BASE 标记行）；无状态视图现场建一个。
+        int baseCents = new OrderPaymentLedgerService(paymentOperationMapper)
+                .historicalBaseCents(order.getOrderId());
+        int frozenPaidCents = OrderPaymentLedgerService.frozenPaidAfter(
+                order.getPaidAmountCents(), grossCents, baseCents);
         // #18（2026-12-10）：这里原来是 updateById(order) **整行覆盖**。order 是回调入口
         // selectById 读出的快照，refunded_cents / total_amount_cents 等由别的链路并发维护 ——
         // 整行回写会把并发退款刚落库的 refunded_cents 抹回旧值，payment_operation 的 REFUND 行
@@ -351,7 +366,13 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
      */
     private String paidEvidence(String payScoreState, CabinetOrder order) {
         if ("DONE".equals(payScoreState)) {
-            return "payscoreState=DONE";
+            // A2 残留3：DONE 也要看净额——已收净额覆盖应付才算「已收证据」；净额不足（旧单部分
+            // 补缴 / 全额后退款）不得短路，迟到失败事件照常记欠款/催缴（走差额补收）。
+            if (order == null || order.getTotalAmountCents() <= 0) {
+                return "payscoreState=DONE";
+            }
+            int net = new OrderPaymentLedgerService(paymentOperationMapper).effectivePaidNetCents(order);
+            return net >= order.getTotalAmountCents() ? "payscoreState=DONE" : null;
         }
         if (order != null && "PAID".equals(order.getStatus())
                 && (order.getTotalAmountCents() <= 0
@@ -385,6 +406,24 @@ int grossCents = paymentOperationMapper.chargedCompletedCents(order.getOrderId()
                     "支付分扣款失败但订单已置已支付且无实收证据", detail);
         } catch (Exception e) {
             log.warn("ops exception report failed order={}", order.getOrderId(), e);
+        }
+    }
+
+    /** A2 残留3：支付分 DONE 到账净额不足应付 —— 落 HIGH 交人工（订单保持待支付走差额补收）。 */
+    private void reportDoneUnderpaid(PayScoreOrder po, CabinetOrder order, int amount, int netReceived) {
+        String detail = "orderId=" + order.getOrderId() + " outOrderNo=" + po.getOutOrderNo()
+                + " 回调实扣=" + amount + " 分、已收净额=" + netReceived + " 分 < 应付="
+                + order.getTotalAmountCents() + " 分；未置 PAID、未分账，保持待支付走差额补收";
+        if (opsExceptionService == null) {
+            return;
+        }
+        try {
+            opsExceptionService.reportHighIndependent("PAYSCORE_DONE_UNDERPAID",
+                    new OpsExceptionService.ExceptionReport.ExceptionRefs(
+                            order.getDeviceId(), order.getSessionId(), order.getOrderId(), order.getUserId()),
+                    null, "支付分扣款到账净额不足应付", detail);
+        } catch (RuntimeException e) {
+            log.warn("payscore done underpaid report failed order={}", order.getOrderId(), e);
         }
     }
 
