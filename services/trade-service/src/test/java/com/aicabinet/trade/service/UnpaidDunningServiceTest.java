@@ -368,6 +368,9 @@ class UnpaidDunningServiceTest {
         order.setUserId(1001L);
         order.setTotalAmountCents(1334);
         order.setPaidAmountCents(400);
+        // 合并 batch①（真实投递闸）：SMS 需 notification_log 落 SMS/SENT 才算成功，此处打桩为已送达
+        when(notificationService.isSmsDelivered(1001L, "unpaid_order_dunning", "ORDER", "ORD-1"))
+                .thenReturn(true);
 
         UnpaidDunningService.DunningResult r = service().remindBySms(order, false);
 
