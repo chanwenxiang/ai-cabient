@@ -952,6 +952,13 @@ export const DICT = {
     FAILED: '处理失败',
     CANCELLED: '已取消'
   },
+  /** 备货单状态（V678 ops prep order，P1 第一批）：后台备货单页共用，勿与 order_status 混用 */
+  prep_order_status: {
+    DRAFT: '待确认',
+    LOCKED: '已生成',
+    COMPLETED: '已完成',
+    CANCELLED: '已撤销'
+  },
   route_code: {
     R01: '路线 R01',
     'R-DEMO-01': '演示路线 01',

@@ -1,7 +1,7 @@
 {
   "note": "S2 非终态注册表（check-pending-state-progress）。口径：每条状态线登记 host（锚文件必须存在）+ advancers（推进器类#方法锚点必须源码可解析，alert code 字面量必须全仓可寻）+ gaps（无兜底缺口，显式记账）+ uncertain（终态语义存疑，待拍板不猜）。enum 形态的状态线，其全部常量必须被 terminal/advancers/gaps/uncertain 覆盖（枚举完备性）；domain 实体含 status 类字段即为状态线宿主，必须登记或在 nonLifecycle（宿主完备性，机械清点）。gaps 只许销不许涨；stateLines 宿主数不许低于 seed。",
   "seedDate": "2026-11-12",
-  "seedStateLineCount": 81,
+  "seedStateLineCount": 83,
   "stateLines": [
     {
       "entity": "AdCampaign",
@@ -1755,6 +1755,18 @@
         {
           "state": "PROCESSING",
           "why": "无超时自动推进器：靠运营结案异常卡经 syncFromException 回流 HANDLED；卡被非结案路径关闭时报修行可能停 PROCESSING 待人工核对"
+        }
+      ]
+    },
+    {
+      "entity": "ProductLibraryItem",
+      "host": "services/trade-service/src/main/java/com/aicabinet/trade/domain/ProductLibraryItem.java",
+      "terminal": [],
+      "advancers": [],
+      "gaps": [
+        {
+          "state": "（盘点待核）",
+          "why": "商品库条目 ACTIVE/INACTIVE 为商户/运营人工启停切换，无定时推进器；两态可逆无终态语义，终态集合待业务确认后补 terminal；推进器锚点未核实的不编造，查实后补登记"
         }
       ]
     }

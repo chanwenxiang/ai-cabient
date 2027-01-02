@@ -145,6 +145,15 @@ export const MERCHANT_BIZ_NAV: MerchantNavItem[] = [
     perm: 'merchant:analytics:view',
     pack: 'biz',
     icon: 'business'
+  },
+  {
+    key: 'product-library',
+    title: '商品库与铺货模板',
+    desc: '商品库维护 · 模板铺货到多柜',
+    url: '/pages/product-library/product-library',
+    perm: 'merchant:product-library:view',
+    pack: 'biz',
+    icon: 'business'
   }
 ];
 

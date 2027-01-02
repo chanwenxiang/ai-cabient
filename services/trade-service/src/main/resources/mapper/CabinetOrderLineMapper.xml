@@ -45,6 +45,23 @@
     ]]>
   </select>
 
+  <select id="selectSumSoldQtyByDeviceSkuSince" resultType="java.util.LinkedHashMap">
+    <![CDATA[
+    SELECT o.device_id AS c0, l.sku_id AS c1, COALESCE(SUM(l.quantity), 0) AS c2
+    FROM cabinet_order_line l JOIN cabinet_order o ON l.order_id = o.order_id
+    WHERE o.device_id IN
+    ]]>
+    <foreach collection="deviceIds" item="did" open="(" separator="," close=")">#{did}</foreach>
+    <![CDATA[
+      AND o.created_at >= #{since}
+      AND o.status IN
+    ]]>
+    <foreach collection="statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
+    <![CDATA[
+    GROUP BY o.device_id, l.sku_id
+    ]]>
+  </select>
+
   <select id="selectSumSoldQtyAllSince" resultType="java.util.LinkedHashMap">
     <![CDATA[
     SELECT l.sku_id AS c0, COALESCE(SUM(l.quantity), 0) AS c1

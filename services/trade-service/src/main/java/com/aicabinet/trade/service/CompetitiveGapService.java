@@ -767,6 +767,45 @@ public class CompetitiveGapService {
                 sortBy, sortDir, page, size);
     }
 
+    /**
+     * 首页排行榜（CB-110）：商品/货柜/商户 Top N，直接复用销售报表同一分组 SQL、
+     * 同一状态集与净额口径（口径与 /sales-reports 逐字同源），时间范围 1-90 天可切换。
+     * 空范围返回空列表（不以 0 冒充），basis/asOf 随包下发。
+     */
+    @Transactional(readOnly = true)
+    public com.aicabinet.common.dto.DashboardRankingsDto dashboardRankings(
+            Long operatorId, int days, int limit) {
+        permissionService.requireAnyPermission(operatorId, "ops:dashboard:view",
+                "ops:sales-report:list", "ops:analytics:view", "ops:finance:view");
+        int window = Math.min(Math.max(days, 1), 90);
+        int lim = Math.min(Math.max(limit, 1), 20);
+        LocalDate to = LocalDate.now(ZONE);
+        LocalDate from = to.minusDays(window - 1L);
+        Instant start = from.atStartOfDay(ZONE).toInstant();
+        Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
+        Instant asOf = Instant.now();
+        String basis = com.aicabinet.common.dto.ReportBasis.NET_PAID_FALLBACK_TOTAL_MINUS_REFUND;
+        Set<String> deviceIds = scopedSalesDeviceIds(operatorId, null);
+        if (deviceIds != null && deviceIds.isEmpty()) {
+            return new com.aicabinet.common.dto.DashboardRankingsDto(
+                    List.of(), List.of(), List.of(), basis, asOf, window);
+        }
+        return new com.aicabinet.common.dto.DashboardRankingsDto(
+                rankingRows(deviceIds, start, end, PRODUCT, lim),
+                rankingRows(deviceIds, start, end, DEVICE, lim),
+                rankingRows(deviceIds, start, end, "MERCHANT", lim),
+                basis, asOf, window);
+    }
+
+    private List<SalesReportRowDto> rankingRows(Set<String> deviceIds, Instant start, Instant end,
+                                                String dimension, int limit) {
+        List<java.util.LinkedHashMap<String, Object>> rows = lineMapper.selectSalesReportGrouped(
+                deviceIds, start, end, SALES_REPORT_STATUSES,
+                CommissionBaseCalc.COUNTABLE_STATUSES, dimension, null, "REVENUE", false,
+                limit, 0L);
+        return rows.stream().map(CompetitiveGapService::toSalesRow).toList();
+    }
+
     @Transactional(readOnly = true)
     public SalesReportPageDto salesReportPage(Long operatorId, String dim, String fromDate,
                                               String toDate, String deviceId, String keyword,

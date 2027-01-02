@@ -727,6 +727,17 @@ gross − member − activity − coupon = total      （部分退款单例外�
 
 ## 12. Changelog（按日追加，新条目在上）
 
+### 2026-12-31（P1 第1批：Admin 备货单 / 商品库与铺货模板 / 滞销风险与首页排行榜）
+
+- **隔离交付**：在 `D:/ai-generated code/ai-cabinet-wt-p1-batch1`（分支 `feat/p1-batch1-stepcode`）开发；未提交、未推送、未部署，未改主工作树。Flyway 新号为 **V678/V679/V680**（dev 最大 V676，并行 Loomy 商户商品上下架已占 V677，故顺延；迁移头均写 `ROLLING_COMPAT: compatible`）。
+- **③ Admin 备货单**：新增 `OpsPrepOrderController` / `OpsPrepOrderAdminService` 与 `/api/v2/ops/admin/prep-orders` 列表（状态+关键词后端 SQL 筛选）、详情、批量改商品、导出（同筛选/同范围，超 5000 行显式拒绝）；Admin 页 `/prep-orders` 支持待确认/已生成/已完成/已撤销、详情深链 `prepOrderId`、批量改确认量/移除商品。权限 `ops:prep-order:list/edit/export` 经 V678 种子并沿用补货角色授权。
+- **② 商品库/铺货模板**：V679 新建 `product_library_item` / `product_library_org` / `distribution_template` / `distribution_template_item`；后台 `/product-library` 与商户小程序 `/pages/product-library/product-library` 双端入口，商品库/模板 CRUD、组织关联、模板商品增移除、CSV 导出、一键铺货多柜。商户端只能改自己组织的 MERCHANT 条目/模板，平台共享只读；铺货缺行建 `quantity=0` 库存行、已有行只同步 capacity，覆盖价按模板→条目→目录原价回落，重复点击幂等，全程审计。金额整数分、字段 Cents。
+- **⑥ 滞销/风险/排行榜**：V680 种子 `slow_mover.window_days=14` / `cover_days_threshold=30` / `max_sold_qty=0`（非法/越界回落默认）；Admin `/stock-risk` 展示滞销商品与风险货柜（离线/异常/临期/滞销组合，可下钻单柜）；首页排行榜 `/api/v2/ops/admin/dashboard/rankings` 复用销售报表同一 SQL/状态/净额口径，7/30/90 天切换，空数据不假 0。
+- **商户盘点核实**：开门柜盘点入口存在（首页/设备详情→`device-stocktake`，`POST /merchant/devices/{id}/door-stocktake`），盘亏即时调账、盘盈进调整单审批，批次账/聚合账/AISLE_AUDIT/审计闭环；**仓库盘点缺口**：商户端有建单/录实盘/完成，但 `complete-and-adjust` 已 410 下线，商户控制器没有 `adjust` 入口，差异过账需运营侧处理——本批未顺手大改，留待 Muse 定。
+- **验证**：后端定向单测 **29/29**；admin typecheck + vitest **607/607**；merchant-mp typecheck + vitest **584/584**；OpenAPI 从本批新代码临时实例重生成（**923 paths**）；Admin 生产构建成功，`check-admin-bundle-budget` 实测 **4156.4KB ≤ 4200KB**（分项全达标）；相关权限/范围/迁移/CSV/表格/小程序/门禁接线检查全绿。小程序 release 构建按消费者微信→消费者支付宝→商户微信顺序尝试，均被 `validate-miniapp-env` 以缺少 `.env.production.local` 真实 HTTPS API 域名拦截（未用 dev 产物冒充）。
+- **未做**：未提交/推送/部署；未进入第2批。临时 OpenAPI 实例、scratch DB `aicabinet_p1_openapi` 与 scratch Redis 已清理。
+- **2026-12-31 收口（StepCode 中断后接手，Muse 19 项 P1 逐项销项）**：新增 **V682**（`merchant:product-library:export` 导出码，商户导出改为 export+view 双码 AND）、**V683**（把 V680 seed 的 `slow_mover.cover_days_threshold=30` 对齐旧商户键现值；读侧 `OpsStockRiskService` 新键缺行/非法 → 回落旧键 → 再回落 30）；三个 slow_mover 新键登记 `feature-flags.json`（`check-feature-flags` 转绿）；五个导出端点（备货单/后台商品库/后台模板/商户商品库/商户模板）均写业务审计（另有 ExportGuardAspect 统一限流/封顶/EXPORT_CSV 审计）；商户页去掉 `URLSearchParams`（改 `toQuery`）、列表分页 + 「加载更多」+ 总数、导出不传 page/size；编辑带错归属 fail-closed 400、切换商户同步清上下文（mp 缺陷类 C）、编辑不默认强制 ACTIVE；Admin 辅助接口失败不再拖死主列表（allSettled）、组织商户下拉改服务端搜索（不再只取前 50）、滞销配置未加载禁止盲存、模板覆盖容量不再写死默认 8（留空=不覆盖，容量缺失铺货 400）、备货导出按钮固定文案「导出当前筛选结果」；预算 4200KB 补记用户 2026-12-31 追认批准记录（不再抬高）；V679 头 `MIGRATION_KIND` 改 backfill 过种子分离门禁。
+
 ### 2026-12-31（低成本高风险三小修：欠款 CSV 纳管 / 商户缺货阈值后端忽略 / 催缴打标以真实投递为准）
 
 - ✅ **欠款名单 CSV 导出纳管**：`MerchantWalletController.arrearsCsv` 改名 `exportArrearsCsv` 命中 `ExportGuardAspect`（限流 / 5000 行封顶 / EXPORT 审计 fail-closed / `X-Export-Rows`、`X-Export-Truncated`）；权限改双码 AND `ops:finance:export + ops:merchant-withdraw:list`（复用既有导出码，免新增迁移；注解 + service 双检），登记 `scripts/export-perm-pairing.json`；前端按钮 `v-hasPermi.all` 同口径，截断提示沿用 `notifyExportResult`。

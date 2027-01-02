@@ -267,6 +267,19 @@
       ]
     },
     {
+      "root": "pages/product-library",
+      "pages": [
+        {
+          "path": "product-library",
+          "style": {
+            "navigationBarTitleText": "商品库与铺货模板",
+            "navigationStyle": "custom",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
       "root": "pages/notify",
       "pages": [
         {
@@ -565,7 +578,8 @@
         "pages/tax",
         "pages/notify",
         "pages/purchase",
-        "pages/warehouse-stocktake"
+        "pages/warehouse-stocktake",
+        "pages/product-library"
       ]
     }
   },

@@ -298,6 +298,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/reports/slow-mover-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["slowMoverConfig"];
+        put: operations["updateSlowMoverConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/rbac/users/{userId}/roles": {
         parameters: {
             query?: never;
@@ -437,6 +453,70 @@ export interface paths {
         put: operations["changeMyPassword"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateItem"];
+        post?: never;
+        delete: operations["deleteItem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/{itemId}/orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getOrgs"];
+        put: operations["setOrgs"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["templateDetail"];
+        put: operations["updateTemplate"];
+        post?: never;
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/templates/{templateId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateTemplateItem"];
+        post?: never;
+        delete: operations["removeTemplateItem"];
         options?: never;
         head?: never;
         patch?: never;
@@ -679,7 +759,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["updateItem"];
+        put: operations["updateItem_1"];
         post?: never;
         delete?: never;
         options?: never;
@@ -927,6 +1007,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/product-library/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateItem_2"];
+        post?: never;
+        delete: operations["deleteItem_1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/prep-orders/{prepOrderId}/items": {
         parameters: {
             query?: never;
@@ -954,6 +1050,38 @@ export interface paths {
         put: operations["saveMyOpsConfig"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["templateDetail_1"];
+        put: operations["updateTemplate_1"];
+        post?: never;
+        delete: operations["deleteTemplate_1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates/{templateId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateTemplateItem_1"];
+        post?: never;
+        delete: operations["removeTemplateItem_1"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3541,6 +3669,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/product-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listItems"];
+        put?: never;
+        post: operations["createItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTemplates"];
+        put?: never;
+        post: operations["createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/templates/{templateId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addTemplateItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/templates/{templateId}/distribute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["distribute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/prep-orders/batch-update-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["batchUpdateItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/platform-fund/accounts": {
         parameters: {
             query?: never;
@@ -5191,9 +5399,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["listItems"];
+        get: operations["listItems_1"];
         put?: never;
-        post: operations["createItem"];
+        post: operations["createItem_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6770,6 +6978,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/merchant/product-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listItems_2"];
+        put?: never;
+        post: operations["createItem_2"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/merchant/pricing/skus/{skuId}/on-shelf": {
         parameters: {
             query?: never;
@@ -7068,6 +7292,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resolve_2"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTemplates_1"];
+        put?: never;
+        post: operations["createTemplate_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates/{templateId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addTemplateItem_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates/{templateId}/distribute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["distribute_1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9764,6 +10036,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/reports/slow-movers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["slowMovers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/reports/devices": {
         parameters: {
             query?: never;
@@ -9788,6 +10076,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["deviceDailyRevenue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/reports/cabinet-risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["riskCabinets"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10100,6 +10404,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/product-library/templates/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/product-library/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/procurement/suggestions": {
         parameters: {
             query?: never;
@@ -10124,6 +10460,54 @@ export interface paths {
             cookie?: never;
         };
         get: operations["supplierReconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/prep-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_22"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/prep-orders/{prepOrderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["detail_3"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/ops/admin/prep-orders/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10235,7 +10619,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_3"];
+        get: operations["detail_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10299,7 +10683,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_22"];
+        get: operations["list_23"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10347,7 +10731,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_23"];
+        get: operations["list_24"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10445,7 +10829,7 @@ export interface paths {
             cookie?: never;
         };
         /** 台账列表（按商户/状态/费用类型过滤） */
-        get: operations["list_24"];
+        get: operations["list_25"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10462,7 +10846,7 @@ export interface paths {
             cookie?: never;
         };
         /** 账单列表（按账期/状态） */
-        get: operations["list_25"];
+        get: operations["list_26"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10478,7 +10862,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_26"];
+        get: operations["list_27"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10784,7 +11168,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_27"];
+        get: operations["list_28"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11249,7 +11633,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_28"];
+        get: operations["list_29"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11393,7 +11777,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_29"];
+        get: operations["list_30"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11409,7 +11793,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_4"];
+        get: operations["detail_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11953,7 +12337,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_30"];
+        get: operations["list_31"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12058,6 +12442,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/ops/admin/dashboard/rankings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["dashboardRankings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/ops/admin/consistency/failures": {
         parameters: {
             query?: never;
@@ -12113,7 +12513,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_31"];
+        get: operations["list_32"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12273,7 +12673,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_5"];
+        get: operations["detail_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12833,7 +13233,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_6"];
+        get: operations["detail_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12866,6 +13266,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["rentalDepositEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/product-library/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportItems_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13073,7 +13489,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_32"];
+        get: operations["list_33"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13217,7 +13633,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_33"];
+        get: operations["list_34"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/merchant/distribution-templates/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportTemplates_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13441,7 +13873,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_34"];
+        get: operations["list_35"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13457,7 +13889,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_7"];
+        get: operations["detail_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13681,7 +14113,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_35"];
+        get: operations["list_36"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14113,7 +14545,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_36"];
+        get: operations["list_37"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14129,7 +14561,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail_8"];
+        get: operations["detail_9"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14389,7 +14821,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["deleteItem"];
+        delete: operations["deleteItem_2"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15068,6 +15500,35 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        SlowMoverConfigUpdateRequest: {
+            /** Format: int32 */
+            windowDays?: number;
+            /** Format: int32 */
+            coverDaysThreshold?: number;
+            /** Format: int32 */
+            maxSoldQty?: number;
+        };
+        ApiResponseSlowMoverConfigDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SlowMoverConfigDto"];
+        };
+        SlowMoverConfigDto: {
+            /** Format: int32 */
+            windowDays?: number;
+            /** Format: int32 */
+            coverDaysThreshold?: number;
+            /** Format: int32 */
+            maxSoldQty?: number;
+            /** Format: int32 */
+            defaultWindowDays?: number;
+            /** Format: int32 */
+            defaultCoverDaysThreshold?: number;
+            /** Format: int32 */
+            defaultMaxSoldQty?: number;
+            note?: string;
+        };
         ApiResponseOpsUserRolesDto: {
             /** Format: int32 */
             code?: number;
@@ -15238,6 +15699,139 @@ export interface components {
             code?: number;
             message?: string;
             data?: unknown;
+        };
+        ProductLibraryItemSaveRequest: {
+            ownerType?: string;
+            merchantId?: string;
+            skuId?: string;
+            displayName?: string;
+            /** Format: int32 */
+            priceCents?: number;
+            /** Format: int32 */
+            capacity?: number;
+            status?: string;
+            remark?: string;
+        };
+        ApiResponseProductLibraryItemDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ProductLibraryItemDto"];
+        };
+        ProductLibraryItemDto: {
+            /** Format: int64 */
+            itemId?: number;
+            ownerType?: string;
+            ownerMerchantId?: string;
+            ownerMerchantName?: string;
+            skuId?: string;
+            skuName?: string;
+            displayName?: string;
+            barcode?: string;
+            category?: string;
+            /** Format: int32 */
+            catalogPriceCents?: number;
+            /** Format: int32 */
+            priceCents?: number;
+            /** Format: int32 */
+            capacity?: number;
+            status?: string;
+            remark?: string;
+            orgMerchantIds?: string[];
+            orgMerchantNames?: string[];
+            /** Format: int32 */
+            orgCount?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ProductLibraryOrgsRequest: {
+            merchantIds?: string[];
+        };
+        DistributionTemplateSaveRequest: {
+            templateName?: string;
+            ownerType?: string;
+            merchantId?: string;
+            remark?: string;
+        };
+        ApiResponseDistributionTemplateDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DistributionTemplateDto"];
+        };
+        DistributionTemplateDto: {
+            /** Format: int64 */
+            templateId?: number;
+            templateName?: string;
+            ownerType?: string;
+            ownerMerchantId?: string;
+            ownerMerchantName?: string;
+            remark?: string;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        DistributionTemplateItemRequest: {
+            /** Format: int64 */
+            libraryItemId?: number;
+            /** Format: int32 */
+            priceCents?: number;
+            /** Format: int32 */
+            capacity?: number;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        ApiResponseDistributionTemplateDetailDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DistributionTemplateDetailDto"];
+        };
+        DistributionTemplateDetailDto: {
+            /** Format: int64 */
+            templateId?: number;
+            templateName?: string;
+            ownerType?: string;
+            ownerMerchantId?: string;
+            ownerMerchantName?: string;
+            remark?: string;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            items?: components["schemas"]["DistributionTemplateItemDto"][];
+        };
+        DistributionTemplateItemDto: {
+            /** Format: int64 */
+            itemId?: number;
+            /** Format: int64 */
+            libraryItemId?: number;
+            skuId?: string;
+            skuName?: string;
+            displayName?: string;
+            barcode?: string;
+            imageUrl?: string;
+            /** Format: int32 */
+            priceCents?: number;
+            /** Format: int32 */
+            capacity?: number;
+            /** Format: int32 */
+            effectivePriceCents?: number;
+            /** Format: int32 */
+            effectiveCapacity?: number;
+            /** Format: int32 */
+            libraryPriceCents?: number;
+            /** Format: int32 */
+            libraryCapacity?: number;
+            /** Format: int32 */
+            sortOrder?: number;
         };
         PhoneVerifyLogDto: {
             /** Format: int64 */
@@ -18390,6 +18984,70 @@ export interface components {
             lines: components["schemas"]["PurchaseOrderLineDto"][];
             notes?: string;
             receiveWarehouseId?: string;
+        };
+        DistributeTemplateRequest: {
+            deviceIds?: string[];
+        };
+        ApiResponseDistributeTemplateResultDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DistributeTemplateResultDto"];
+        };
+        DeviceResult: {
+            deviceId?: string;
+            deviceName?: string;
+            ok?: boolean;
+            message?: string;
+            /** Format: int32 */
+            createdRows?: number;
+            /** Format: int32 */
+            updatedRows?: number;
+            /** Format: int32 */
+            priceRows?: number;
+        };
+        DistributeTemplateResultDto: {
+            /** Format: int64 */
+            templateId?: number;
+            /** Format: int32 */
+            deviceCount?: number;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: int32 */
+            createdInventoryRows?: number;
+            /** Format: int32 */
+            updatedCapacityRows?: number;
+            /** Format: int32 */
+            priceUpserts?: number;
+            results?: components["schemas"]["DeviceResult"][];
+        };
+        OpsPrepOrderBatchUpdateRequest: {
+            prepOrderIds?: number[];
+            action?: string;
+            skuIds?: string[];
+            /** Format: int32 */
+            confirmQty?: number;
+        };
+        ApiResponseOpsPrepOrderBatchResultDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["OpsPrepOrderBatchResultDto"];
+        };
+        ItemResult: {
+            /** Format: int64 */
+            prepOrderId?: number;
+            ok?: boolean;
+            message?: string;
+            /** Format: int32 */
+            affectedItems?: number;
+        };
+        OpsPrepOrderBatchResultDto: {
+            /** Format: int32 */
+            updatedOrders?: number;
+            /** Format: int32 */
+            updatedItems?: number;
+            results?: components["schemas"]["ItemResult"][];
         };
         ApiResponsePlatformFundAccount: {
             /** Format: int32 */
@@ -22269,6 +22927,42 @@ export interface components {
             lotId?: string;
             batchNo?: string;
         };
+        ApiResponseSlowMoverPageDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SlowMoverPageDto"];
+        };
+        SlowMoverPageDto: {
+            items?: components["schemas"]["SlowMoverRowDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+            config?: components["schemas"]["SlowMoverConfigDto"];
+            /** Format: date-time */
+            asOf?: string;
+        };
+        SlowMoverRowDto: {
+            deviceId?: string;
+            deviceName?: string;
+            merchantId?: string;
+            merchantName?: string;
+            skuId?: string;
+            skuName?: string;
+            /** Format: int64 */
+            stockQty?: number;
+            /** Format: int32 */
+            soldQtyWindow?: number;
+            /** Format: double */
+            coverDays?: number;
+            /** Format: int64 */
+            remainingShelfDays?: number;
+            level?: string;
+            detail?: string;
+        };
         AdminDeviceReportDto: {
             deviceId?: string;
             deviceName?: string;
@@ -22329,6 +23023,42 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["AdminDeviceDailyRevenueDto"][];
+        };
+        ApiResponseRiskCabinetPageDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RiskCabinetPageDto"];
+        };
+        RiskCabinetPageDto: {
+            items?: components["schemas"]["RiskCabinetRowDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+            config?: components["schemas"]["SlowMoverConfigDto"];
+            /** Format: date-time */
+            asOf?: string;
+        };
+        RiskCabinetRowDto: {
+            deviceId?: string;
+            deviceName?: string;
+            merchantId?: string;
+            merchantName?: string;
+            onlineStatus?: string;
+            lifecycleStatus?: string;
+            salesLocked?: boolean;
+            saleForbidden?: boolean;
+            flags?: string[];
+            /** Format: int32 */
+            slowSkuCount?: number;
+            /** Format: int32 */
+            nearExpirySkuCount?: number;
+            riskLevel?: string;
+            /** Format: date-time */
+            lastHeartbeatAt?: string;
         };
         ApiResponseReplenishmentOpsSummaryDto: {
             /** Format: int32 */
@@ -22711,6 +23441,42 @@ export interface components {
             /** Format: date */
             expiryDate?: string;
         };
+        ApiResponsePageResultProductLibraryItemDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultProductLibraryItemDto"];
+        };
+        PageResultProductLibraryItemDto: {
+            items?: components["schemas"]["ProductLibraryItemDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
+        ApiResponseListString: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: string[];
+        };
+        ApiResponsePageResultDistributionTemplateDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultDistributionTemplateDto"];
+        };
+        PageResultDistributionTemplateDto: {
+            items?: components["schemas"]["DistributionTemplateDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
         ApiResponsePageResultPurchaseSuggestionDto: {
             /** Format: int32 */
             code?: number;
@@ -22776,6 +23542,107 @@ export interface components {
             /** Format: int64 */
             mainBalanceCents?: number;
             ledgerConsistent?: boolean;
+        };
+        ApiResponsePageResultOpsPrepOrderDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultOpsPrepOrderDto"];
+        };
+        OpsPrepOrderDto: {
+            /** Format: int64 */
+            prepOrderId?: number;
+            deviceId?: string;
+            deviceName?: string;
+            merchantId?: string;
+            merchantName?: string;
+            status?: string;
+            /** Format: date-time */
+            generatedAt?: string;
+            /** Format: date-time */
+            lockedAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: int64 */
+            taskId?: number;
+            /** Format: int64 */
+            outboundId?: number;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: int32 */
+            suggestUnits?: number;
+            /** Format: int32 */
+            confirmUnits?: number;
+            remark?: string;
+        };
+        PageResultOpsPrepOrderDto: {
+            items?: components["schemas"]["OpsPrepOrderDto"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            /** Format: int64 */
+            total?: number;
+        };
+        ApiResponseOpsPrepOrderDetailDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["OpsPrepOrderDetailDto"];
+        };
+        OpsPrepOrderDetailDto: {
+            /** Format: int64 */
+            prepOrderId?: number;
+            deviceId?: string;
+            deviceName?: string;
+            deviceAddress?: string;
+            merchantId?: string;
+            merchantName?: string;
+            status?: string;
+            /** Format: date-time */
+            generatedAt?: string;
+            /** Format: date-time */
+            lockedAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: int64 */
+            taskId?: number;
+            /** Format: int64 */
+            outboundId?: number;
+            /** Format: int32 */
+            itemCount?: number;
+            /** Format: int32 */
+            suggestUnits?: number;
+            /** Format: int32 */
+            confirmUnits?: number;
+            remark?: string;
+            items?: components["schemas"]["OpsPrepOrderItemDto"][];
+        };
+        OpsPrepOrderItemDto: {
+            /** Format: int64 */
+            itemId?: number;
+            skuId?: string;
+            skuName?: string;
+            barcode?: string;
+            imageUrl?: string;
+            /** Format: int32 */
+            currentQty?: number;
+            /** Format: int32 */
+            lastRestockQty?: number;
+            /** Format: int32 */
+            capacity?: number;
+            /** Format: int32 */
+            suggestQty?: number;
+            /** Format: int32 */
+            confirmQty?: number;
+            checked?: boolean;
+            /** Format: int32 */
+            packQty?: number;
+            unit?: string;
         };
         ApiResponseListPlatformFundAccount: {
             /** Format: int32 */
@@ -24748,12 +25615,6 @@ export interface components {
             message?: string;
             data?: components["schemas"]["OpsDepartmentDto"][];
         };
-        ApiResponseListString: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: string[];
-        };
         ApiResponseListColumnMeta: {
             /** Format: int32 */
             code?: number;
@@ -24779,6 +25640,22 @@ export interface components {
             demoData?: boolean;
             mockEnabled?: boolean;
             label?: string;
+        };
+        ApiResponseDashboardRankingsDto: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DashboardRankingsDto"];
+        };
+        DashboardRankingsDto: {
+            products?: components["schemas"]["SalesReportRowDto"][];
+            cabinets?: components["schemas"]["SalesReportRowDto"][];
+            merchants?: components["schemas"]["SalesReportRowDto"][];
+            basis?: string;
+            /** Format: date-time */
+            asOf?: string;
+            /** Format: int32 */
+            days?: number;
         };
         ApiResponseListDataConsistencyRecord: {
             /** Format: int32 */
@@ -27651,6 +28528,66 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    slowMoverConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSlowMoverConfigDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateSlowMoverConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlowMoverConfigUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSlowMoverConfigDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     userRoles: {
         parameters: {
             query?: never;
@@ -28149,6 +29086,294 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLibraryItemSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    deleteItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    getOrgs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListString"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    setOrgs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLibraryOrgsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    templateDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateTemplateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    removeTemplateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -28928,7 +30153,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    updateItem: {
+    updateItem_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -29748,6 +30973,70 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    updateItem_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLibraryItemSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    deleteItem_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     savePrepOrderItems: {
         parameters: {
             query?: never;
@@ -29834,6 +31123,166 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseMerchantOpsConfigDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    templateDetail_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateTemplate_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    deleteTemplate_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    updateTemplateItem_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    removeTemplateItem_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -35733,6 +37182,238 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    listItems: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    createItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLibraryItemSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    addTemplateItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    distribute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributeTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributeTemplateResultDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    batchUpdateItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsPrepOrderBatchUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseOpsPrepOrderBatchResultDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     accounts: {
         parameters: {
             query?: never;
@@ -39447,7 +41128,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    listItems: {
+    listItems_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -39477,7 +41158,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    createItem: {
+    createItem_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -43361,6 +45042,72 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    listItems_2: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    createItem_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLibraryItemSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseProductLibraryItemDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     onShelfSku: {
         parameters: {
             query?: never;
@@ -43942,6 +45689,140 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseOpsExceptionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    listTemplates_1: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    createTemplate_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    addTemplateItem_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionTemplateItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributionTemplateDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    distribute_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributeTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDistributeTemplateResultDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -49442,6 +51323,40 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    slowMovers: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                deviceId?: string;
+                merchantId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSlowMoverPageDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     deviceReports: {
         parameters: {
             query?: {
@@ -49496,6 +51411,41 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListAdminDeviceDailyRevenueDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    riskCabinets: {
+        parameters: {
+            query?: {
+                flag?: string;
+                keyword?: string;
+                merchantId?: string;
+                deviceId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseRiskCabinetPageDto"];
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -50091,6 +52041,70 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    exportTemplates: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    exportItems: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     purchaseSuggestions: {
         parameters: {
             query?: {
@@ -50145,6 +52159,100 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseSupplierReconciliationDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    list_22: {
+        parameters: {
+            query?: {
+                status?: string;
+                keyword?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultOpsPrepOrderDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    detail_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prepOrderId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseOpsPrepOrderDetailDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    export: {
+        parameters: {
+            query?: {
+                status?: string;
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -50363,7 +52471,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_3: {
+    detail_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -50491,7 +52599,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_22: {
+    list_23: {
         parameters: {
             query?: {
                 status?: string;
@@ -50583,7 +52691,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_23: {
+    list_24: {
         parameters: {
             query?: {
                 keyword?: string;
@@ -50764,7 +52872,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_24: {
+    list_25: {
         parameters: {
             query?: {
                 merchantId?: string;
@@ -50800,7 +52908,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_25: {
+    list_26: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -50834,7 +52942,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_26: {
+    list_27: {
         parameters: {
             query?: {
                 status?: string;
@@ -51403,7 +53511,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_27: {
+    list_28: {
         parameters: {
             query?: {
                 status?: string;
@@ -52318,7 +54426,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_28: {
+    list_29: {
         parameters: {
             query?: {
                 month?: string;
@@ -52632,7 +54740,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_29: {
+    list_30: {
         parameters: {
             query?: {
                 status?: string;
@@ -52673,7 +54781,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_4: {
+    detail_5: {
         parameters: {
             query?: never;
             header?: never;
@@ -53712,7 +55820,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_30: {
+    list_31: {
         parameters: {
             query?: {
                 billMonth?: string;
@@ -53922,6 +56030,37 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
+    dashboardRankings: {
+        parameters: {
+            query?: {
+                days?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDashboardRankingsDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
     failures: {
         parameters: {
             query?: never;
@@ -54008,7 +56147,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_31: {
+    list_32: {
         parameters: {
             query?: {
                 status?: string;
@@ -54322,7 +56461,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_5: {
+    detail_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -55368,7 +57507,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_6: {
+    detail_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -55444,6 +57583,38 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListMerchantDepositEventView"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    exportItems_1: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -55820,7 +57991,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_32: {
+    list_33: {
         parameters: {
             query?: {
                 limit?: number;
@@ -56086,7 +58257,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_33: {
+    list_34: {
         parameters: {
             query?: {
                 status?: string;
@@ -56106,6 +58277,38 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponsePageResultOpsExceptionDto"];
+                };
+            };
+            400: components["responses"]["ApiError400"];
+            401: components["responses"]["ApiError401"];
+            403: components["responses"]["ApiError403"];
+            404: components["responses"]["ApiError404"];
+            409: components["responses"]["ApiError409"];
+            429: components["responses"]["ApiError429"];
+            500: components["responses"]["ApiError500"];
+            503: components["responses"]["ApiError503"];
+        };
+    };
+    exportTemplates_1: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                ownerType?: string;
+                merchantId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
             400: components["responses"]["ApiError400"];
@@ -56517,7 +58720,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_34: {
+    list_35: {
         parameters: {
             query?: never;
             header?: never;
@@ -56545,7 +58748,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_7: {
+    detail_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -56966,7 +59169,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_35: {
+    list_36: {
         parameters: {
             query?: {
                 limit?: number;
@@ -57747,7 +59950,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    list_36: {
+    list_37: {
         parameters: {
             query?: never;
             header?: never;
@@ -57775,7 +59978,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    detail_8: {
+    detail_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -58257,7 +60460,7 @@ export interface operations {
             503: components["responses"]["ApiError503"];
         };
     };
-    deleteItem: {
+    deleteItem_2: {
         parameters: {
             query?: never;
             header?: never;

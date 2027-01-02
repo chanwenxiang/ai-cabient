@@ -20,6 +20,36 @@ public interface DeviceSkuPriceMapper extends BaseTradeMapper<DeviceSkuPrice> {
         return Optional.ofNullable(findByDeviceIdAndSkuIdForUpdateRaw(deviceId, skuId));
     }
 
+    /**
+     * 铺货覆盖价幂等写入（CB-109）：仅在模板/条目解析出覆盖价时调用；
+     * 价格与启用态已一致时 0 行（重复铺货幂等），否则 upsert 并 version+1。
+     */
+    @org.apache.ibatis.annotations.Insert("""
+            INSERT INTO device_sku_price (device_id, sku_id, price_cents, updated_at, updated_by_user_id, version, enabled)
+            VALUES (#{deviceId}, #{skuId}, #{priceCents}, now(), #{operatorId}, 0, TRUE)
+            ON CONFLICT (device_id, sku_id) DO UPDATE
+               SET price_cents = EXCLUDED.price_cents,
+                   updated_at = now(),
+                   updated_by_user_id = EXCLUDED.updated_by_user_id,
+                   version = device_sku_price.version + 1,
+                   enabled = TRUE
+             WHERE device_sku_price.price_cents <> EXCLUDED.price_cents
+                OR device_sku_price.enabled = FALSE
+            """)
+    int upsertPriceIfChanged(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                             @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                             @org.apache.ibatis.annotations.Param("priceCents") int priceCents,
+                             @org.apache.ibatis.annotations.Param("operatorId") Long operatorId);
+
+    /** 清除铺货覆盖价：仅当设备当前价仍等于铺货台账记录价时删除，后续人工改价不被误删。 */
+    @org.apache.ibatis.annotations.Delete("""
+            DELETE FROM device_sku_price
+            WHERE device_id = #{deviceId} AND sku_id = #{skuId} AND price_cents = #{priceCents}
+            """)
+    int deleteIfPriceMatches(@org.apache.ibatis.annotations.Param("deviceId") String deviceId,
+                             @org.apache.ibatis.annotations.Param("skuId") String skuId,
+                             @org.apache.ibatis.annotations.Param("priceCents") int priceCents);
+
     default List<DeviceSkuPrice> findByIdDeviceIdIn(Collection<String> deviceIds) {
         return selectList(Wrappers.<DeviceSkuPrice>lambdaQuery().in(DeviceSkuPrice::getDeviceId, deviceIds));
     }
