@@ -29,7 +29,8 @@ function assert(cond, message) {
 
 const hasPrimitive = (cls) => cls === 'MoneyBill';
 const rule = (v, name) => v.filter((x) => x.rule === name);
-const patchHits = (src) => rule(violationsInSource('a.java', src, hasPrimitive), 'primitive-entity-patch');
+const patchHits = (src) =>
+  rule(violationsInSource('a.java', src, hasPrimitive), 'primitive-entity-patch');
 const ternaryHits = (src) =>
   rule(violationsInSource('a.java', src, hasPrimitive), 'nested-ternary-unboxing');
 
@@ -84,7 +85,10 @@ class S {
     repo.update(null, new UpdateWrapper<MoneyBill>().set("status", "CONFIRMED").set("confirmed_at", now));
   }
 }`;
-  assert(patchHits(src).length === 0, `wrapper 显式列更新不应报：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 0,
+    `wrapper 显式列更新不应报：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // 5) 实体类无 primitive 字段（包装类型）⇒ 不红
@@ -97,7 +101,10 @@ class S {
     repo.update(patch, Wrappers.lambdaQuery().eq("id", 1));
   }
 }`;
-  assert(patchHits(src).length === 0, `无 primitive 字段实体不应报：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 0,
+    `无 primitive 字段实体不应报：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // 6) 内联 new patch ⇒ 红
@@ -170,7 +177,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `新作用域同名变量应重新判定：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `新作用域同名变量应重新判定：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // ── P1-6：作用域 / persist 假绿 ───────────────────────────────────────────
@@ -215,10 +225,14 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src2).length === 1, `兄弟方法 persist 不得洗白本方法：${JSON.stringify(patchHits(src2))}`);
+  assert(
+    patchHits(src2).length === 1,
+    `兄弟方法 persist 不得洗白本方法：${JSON.stringify(patchHits(src2))}`
+  );
   // F（第三轮）：形参 patch 不得静默跳过——无仓储读/无 insert 证据 ⇒ 按 fail-closed 判红
   assert(
-    rule(violationsInSource('a.java', src, hasPrimitive), 'primitive-entity-patch-unproven').length === 1,
+    rule(violationsInSource('a.java', src, hasPrimitive), 'primitive-entity-patch-unproven')
+      .length === 1,
     `形参 patch 应 fail-closed 判红：${JSON.stringify(violationsInSource('a.java', src, hasPrimitive))}`
   );
 }
@@ -235,7 +249,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `条件分支内 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `条件分支内 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // 14) 无关对象上的 persist（insert 的是别的变量）⇒ 不得洗白 ⇒ 红
@@ -249,7 +266,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `无关对象的 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `无关对象的 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // 15) 合法 persist 正例：同作用域、非条件分支的 insert 后 update ⇒ 不红
@@ -266,7 +286,10 @@ class S {
     repo.updateById(row);
   }
 }`;
-  assert(patchHits(src).length === 0, `合法 persist 正例不得误报：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 0,
+    `合法 persist 正例不得误报：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // 16) 嵌套块里的 persist 仍属声明作用域链 ⇒ 合法（正例）
@@ -328,7 +351,10 @@ class S {
 class S {
   Integer x = a != null ? (int) a : (b == null ? null : (int) b);
 }`;
-  assert(ternaryHits(src).length === 1, `字段初始化三元应命中：${JSON.stringify(ternaryHits(src))}`);
+  assert(
+    ternaryHits(src).length === 1,
+    `字段初始化三元应命中：${JSON.stringify(ternaryHits(src))}`
+  );
 }
 
 // 21) 普通赋值（非声明）⇒ 红
@@ -352,7 +378,10 @@ class S {
     }
   }
 }`;
-  assert(ternaryHits(src).length === 1, `条件分支内三元应命中：${JSON.stringify(ternaryHits(src))}`);
+  assert(
+    ternaryHits(src).length === 1,
+    `条件分支内三元应命中：${JSON.stringify(ternaryHits(src))}`
+  );
 }
 
 // 23) 显式 if/else 保持 null ⇒ 不红
@@ -392,7 +421,10 @@ class S {
     return flag ? null : (int) x;
   }
 }`;
-  assert(ternaryHits(src).length === 0, `单层 null+cast 不应报：${JSON.stringify(ternaryHits(src))}`);
+  assert(
+    ternaryHits(src).length === 0,
+    `单层 null+cast 不应报：${JSON.stringify(ternaryHits(src))}`
+  );
 }
 
 // 26) 注释里的旧缺陷形态不报（等长掩码生效）
@@ -441,7 +473,10 @@ class S {
   }
 }`;
   const v = violationsInSource('a.java', src, hasPrimitive);
-  assert(rule(v, 'primitive-entity-patch').length === 1, `文本块之后的违规必须被抓住：${JSON.stringify(v)}`);
+  assert(
+    rule(v, 'primitive-entity-patch').length === 1,
+    `文本块之后的违规必须被抓住：${JSON.stringify(v)}`
+  );
 }
 
 // 29) 文本块**之前**的真实违规仍被抓住
@@ -457,7 +492,10 @@ class S {
       """;
 }`;
   const v = violationsInSource('a.java', src, hasPrimitive);
-  assert(rule(v, 'primitive-entity-patch').length === 1, `文本块之前的违规必须被抓住：${JSON.stringify(v)}`);
+  assert(
+    rule(v, 'primitive-entity-patch').length === 1,
+    `文本块之前的违规必须被抓住：${JSON.stringify(v)}`
+  );
 }
 
 // 30) 未闭合文本块 ⇒ fail-closed（unparseable-source），不得靠「掩到文件尾」让违规消失
@@ -521,7 +559,10 @@ class S {
   assert(threw === 1, '未闭合字符串应抛错');
 
   const ok = parseTypeDecl('a/Foo.java', 'public class Foo { private long grossCents; }');
-  assert(ok.className === 'Foo' && ok.hasPrimitiveField === true, `正常类应解析成功：${JSON.stringify(ok)}`);
+  assert(
+    ok.className === 'Foo' && ok.hasPrimitiveField === true,
+    `正常类应解析成功：${JSON.stringify(ok)}`
+  );
   const boxed = parseTypeDecl('a/Bar.java', 'public class Bar { private Long grossCents; }');
   assert(boxed.hasPrimitiveField === false, `包装类型字段不算 primitive：${JSON.stringify(boxed)}`);
   const staticOnly = parseTypeDecl(
@@ -569,7 +610,10 @@ class GoodService {
     );
 
     const map = buildPrimitiveClassMap(root);
-    assert(map.has('MoneyBill'), `buildPrimitiveClassMap 应识别 primitive 实体：${[...map.keys()]}`);
+    assert(
+      map.has('MoneyBill'),
+      `buildPrimitiveClassMap 应识别 primitive 实体：${[...map.keys()]}`
+    );
     assert(!map.has('BoxedLedger'), `包装类型实体不应进 primitive 表：${[...map.keys()]}`);
 
     const { filesScanned, violations } = scanRepo(root);
@@ -609,7 +653,10 @@ class GoodService {
   const map = buildPrimitiveClassMap(process.cwd());
   assert(map.size >= 158, `真实仓库 primitive 实体类数量异常（下限 158）：${map.size}`);
   for (const anchor of ['MerchantSettlementBill', 'CabinetOrder', 'CacheEntry', 'Merchant']) {
-    assert(PRIMITIVE_ANCHORS.includes(anchor), `G 锚点应包含 ${anchor}：${PRIMITIVE_ANCHORS.join(',')}`);
+    assert(
+      PRIMITIVE_ANCHORS.includes(anchor),
+      `G 锚点应包含 ${anchor}：${PRIMITIVE_ANCHORS.join(',')}`
+    );
     assert(map.has(anchor), `真实仓库 primitive 锚点缺失：${anchor}`);
   }
   // 嵌套类锚点（CacheEntry 在 CacheService 内部）与同名不同包并集锚点（Merchant）都必须真入表
@@ -617,7 +664,10 @@ class GoodService {
   assert(map.has('Merchant'), '同名不同包并集 Merchant 应入表');
   const real = scanRepo(process.cwd(), { classMap: map });
   assert(real.filesScanned >= 1700, `真实仓库扫描文件数异常（下限 1700）：${real.filesScanned}`);
-  assert(real.violations.length === 0, `真实仓库不得有违规：${JSON.stringify(real.violations.slice(0, 5))}`);
+  assert(
+    real.violations.length === 0,
+    `真实仓库不得有违规：${JSON.stringify(real.violations.slice(0, 5))}`
+  );
 }
 
 // ── 第三轮回派 C/D/E/F/G（2026-12-31）──────────────────────────────────────
@@ -635,7 +685,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `无花括号条件内 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `无花括号条件内 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C2) lambda 内 insert 不得洗白 ⇒ 红
@@ -648,7 +701,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `lambda 内 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `lambda 内 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C3) 匿名类体内 insert 不得洗白 ⇒ 红
@@ -665,7 +721,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `匿名类体内 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `匿名类体内 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C4) 正例：无花括号条件外（同一作用域、非不确定上下文）的 insert 仍算已持久化
@@ -712,7 +771,10 @@ class S {
     repo.updateById(v);
   }
 }`;
-  assert(patchHits(src).length === 1, `内层 persist 不得洗白外层：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `内层 persist 不得洗白外层：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // E1) updateBatchById(List.of(patch)) 列表字面量实参 ⇒ 红
@@ -724,7 +786,10 @@ class S {
     repo.updateBatchById(java.util.List.of(patch));
   }
 }`;
-  assert(patchHits(src).length === 1, `updateBatchById(List.of(patch)) 应命中：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `updateBatchById(List.of(patch)) 应命中：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // E2) 列表变量实参 ⇒ 红
@@ -737,7 +802,10 @@ class S {
     repo.updateBatchById(batch);
   }
 }`;
-  assert(patchHits(src).length === 1, `updateBatchById(list 变量) 应命中：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `updateBatchById(list 变量) 应命中：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // E3) 正例：列表元素来自仓储整实体 ⇒ 不报
@@ -789,7 +857,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(unprovenHits(src).length === 1, `形参 patch 应 fail-closed 判红：${JSON.stringify(unprovenHits(src))}`);
+  assert(
+    unprovenHits(src).length === 1,
+    `形参 patch 应 fail-closed 判红：${JSON.stringify(unprovenHits(src))}`
+  );
 }
 
 // F4) 正例：形参来源按**变量级**追踪——所有调用点实参都是仓储整实体 ⇒ 不报
@@ -877,8 +948,14 @@ class S {
 
 // G1) 包私有字段也算 primitive 实体列
 {
-  const parsed = parseTypeDecl('a/Foo.java', 'public class Foo {\n  long grossCents;\n  String status;\n}');
-  assert(parsed.hasPrimitiveField === true, `包私有 primitive 字段应计入：${JSON.stringify(parsed)}`);
+  const parsed = parseTypeDecl(
+    'a/Foo.java',
+    'public class Foo {\n  long grossCents;\n  String status;\n}'
+  );
+  assert(
+    parsed.hasPrimitiveField === true,
+    `包私有 primitive 字段应计入：${JSON.stringify(parsed)}`
+  );
 }
 
 // G2) record 组件 / 构造器形参不算字段（不得把 record 误当 primitive 实体）
@@ -887,12 +964,18 @@ class S {
     'a/Bar.java',
     'public record Bar(boolean flag, int count) {\n  public Bar(boolean flag) {\n    this(flag, 0);\n  }\n}'
   );
-  assert(parsed.hasPrimitiveField === false, `record 组件/构造器形参不算字段：${JSON.stringify(parsed)}`);
+  assert(
+    parsed.hasPrimitiveField === false,
+    `record 组件/构造器形参不算字段：${JSON.stringify(parsed)}`
+  );
   const withMethod = parseTypeDecl(
     'a/Baz.java',
     'public class Baz {\n  private String s;\n  int calc(int a) {\n    int local = a + 1;\n    return local;\n  }\n}'
   );
-  assert(withMethod.hasPrimitiveField === false, `方法形参/局部变量不算字段：${JSON.stringify(withMethod)}`);
+  assert(
+    withMethod.hasPrimitiveField === false,
+    `方法形参/局部变量不算字段：${JSON.stringify(withMethod)}`
+  );
 }
 
 // G3) 继承 primitive 父类 ⇒ 子类也算 primitive 实体（buildPrimitiveClassMap 继承闭包）
@@ -901,17 +984,26 @@ class S {
   try {
     const dir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'BaseBill.java'), 'package demo;\npublic class BaseBill {\n  private long grossCents;\n}\n');
+    writeFileSync(
+      join(dir, 'BaseBill.java'),
+      'package demo;\npublic class BaseBill {\n  private long grossCents;\n}\n'
+    );
     writeFileSync(
       join(dir, 'SubBill.java'),
       'package demo;\npublic class SubBill extends BaseBill {\n  private String status;\n}\n'
     );
-    writeFileSync(join(dir, 'Plain.java'), 'package demo;\npublic class Plain {\n  private String status;\n}\n');
+    writeFileSync(
+      join(dir, 'Plain.java'),
+      'package demo;\npublic class Plain {\n  private String status;\n}\n'
+    );
     const map = buildPrimitiveClassMap(root);
     assert(map.has('BaseBill'), '父类应在 primitive 表');
     assert(map.has('SubBill'), `继承 primitive 父类的子类也应进表：${[...map.keys()]}`);
     assert(!map.has('Plain'), '无 primitive 字段的类不应进表');
-    const sub = parseTypeDecl('demo/SubBill.java', 'public class SubBill extends BaseBill { private String s; }');
+    const sub = parseTypeDecl(
+      'demo/SubBill.java',
+      'public class SubBill extends BaseBill { private String s; }'
+    );
     assert(sub.extendsName === 'BaseBill', `应解析出 extends：${JSON.stringify(sub)}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -924,7 +1016,10 @@ class S {
   try {
     const dir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'BaseBill.java'), 'package demo;\npublic class BaseBill {\n  private long grossCents;\n}\n');
+    writeFileSync(
+      join(dir, 'BaseBill.java'),
+      'package demo;\npublic class BaseBill {\n  private long grossCents;\n}\n'
+    );
     writeFileSync(
       join(dir, 'SubBill.java'),
       'package demo;\npublic class SubBill extends BaseBill {\n  private String status;\n}\n'
@@ -994,7 +1089,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `局部类里 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `局部类里 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C8) 非仓储接收者的 insert/save 不算持久化（校验接收者）⇒ 红
@@ -1010,7 +1108,10 @@ class S {
     repo.updateById(p2);
   }
 }`;
-  assert(patchHits(src).length === 2, `非仓储接收者 persist 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 2,
+    `非仓储接收者 persist 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C9) 形参/unknown persist 看顺序：update 之后的 insert 不算 ⇒ 红
@@ -1022,7 +1123,10 @@ class S {
     repo.insert(bill);
   }
 }`;
-  assert(unprovenHits(src).length === 1, `update 之后的 persist 不得洗白：${JSON.stringify(unprovenHits(src))}`);
+  assert(
+    unprovenHits(src).length === 1,
+    `update 之后的 persist 不得洗白：${JSON.stringify(unprovenHits(src))}`
+  );
 }
 
 // C10) 形参/unknown persist 看重赋值：insert 后重赋值再 update ⇒ 红
@@ -1050,7 +1154,10 @@ class S {
     }
   }
 }`;
-  assert(patchHits(src).length === 0, `同分支 insert→update 正例不应报：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 0,
+    `同分支 insert→update 正例不应报：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C12) 形参 persist 在条件分支里（分支可能不跑）⇒ 不算已持久化 ⇒ 红
@@ -1064,7 +1171,10 @@ class S {
     repo.updateById(bill);
   }
 }`;
-  assert(unprovenHits(src).length === 1, `条件分支内 persist 不得洗白形参：${JSON.stringify(unprovenHits(src))}`);
+  assert(
+    unprovenHits(src).length === 1,
+    `条件分支内 persist 不得洗白形参：${JSON.stringify(unprovenHits(src))}`
+  );
 }
 
 // D3) lambda 形参遮蔽外层同名 safe 字段（合法 Java：lambda 形参可遮蔽字段）⇒ 内层红一次、外层字段不误红
@@ -1140,7 +1250,10 @@ class S {
     repo.updateBatchById(list);
   }
 }`;
-  assert(patchHits(src).length === 1, `ArrayList add 构造应命中：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `ArrayList add 构造应命中：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // E7) List.copyOf / 变量传递 ⇒ 红
@@ -1165,7 +1278,10 @@ class S {
     repo.updateBatchById(copy);
   }
 }`;
-  assert(patchHits(streamed).length === 1, `stream().toList() 应命中：${JSON.stringify(patchHits(streamed))}`);
+  assert(
+    patchHits(streamed).length === 1,
+    `stream().toList() 应命中：${JSON.stringify(patchHits(streamed))}`
+  );
 }
 
 // E8) 正例：for-each 源为仓储结果 + map.values（容器由仓储结果 put）⇒ 不红
@@ -1182,8 +1298,10 @@ class S {
     }
   }
 }`;
-  assert(patchHits(src).length === 0 && unprovenHits(src).length === 0,
-    `仓储结果 values 正例不应报：${JSON.stringify(violationsInSource('a.java', src, hasPrimitive))}`);
+  assert(
+    patchHits(src).length === 0 && unprovenHits(src).length === 0,
+    `仓储结果 values 正例不应报：${JSON.stringify(violationsInSource('a.java', src, hasPrimitive))}`
+  );
 }
 
 // E9) 负例：values()/stream() 不无条件 safe（源未知 ⇒ 判红）
@@ -1196,7 +1314,10 @@ class S {
     }
   }
 }`;
-  assert(unprovenHits(src).length === 1, `未知源 values 不得无条件 safe：${JSON.stringify(unprovenHits(src))}`);
+  assert(
+    unprovenHits(src).length === 1,
+    `未知源 values 不得无条件 safe：${JSON.stringify(unprovenHits(src))}`
+  );
 }
 
 // F7) this / super / 裸 / service 上的 updateById 都纳入判据 ⇒ 各红
@@ -1214,7 +1335,10 @@ class S extends Base {
     super.updateById(p4);
   }
 }`;
-  assert(patchHits(src).length === 4, `this/service/裸/super updateById 应全部命中：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 4,
+    `this/service/裸/super updateById 应全部命中：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // F8) 实参强转 / requireNonNull / 字段 / 数组 / 内联 builder / helper 不得跳过
@@ -1261,7 +1385,10 @@ class S {
     repo.updateById(MoneyBill.builder().status("X").build());
   }
 }`;
-  assert(patchHits(builder).length === 1, `内联 builder 实参应命中：${JSON.stringify(patchHits(builder))}`);
+  assert(
+    patchHits(builder).length === 1,
+    `内联 builder 实参应命中：${JSON.stringify(patchHits(builder))}`
+  );
 
   const helper = `
 class S {
@@ -1273,7 +1400,10 @@ class S {
     return p;
   }
 }`;
-  assert(patchHits(helper).length === 1, `helper 返回 patch 实参应命中：${JSON.stringify(patchHits(helper))}`);
+  assert(
+    patchHits(helper).length === 1,
+    `helper 返回 patch 实参应命中：${JSON.stringify(patchHits(helper))}`
+  );
 }
 
 // F9) 重赋值重新分类：分支内换成仓储整实体后再 update（同分支）⇒ 不红
@@ -1341,7 +1471,10 @@ class S {
     repo.updateById(x);
   }
 }`;
-  assert(patchHits(bad).length === 1, `复合三元含 patch 分支应命中：${JSON.stringify(patchHits(bad))}`);
+  assert(
+    patchHits(bad).length === 1,
+    `复合三元含 patch 分支应命中：${JSON.stringify(patchHits(bad))}`
+  );
 }
 
 // F13) orElse：safe 实参 ⇒ 不红；patch 实参（不得被 base 的 safe 掩盖）⇒ 红
@@ -1395,7 +1528,10 @@ class S {
     return repo.findByName(id);
   }
 }`;
-  assert(violationsInSource('a.java', allSafe, hasPrimitive).length === 0, `重载全 safe 正例不应报`);
+  assert(
+    violationsInSource('a.java', allSafe, hasPrimitive).length === 0,
+    `重载全 safe 正例不应报`
+  );
 }
 
 // F15) FQCN 声明与 new ⇒ 红
@@ -1433,7 +1569,10 @@ class S {
 
 // G6) FQCN extends（取简单名）
 {
-  const parsed = parseTypeDecl('a/Sub.java', 'public class Sub extends com.foo.BaseBill { private String s; }');
+  const parsed = parseTypeDecl(
+    'a/Sub.java',
+    'public class Sub extends com.foo.BaseBill { private String s; }'
+  );
   assert(parsed.extendsName === 'BaseBill', `FQCN extends 应取简单名：${JSON.stringify(parsed)}`);
 }
 
@@ -1443,8 +1582,10 @@ class S {
     'a/Foo.java',
     'class Helper { private long x; }\npublic class Foo { private String s; }'
   );
-  assert(parsed.className === 'Foo' && parsed.hasPrimitiveField === false,
-    `包私有 helper 在前不应错位：${JSON.stringify(parsed)}`);
+  assert(
+    parsed.className === 'Foo' && parsed.hasPrimitiveField === false,
+    `包私有 helper 在前不应错位：${JSON.stringify(parsed)}`
+  );
 }
 
 // G8) 嵌套类 / 第二顶层类 / 同名不同包并集 / package-info 跳过
@@ -1464,7 +1605,10 @@ class S {
       'package demo;\nclass Helper1 { private int h; }\npublic class First { private String s; }\n'
     );
     writeFileSync(join(dir, 'Dup.java'), 'package demo;\npublic class Dup { private long z; }\n');
-    writeFileSync(join(dir2, 'Dup.java'), 'package demo.p2;\npublic class Dup { private String s; }\n');
+    writeFileSync(
+      join(dir2, 'Dup.java'),
+      'package demo.p2;\npublic class Dup { private String s; }\n'
+    );
     const map = buildPrimitiveClassMap(root);
     assert(map.has('Inner'), `嵌套类应入表：${[...map.keys()]}`);
     assert(map.has('Helper1'), `第二顶层类应入表：${[...map.keys()]}`);
@@ -1488,7 +1632,10 @@ class S {
   ];
   for (const body of variants) {
     const src = `\nclass S {\n  ${body}\n}`;
-    assert(ternaryHits(src).length === 1, `三元变体应命中：${body} → ${JSON.stringify(ternaryHits(src))}`);
+    assert(
+      ternaryHits(src).length === 1,
+      `三元变体应命中：${body} → ${JSON.stringify(ternaryHits(src))}`
+    );
   }
 }
 
@@ -1500,7 +1647,10 @@ class S {
   void f() {}
 }`;
   const v = violationsInSource('a.java', src, hasPrimitive);
-  assert(rule(v, 'unparseable-source').length === 1, `未闭合 char 应 fail-closed：${JSON.stringify(v)}`);
+  assert(
+    rule(v, 'unparseable-source').length === 1,
+    `未闭合 char 应 fail-closed：${JSON.stringify(v)}`
+  );
 }
 
 // ── 第五轮 C–G 点名残留销项（2027-01-02 冻结口径）─────────────────────────
@@ -1531,7 +1681,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `非存在性条件的 upsert 不得洗白：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `非存在性条件的 upsert 不得洗白：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C-upsert-2) upsert 条件极性反（!= null 真分支 insert）不是「记录不存在」⇒ 红
@@ -1593,7 +1746,10 @@ class S {
     `class S { void f() { MoneyBill patch = new MoneyBill(), other = patch; repo.updateById(other); } }`
   ];
   for (const src of variants) {
-    assert(patchHits(src).length === 1, `decl-new 形态应命中：${src} → ${JSON.stringify(patchHits(src))}`);
+    assert(
+      patchHits(src).length === 1,
+      `decl-new 形态应命中：${src} → ${JSON.stringify(patchHits(src))}`
+    );
   }
 }
 
@@ -1609,7 +1765,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(src).length === 1, `兄弟方法字段 persist 不得洗白另一方法：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `兄弟方法字段 persist 不得洗白另一方法：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // C-reassign-1) 条件/内块重赋：外层 safe 内层重赋 patch ⇒ 块外 update 红（不得回落外层安全绑定）
@@ -1624,7 +1783,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(cond).length === 1, `条件内重赋 patch 后外层 update 应红：${JSON.stringify(patchHits(cond))}`);
+  assert(
+    patchHits(cond).length === 1,
+    `条件内重赋 patch 后外层 update 应红：${JSON.stringify(patchHits(cond))}`
+  );
   const block = `
 class S {
   void f() {
@@ -1635,7 +1797,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(block).length === 1, `内块重赋 patch 后外层 update 应红：${JSON.stringify(patchHits(block))}`);
+  assert(
+    patchHits(block).length === 1,
+    `内块重赋 patch 后外层 update 应红：${JSON.stringify(patchHits(block))}`
+  );
 }
 
 // C-reassign-2) 条件重赋 safe 不得洗白外层 patch（条件可能不执行）⇒ 红；无条件重赋 safe 正例 ⇒ 绿
@@ -1650,7 +1815,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(condSafe).length === 1, `条件重赋 safe 不得洗白外层 patch：${JSON.stringify(patchHits(condSafe))}`);
+  assert(
+    patchHits(condSafe).length === 1,
+    `条件重赋 safe 不得洗白外层 patch：${JSON.stringify(patchHits(condSafe))}`
+  );
   const unconditionalSafe = `
 class S {
   void f() {
@@ -1676,7 +1844,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(localCache).length === 1, `局部 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(localCache))}`);
+  assert(
+    patchHits(localCache).length === 1,
+    `局部 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(localCache))}`
+  );
   const paramCache = `
 class S {
   void f(Cache billRepository) {
@@ -1685,7 +1856,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(paramCache).length === 1, `形参 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(paramCache))}`);
+  assert(
+    patchHits(paramCache).length === 1,
+    `形参 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(paramCache))}`
+  );
   const fieldCache = `
 class S {
   Cache billRepository;
@@ -1695,7 +1869,10 @@ class S {
     repo.updateById(p);
   }
 }`;
-  assert(patchHits(fieldCache).length === 1, `字段 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(fieldCache))}`);
+  assert(
+    patchHits(fieldCache).length === 1,
+    `字段 Cache billRepository 不得当仓储：${JSON.stringify(patchHits(fieldCache))}`
+  );
   const realRepo = `
 class S {
   private BillRepository billRepository;
@@ -1749,7 +1926,10 @@ class S {
     repo.updateById(patch);
   }
 }`;
-  assert(patchHits(thisAssign).length === 1, `this.patch = new 字段赋值应跟踪：${JSON.stringify(patchHits(thisAssign))}`);
+  assert(
+    patchHits(thisAssign).length === 1,
+    `this.patch = new 字段赋值应跟踪：${JSON.stringify(patchHits(thisAssign))}`
+  );
   const bareAssign = `
 class S {
   private MoneyBill patch;
@@ -1758,7 +1938,10 @@ class S {
     repo.updateById(this.patch);
   }
 }`;
-  assert(patchHits(bareAssign).length === 1, `裸字段赋值应跟踪：${JSON.stringify(patchHits(bareAssign))}`);
+  assert(
+    patchHits(bareAssign).length === 1,
+    `裸字段赋值应跟踪：${JSON.stringify(patchHits(bareAssign))}`
+  );
 }
 
 // D7) 内块重赋作用域解析：外层 safe 内块重赋 patch ⇒ 外层红；内块局部 safe 遮蔽字段 patch 正例绿
@@ -1773,7 +1956,10 @@ class S {
     repo.updateById(v);
   }
 }`;
-  assert(patchHits(innerReassign).length === 1, `内块重赋后外层 update 应红：${JSON.stringify(patchHits(innerReassign))}`);
+  assert(
+    patchHits(innerReassign).length === 1,
+    `内块重赋后外层 update 应红：${JSON.stringify(patchHits(innerReassign))}`
+  );
   const legalShadow = `
 class S {
   private MoneyBill patch = new MoneyBill();
@@ -1798,7 +1984,10 @@ class S {
     repo.updateBatchById(batch.stream().toList());
   }
 }`;
-  assert(patchHits(streamToList).length === 1, `batch.stream().toList() 应命中：${JSON.stringify(patchHits(streamToList))}`);
+  assert(
+    patchHits(streamToList).length === 1,
+    `batch.stream().toList() 应命中：${JSON.stringify(patchHits(streamToList))}`
+  );
   const collect = `
 class S {
   void f() {
@@ -1807,7 +1996,10 @@ class S {
     repo.updateBatchById(batch.stream().collect(java.util.stream.Collectors.toList()));
   }
 }`;
-  assert(patchHits(collect).length === 1, `collect(Collectors.toList()) 应命中：${JSON.stringify(patchHits(collect))}`);
+  assert(
+    patchHits(collect).length === 1,
+    `collect(Collectors.toList()) 应命中：${JSON.stringify(patchHits(collect))}`
+  );
 }
 
 // E11) add 后 stream 直参不得丢元素 ⇒ 红；安全源 stream 正例绿
@@ -1821,7 +2013,10 @@ class S {
     repo.updateBatchById(list.stream().toList());
   }
 }`;
-  assert(patchHits(addStream).length === 1, `add 后 stream 直参应命中：${JSON.stringify(patchHits(addStream))}`);
+  assert(
+    patchHits(addStream).length === 1,
+    `add 后 stream 直参应命中：${JSON.stringify(patchHits(addStream))}`
+  );
   const safeStream = `
 class S {
   void f() {
@@ -1846,7 +2041,10 @@ class S {
     repo.updateBatchById(batch.stream().map(x -> new MoneyBill()).toList());
   }
 }`;
-  assert(patchHits(safeToNew).length === 1, `stream map 成 new 实体应命中：${JSON.stringify(patchHits(safeToNew))}`);
+  assert(
+    patchHits(safeToNew).length === 1,
+    `stream map 成 new 实体应命中：${JSON.stringify(patchHits(safeToNew))}`
+  );
   const identityPatch = `
 class S {
   void f() {
@@ -1855,7 +2053,10 @@ class S {
     repo.updateBatchById(batch.stream().map(x -> x).toList());
   }
 }`;
-  assert(patchHits(identityPatch).length === 1, `stream map 恒等 patch 应命中：${JSON.stringify(patchHits(identityPatch))}`);
+  assert(
+    patchHits(identityPatch).length === 1,
+    `stream map 恒等 patch 应命中：${JSON.stringify(patchHits(identityPatch))}`
+  );
   const safeToSafe = `
 class S {
   void f() {
@@ -1881,7 +2082,10 @@ class S {
     repo.updateBatchById(new java.util.ArrayList<>(m.values()));
   }
 }`;
-  assert(patchHits(src).length === 1, `new ArrayList<>(map.values()) 应命中：${JSON.stringify(patchHits(src))}`);
+  assert(
+    patchHits(src).length === 1,
+    `new ArrayList<>(map.values()) 应命中：${JSON.stringify(patchHits(src))}`
+  );
 }
 
 // F17) billService.update(patch, wrapper) / this.update / 裸 update 都纳入；非 MP 第二参不误红
@@ -1893,7 +2097,10 @@ class S {
     billService.update(patch, Wrappers.lambdaQuery().eq("id", 1));
   }
 }`;
-  assert(patchHits(service).length === 1, `billService.update(patch, wrapper) 应命中：${JSON.stringify(patchHits(service))}`);
+  assert(
+    patchHits(service).length === 1,
+    `billService.update(patch, wrapper) 应命中：${JSON.stringify(patchHits(service))}`
+  );
   const thisUpdate = `
 class S extends BaseService {
   void f() {
@@ -1901,7 +2108,10 @@ class S extends BaseService {
     this.update(patch, Wrappers.lambdaUpdate().eq("id", 1));
   }
 }`;
-  assert(patchHits(thisUpdate).length === 1, `this.update(patch, wrapper) 应命中：${JSON.stringify(patchHits(thisUpdate))}`);
+  assert(
+    patchHits(thisUpdate).length === 1,
+    `this.update(patch, wrapper) 应命中：${JSON.stringify(patchHits(thisUpdate))}`
+  );
   const bare = `
 class S extends BaseService {
   void f() {
@@ -1909,7 +2119,10 @@ class S extends BaseService {
     update(patch, wrapper);
   }
 }`;
-  assert(patchHits(bare).length === 1, `裸 update(patch, wrapper) 应命中：${JSON.stringify(patchHits(bare))}`);
+  assert(
+    patchHits(bare).length === 1,
+    `裸 update(patch, wrapper) 应命中：${JSON.stringify(patchHits(bare))}`
+  );
   const jdbc = `
 class S {
   void f(MoneyBill patch) {
@@ -1946,7 +2159,10 @@ class S {
     repo.updateById(x);
   }
 }`;
-  assert(patchHits(bad).length === 1, `orElseGet(lambda new) 应命中：${JSON.stringify(patchHits(bad))}`);
+  assert(
+    patchHits(bad).length === 1,
+    `orElseGet(lambda new) 应命中：${JSON.stringify(patchHits(bad))}`
+  );
   const good = `
 class S {
   void f(Long id) {
@@ -1966,7 +2182,10 @@ class S {
   try {
     const dir = join(root, 'services', 'demo', 'src', 'main', 'java', 'demo');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'MoneyBill.java'), 'package demo;\npublic class MoneyBill { private long grossCents; }\n');
+    writeFileSync(
+      join(dir, 'MoneyBill.java'),
+      'package demo;\npublic class MoneyBill { private long grossCents; }\n'
+    );
     writeFileSync(
       join(dir, 'A.java'),
       `package demo;
@@ -2005,7 +2224,10 @@ class B {
   try {
     const dir = join(root2, 'services', 'demo', 'src', 'main', 'java', 'demo');
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'MoneyBill.java'), 'package demo;\npublic class MoneyBill { private long grossCents; }\n');
+    writeFileSync(
+      join(dir, 'MoneyBill.java'),
+      'package demo;\npublic class MoneyBill { private long grossCents; }\n'
+    );
     writeFileSync(
       join(dir, 'A.java'),
       `package demo;

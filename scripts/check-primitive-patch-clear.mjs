@@ -221,7 +221,10 @@ const PRIMITIVE_TYPES = 'int|long|short|byte|double|float|boolean|char';
 /** 取简单类名（去掉包名/泛型/数组后缀）。 */
 function simpleName(type) {
   if (!type) return type;
-  let t = String(type).trim().replace(/<[\s\S]*>$/, '').replace(/\[\]$/, '');
+  let t = String(type)
+    .trim()
+    .replace(/<[\s\S]*>$/, '')
+    .replace(/\[\]$/, '');
   const dot = t.lastIndexOf('.');
   if (dot >= 0) t = t.slice(dot + 1);
   return t.trim();
@@ -303,7 +306,10 @@ export function parseTypeDecl(rel, rawSource) {
   if (decls.length === 0) {
     throw new Error(`${rel}: 找不到类型声明（未知结构）`);
   }
-  const fileBase = relNorm.split('/').pop().replace(/\.java$/, '');
+  const fileBase = relNorm
+    .split('/')
+    .pop()
+    .replace(/\.java$/, '');
   const depth = depthArray(text);
   // 圆括号深度：record 组件 / 构造器形参 / 方法形参都在括号里，不是字段
   const pdepth = new Int32Array(text.length + 1);
@@ -430,16 +436,23 @@ function lineLocator(src) {
 }
 
 /** 写操作（update 家族）。`updateById` 家族任何接收者都算（service/this/super/裸）；`update` 只认仓储接收者。 */
-const UPDATE_BY_ID_FAMILY = 'updateById|updateAllColumnById|saveOrUpdate|saveOrUpdateBatch|updateBatchById';
+const UPDATE_BY_ID_FAMILY =
+  'updateById|updateAllColumnById|saveOrUpdate|saveOrUpdateBatch|updateBatchById';
 const UPDATE_ALL = `${UPDATE_BY_ID_FAMILY}|update`;
 /** 第二参是否像 MyBatis-Plus 的 Wrapper（`update(entity, wrapper)` 形态判据）。 */
 function looksLikeWrapperArg(t) {
   const s = String(t || '').trim();
   if (!s) return false;
-  if (/\b(?:UpdateWrapper|LambdaUpdateWrapper|LambdaQueryWrapper|QueryWrapper|Wrappers)\b/.test(s)) return true;
+  if (/\b(?:UpdateWrapper|LambdaUpdateWrapper|LambdaQueryWrapper|QueryWrapper|Wrappers)\b/.test(s))
+    return true;
   if (/\.\s*(?:lambdaUpdate|lambdaQuery)\s*\(/.test(s)) return true;
   if (/^(?:wrapper|updateWrapper|queryWrapper|uw|qw|lambdaWrapper)$/i.test(s)) return true;
-  if (/\.\s*(?:eq|ne|in|isNull|isNotNull|like|likeRight|ge|le|gt|lt|set|and|or|apply|last)\s*\(/.test(s)) return true;
+  if (
+    /\.\s*(?:eq|ne|in|isNull|isNotNull|like|likeRight|ge|le|gt|lt|set|and|or|apply|last)\s*\(/.test(
+      s
+    )
+  )
+    return true;
   return false;
 }
 
@@ -680,7 +693,8 @@ function guardRegions(src) {
 
   // (e) 短路右侧：`&&` / `||` 到当前表达式结束
   for (let i = 0; i < src.length - 1; i++) {
-    if (!((src[i] === '&' && src[i + 1] === '&') || (src[i] === '|' && src[i + 1] === '|'))) continue;
+    if (!((src[i] === '&' && src[i + 1] === '&') || (src[i] === '|' && src[i + 1] === '|')))
+      continue;
     let d = 0;
     let j = i + 2;
     for (; j < src.length; j++) {
@@ -775,7 +789,20 @@ function parseMethods(src) {
     /\b([A-Za-z_$][\w$<>\[\],.?\s]*?)\s+([A-Za-z_$][\w$]*)\s*\(([^;{}()]*)\)\s*(?:throws\s+[\w$.,\s]+)?\{/g;
   for (const m of src.matchAll(re)) {
     const name = m[2];
-    if (['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'else', 'do', 'try', 'new'].includes(name)) {
+    if (
+      [
+        'if',
+        'for',
+        'while',
+        'switch',
+        'catch',
+        'synchronized',
+        'else',
+        'do',
+        'try',
+        'new'
+      ].includes(name)
+    ) {
       continue;
     }
     const open = src.indexOf('{', m.index + m[0].length - 1);
@@ -829,9 +856,31 @@ function parseFields(src, depth, pdepth) {
 // ── 来源分类（变量级追踪） ──────────────────────────────────────────────────
 
 const COLLECTION_METHODS = new Set([
-  'stream', 'filter', 'map', 'flatMap', 'sorted', 'distinct', 'limit', 'skip', 'peek',
-  'collect', 'toList', 'values', 'keySet', 'entrySet', 'iterator', 'stream', 'toArray',
-  'findFirst', 'findAny', 'of', 'copyOf', 'asList', 'subList', 'reversed', 'unmodifiableList'
+  'stream',
+  'filter',
+  'map',
+  'flatMap',
+  'sorted',
+  'distinct',
+  'limit',
+  'skip',
+  'peek',
+  'collect',
+  'toList',
+  'values',
+  'keySet',
+  'entrySet',
+  'iterator',
+  'stream',
+  'toArray',
+  'findFirst',
+  'findAny',
+  'of',
+  'copyOf',
+  'asList',
+  'subList',
+  'reversed',
+  'unmodifiableList'
 ]);
 const OPTIONAL_METHODS = new Set(['get', 'orElse', 'orElseGet', 'orElseThrow', 'orElseGet']);
 
@@ -930,7 +979,8 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
       if (a.source === 'patch' || b.source === 'patch') {
         return { source: 'patch', cls: a.cls || b.cls || hintCls, viaNew: a.viaNew || b.viaNew };
       }
-      if (a.source === 'safe' && b.source === 'safe') return { source: 'safe', cls: a.cls || hintCls };
+      if (a.source === 'safe' && b.source === 'safe')
+        return { source: 'safe', cls: a.cls || hintCls };
       if (a.source === 'list' && b.source === 'list') {
         const elems = [...(a.elems || []), ...(b.elems || [])];
         return { source: 'list', elems, cls: hintCls };
@@ -956,7 +1006,10 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
   }
 
   // 容器 new（`new ArrayList<>()` / `new LinkedHashMap<>()`）不是实体 patch，先判
-  m = /^new\s+(?:[a-z][\w$]*\s*\.\s*)*(?:ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|HashMap|LinkedHashMap|ConcurrentHashMap|CopyOnWriteArrayList)\s*(?:<[^;(){}]*>)?\s*\(/.exec(t);
+  m =
+    /^new\s+(?:[a-z][\w$]*\s*\.\s*)*(?:ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|HashMap|LinkedHashMap|ConcurrentHashMap|CopyOnWriteArrayList)\s*(?:<[^;(){}]*>)?\s*\(/.exec(
+      t
+    );
   if (m) {
     const open = t.indexOf('(');
     const close = matchingParen(t, open);
@@ -997,7 +1050,10 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
   if (m) return { source: 'patch', cls: simpleName(m[1]), viaBuilder: true };
 
   // 集合字面量：List.of / Arrays.asList / List.copyOf / Set.of / Collections.singletonList
-  m = /^(?:[a-z][\w$]*\s*\.\s*)*(List|Set|Arrays|Collections)\s*\.\s*(of|asList|singletonList|singleton|copyOf)\s*\(/.exec(t);
+  m =
+    /^(?:[a-z][\w$]*\s*\.\s*)*(List|Set|Arrays|Collections)\s*\.\s*(of|asList|singletonList|singleton|copyOf)\s*\(/.exec(
+      t
+    );
   if (m) {
     const open = t.indexOf('(');
     const close = matchingParen(t, open);
@@ -1020,7 +1076,10 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
     };
   }
   // new ArrayList<>() / new ArrayList<>(x) / new HashSet<>(x)
-  m = /^new\s+(?:[a-z][\w$]*\s*\.\s*)*(?:ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|HashMap|LinkedHashMap|ConcurrentHashMap)\s*(?:<[^;(){}]*>)?\s*\(/.exec(t);
+  m =
+    /^new\s+(?:[a-z][\w$]*\s*\.\s*)*(?:ArrayList|LinkedList|HashSet|LinkedHashSet|TreeSet|HashMap|LinkedHashMap|ConcurrentHashMap)\s*(?:<[^;(){}]*>)?\s*\(/.exec(
+      t
+    );
   if (m) {
     const open = t.indexOf('(');
     const close = matchingParen(t, open);
@@ -1038,7 +1097,8 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
     const arrRec = resolveVar(ctx, m[1], pos);
     if (arrRec) {
       if (arrRec.source === 'list') {
-        if ((arrRec.elems || []).includes('patch')) return { source: 'patch', cls: arrRec.cls || hintCls };
+        if ((arrRec.elems || []).includes('patch'))
+          return { source: 'patch', cls: arrRec.cls || hintCls };
         if ((arrRec.elems || []).length > 0 && (arrRec.elems || []).every((e) => e === 'safe')) {
           return { source: 'safe', cls: arrRec.cls || hintCls };
         }
@@ -1061,7 +1121,11 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
   if (/^[A-Za-z_$][\w$]*$/.test(base) && base !== 'this') {
     if (receiverIsRepository(ctx, base, pos)) {
       rec = { source: 'safe', cls: hintCls, viaRepo: base };
-    } else if (ctx.isMapperInterface && /^(?:select|find|get|list|query|load|count|exists|insert|update|delete|save)/.test(base) && methods.length === 0) {
+    } else if (
+      ctx.isMapperInterface &&
+      /^(?:select|find|get|list|query|load|count|exists|insert|update|delete|save)/.test(base) &&
+      methods.length === 0
+    ) {
       // mapper 接口 default 方法里的裸调用（隐式 this 是仓储）
       rec = { source: 'safe', cls: hintCls, viaRepo: base };
     } else {
@@ -1143,9 +1207,15 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
           argExprText = stripOuterParens(argExprText);
         }
       }
-      const argC = argExprText ? classifyExpr(ctx, argExprText, pos, hintCls, guard) : { source: 'unknown' };
+      const argC = argExprText
+        ? classifyExpr(ctx, argExprText, pos, hintCls, guard)
+        : { source: 'unknown' };
       if (argC.source === 'patch' || rec.source === 'patch') {
-        rec = { source: 'patch', cls: rec.cls || argC.cls || hintCls, viaNew: rec.viaNew || argC.viaNew };
+        rec = {
+          source: 'patch',
+          cls: rec.cls || argC.cls || hintCls,
+          viaNew: rec.viaNew || argC.viaNew
+        };
       } else if (rec.source === 'safe' || argC.source === 'safe') {
         rec = { source: 'safe', cls: rec.cls || argC.cls || hintCls };
       } else if (rec.source === 'list') {
@@ -1160,7 +1230,10 @@ function classifyExpr(ctx, rawText, pos, hintCls, guard = new Set()) {
       if (rec.source === 'list' && ['values', 'keySet', 'entrySet', 'stream'].includes(mName)) {
         const ctarget = bindingRec || rec;
         const elems = containerElemSources(ctx, ctarget);
-        const elemExprs = containerElemExprs(ctx, ctarget).map((e) => ({ expr: e.expr, cls: e.cls }));
+        const elemExprs = containerElemExprs(ctx, ctarget).map((e) => ({
+          expr: e.expr,
+          cls: e.cls
+        }));
         if (elems.length > 0 && elems.every((e) => e === 'safe')) {
           rec = { source: 'safe', cls: rec.cls };
         } else if (elems.length > 0) {
@@ -1263,7 +1336,11 @@ function classifyField(ctx, name, pos, hintCls, guard) {
       break;
     }
     if (c.source === 'safe') sawSafe = true;
-    else if (c.source === 'list' && (c.elems || []).every((e) => e === 'safe') && (c.elems || []).length > 0) {
+    else if (
+      c.source === 'list' &&
+      (c.elems || []).every((e) => e === 'safe') &&
+      (c.elems || []).length > 0
+    ) {
       sawSafe = true;
     }
   }
@@ -1366,8 +1443,10 @@ function makeCtx(rel, src) {
   }
   const methods = parseMethods(src);
   const fields = parseFields(src, depth, pdepth);
-  const isMapperInterface = /(?:^|\s)interface\s+[A-Za-z_$][\w$]*[^{]*\b(?:extends\s+[\w$.,\s]*Mapper|BaseMapper)/.test(src)
-    || /\binterface\s+[A-Za-z_$]*Mapper\b/.test(src);
+  const isMapperInterface =
+    /(?:^|\s)interface\s+[A-Za-z_$][\w$]*[^{]*\b(?:extends\s+[\w$.,\s]*Mapper|BaseMapper)/.test(
+      src
+    ) || /\binterface\s+[A-Za-z_$]*Mapper\b/.test(src);
   return {
     rel,
     src,
@@ -1664,7 +1743,9 @@ function collectBindingEvents(ctx) {
 
   // 2b) 字段赋值 `this.f = rhs` / `f = rhs`（f 是类字段）—— 记录到 ctx.fieldAssigns 供 classifyField 用
   if (!ctx.fieldAssigns) ctx.fieldAssigns = new Map();
-  for (const m of src.matchAll(/(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\+|-|\*|\/|&|\||\^|<<|>>|>>>)?=(?!=)(?!=)(?!=)/g)) {
+  for (const m of src.matchAll(
+    /(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\+|-|\*|\/|&|\||\^|<<|>>|>>>)?=(?!=)(?!=)(?!=)/g
+  )) {
     const name = m[1];
     if (!/^[a-z_$][\w$]*$/.test(name)) continue;
     if (!ctx.fields.has(name)) continue; // 只记类字段，局部变量重赋值不进 fieldAssigns
@@ -1742,7 +1823,9 @@ function collectBindingEvents(ctx) {
   }
 
   // 5) instanceof 模式变量 `x instanceof Type name`
-  for (const m of src.matchAll(/\binstanceof\s+(?:[a-z][\w$]*\s*\.\s*)*([A-Z][\w$]*)\s*(?:<[^>]*>)?\s+([a-z_$][\w$]*)\b/g)) {
+  for (const m of src.matchAll(
+    /\binstanceof\s+(?:[a-z][\w$]*\s*\.\s*)*([A-Z][\w$]*)\s*(?:<[^>]*>)?\s+([a-z_$][\w$]*)\b/g
+  )) {
     events.push({
       kind: 'instanceof',
       pos: m.index,
@@ -1957,7 +2040,12 @@ function analyzeFile(rel, rawSource, hasPrimitiveField) {
       if (!repoish && !looksLikeWrapperArg(args[1] || '')) continue;
     }
     // Wrapper 实参（`update(null, wrapper)` / `update(Wrappers.lambdaUpdate()...)`）不是实体 patch
-    if (/^(?:[a-z][\w$]*\s*\.\s*)*(?:Wrappers|UpdateWrapper|LambdaUpdateWrapper|LambdaQueryWrapper|QueryWrapper)\b/.test(firstArg)) continue;
+    if (
+      /^(?:[a-z][\w$]*\s*\.\s*)*(?:Wrappers|UpdateWrapper|LambdaUpdateWrapper|LambdaQueryWrapper|QueryWrapper)\b/.test(
+        firstArg
+      )
+    )
+      continue;
     if (/\bnew\s+(?:Lambda)?(?:Update|Query)Wrapper\s*</.test(firstArg)) continue;
     updateEvents.push({
       pos: m.index,
@@ -1974,8 +2062,15 @@ function analyzeFile(rel, rawSource, hasPrimitiveField) {
     // 内联 new / builder
     const inlineNew = /^new\s+([A-Za-z_$][\w$.]*)\s*(?:<[^>]*>)?\s*\(/.exec(ev.firstArg);
     const CONTAINER_NEW_TYPES = new Set([
-      'ArrayList', 'LinkedList', 'HashSet', 'LinkedHashSet', 'TreeSet',
-      'HashMap', 'LinkedHashMap', 'ConcurrentHashMap', 'CopyOnWriteArrayList'
+      'ArrayList',
+      'LinkedList',
+      'HashSet',
+      'LinkedHashSet',
+      'TreeSet',
+      'HashMap',
+      'LinkedHashMap',
+      'ConcurrentHashMap',
+      'CopyOnWriteArrayList'
     ]);
     if (inlineNew && !CONTAINER_NEW_TYPES.has(simpleName(inlineNew[1]))) {
       if (hasPrimitiveField(simpleName(inlineNew[1]))) {
@@ -2063,13 +2158,20 @@ function expandListArg(ctx, argText, pos) {
   let t = stripOuterParens(argText.trim());
   if (!t) return null;
   // 集合字面量
-  const lit = /^(?:[a-z][\w$]*\s*\.\s*)*(List|Set|Arrays|Collections)\s*\.\s*(of|asList|singletonList|singleton|copyOf)\s*\(/.exec(t);
+  const lit =
+    /^(?:[a-z][\w$]*\s*\.\s*)*(List|Set|Arrays|Collections)\s*\.\s*(of|asList|singletonList|singleton|copyOf)\s*\(/.exec(
+      t
+    );
   if (lit) {
     const open = t.indexOf('(');
     const close = matchingParen(t, open);
     const inner = t.slice(open + 1, close);
     if (lit[2] === 'copyOf' || lit[2] === 'singletonList' || lit[2] === 'singleton') {
-      return expandListArg(ctx, splitTopLevel(inner)[0] || '', pos) || [{ expr: splitTopLevel(inner)[0] || '', cls: null }];
+      return (
+        expandListArg(ctx, splitTopLevel(inner)[0] || '', pos) || [
+          { expr: splitTopLevel(inner)[0] || '', cls: null }
+        ]
+      );
     }
     return splitTopLevel(inner).map((e) => ({ expr: e.trim(), cls: null }));
   }
@@ -2089,15 +2191,20 @@ function expandListArg(ctx, argText, pos) {
   }
   // 链式：`x.stream()...toList()` / `x.collect(Collectors.toList())` / `x.stream().map(...).toList()`
   // / `x.values()` / `new ArrayList<>(x.values())`
-  if (/\.\s*(?:stream|values|keySet|entrySet|toList|collect|copyOf|map|flatMap|filter|sorted|distinct|limit|skip|peek)\s*\(/.test(t)) {
+  if (
+    /\.\s*(?:stream|values|keySet|entrySet|toList|collect|copyOf|map|flatMap|filter|sorted|distinct|limit|skip|peek)\s*\(/.test(
+      t
+    )
+  ) {
     const baseM = /^([A-Za-z_$][\w$]*)\s*\./.exec(t);
     if (baseM) {
       const rec = resolveVar(ctx, baseM[1], pos);
       if (rec && rec.source === 'list') {
         // 元素表达式：优先 elemExprs（`List.of(patch)` 的字面量元素），否则看容器 add/put 累积
-        const exprElems = (rec.elemExprs && rec.elemExprs.length > 0)
-          ? rec.elemExprs
-          : containerElemExprs(ctx, rec).map((e) => ({ expr: e.expr, cls: e.cls }));
+        const exprElems =
+          rec.elemExprs && rec.elemExprs.length > 0
+            ? rec.elemExprs
+            : containerElemExprs(ctx, rec).map((e) => ({ expr: e.expr, cls: e.cls }));
         const hasMap = /\.\s*(?:map|flatMap)\s*\(/.test(t);
         if (hasMap) {
           if (exprElems.length > 0) {
@@ -2120,7 +2227,9 @@ function expandListArg(ctx, argText, pos) {
       }
       if (rec && rec.source === 'safe') {
         if (/\.\s*(?:map|flatMap)\s*\(/.test(t)) {
-          const mapped = transformStreamMapChain(ctx, t, pos, [{ source: 'safe', cls: rec.cls || null }]);
+          const mapped = transformStreamMapChain(ctx, t, pos, [
+            { source: 'safe', cls: rec.cls || null }
+          ]);
           if (mapped) return mapped;
         }
         return [];
@@ -2176,8 +2285,15 @@ function transformStreamMapChain(ctx, t, pos, exprElems) {
       if (param && bodies.length > 0) {
         const srcPatch = states.find((s) => s.source === 'patch');
         const allSafe = states.length > 0 && states.every((s) => s.source === 'safe');
-        const pSrc = srcPatch ? 'patch' : allSafe ? 'safe' : states.length > 0 && states.every((s) => s.source === 'list') ? 'list' : 'unknown';
-        const pCls = (srcPatch && srcPatch.cls) || (states.length === 1 ? states[0].cls : null) || null;
+        const pSrc = srcPatch
+          ? 'patch'
+          : allSafe
+            ? 'safe'
+            : states.length > 0 && states.every((s) => s.source === 'list')
+              ? 'list'
+              : 'unknown';
+        const pCls =
+          (srcPatch && srcPatch.cls) || (states.length === 1 ? states[0].cls : null) || null;
         const tmp = {
           name: param,
           kind: 'decl',
@@ -2213,7 +2329,8 @@ function transformStreamMapChain(ctx, t, pos, exprElems) {
   }
   if (!sawMap) return null;
   if (states.length === 0) return [];
-  if (states.some((s) => s.source === 'patch')) return [{ expr: null, cls: null, forcedPatch: true }];
+  if (states.some((s) => s.source === 'patch'))
+    return [{ expr: null, cls: null, forcedPatch: true }];
   if (states.some((s) => s.source !== 'safe')) {
     // fail-closed：变换后元素来源证明不了；交给 pending 解析判 unproven 红
     return [{ expr: 'unknownMappedElement()', cls: null }];
@@ -2243,9 +2360,10 @@ function judgeTarget(ctx, ev, exprText, hintCls, violations, pending, hasPrimiti
         return;
       }
       if (rec.source === 'list') {
-        const elemExprs = (rec.elemExprs || []).length > 0
-          ? rec.elemExprs
-          : containerElemExprs(ctx, rec).map((e) => ({ expr: e.expr, cls: e.cls }));
+        const elemExprs =
+          (rec.elemExprs || []).length > 0
+            ? rec.elemExprs
+            : containerElemExprs(ctx, rec).map((e) => ({ expr: e.expr, cls: e.cls }));
         if (elemExprs.length === 0) {
           // 元素表达式拿不到时按元素来源兜底：含 patch ⇒ 红
           if ((rec.elems || []).includes('patch')) {
@@ -2614,14 +2732,17 @@ function persistInText(ctx, text, name) {
 function containerElemExprs(ctx, rec) {
   const src = ctx.src;
   const out = [];
-  const re = new RegExp(`(?<![\\w$.])${rec.name}\\s*\\.\\s*(add|put|addAll|putAll|offer|push)\\s*\\(`, 'g');
+  const re = new RegExp(
+    `(?<![\\w$.])${rec.name}\\s*\\.\\s*(add|put|addAll|putAll|offer|push)\\s*\\(`,
+    'g'
+  );
   for (const m of src.matchAll(re)) {
     if (m.index < rec.pos) continue;
     if (!inScope(ctx.scope, rec, m.index)) continue;
     const open = m.index + m[0].length - 1;
     const close = matchingParen(src, open);
     const args = splitTopLevel(src.slice(open + 1, close));
-    const valExpr = m[1] === 'put' || m[1] === 'putAll' ? (args[1] || '') : (args[0] || '');
+    const valExpr = m[1] === 'put' || m[1] === 'putAll' ? args[1] || '' : args[0] || '';
     if (!valExpr.trim()) continue;
     const c = classifyExpr(ctx, valExpr, m.index, null);
     out.push({ expr: valExpr.trim(), cls: c.cls, source: c.source });
@@ -2644,7 +2765,8 @@ function classifyIterable(ctx, rhsText, pos) {
       return { source: 'safe' };
     }
   }
-  if (ctx.isMapperInterface && /^(?:select|find|get|list|query|load)/.test(t)) return { source: 'safe' };
+  if (ctx.isMapperInterface && /^(?:select|find|get|list|query|load)/.test(t))
+    return { source: 'safe' };
   // 链式：`x.values()` / `x.stream()...` / `List.copyOf(x)`
   const m = /^([A-Za-z_$][\w$]*)\s*\.\s*(?:values|keySet|entrySet|stream|toList)\s*\(/.exec(t);
   if (m) {
@@ -2660,7 +2782,10 @@ function classifyIterable(ctx, rhsText, pos) {
     }
     return { source: 'unknown' };
   }
-  const m2 = /^(?:[a-z][\w$]*\s*\.\s*)*(?:List|Set|Collections)\s*\.\s*copyOf\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/.exec(t);
+  const m2 =
+    /^(?:[a-z][\w$]*\s*\.\s*)*(?:List|Set|Collections)\s*\.\s*copyOf\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/.exec(
+      t
+    );
   if (m2) return classifyIterable(ctx, m2[1], pos);
   if (/^[A-Za-z_$][\w$]*$/.test(t)) {
     const rec = resolveVar(ctx, t, pos);
@@ -2739,7 +2864,10 @@ function classifyLambdaParamSource(ctx, ev) {
       else if (c === '(' || c === '[') {
         if (d === 0) break;
         d--;
-      } else if (d === 0 && (c === ';' || c === '{' || c === '}' || c === '=' || c === '?' || c === ':' || c === ',')) {
+      } else if (
+        d === 0 &&
+        (c === ';' || c === '{' || c === '}' || c === '=' || c === '?' || c === ':' || c === ',')
+      ) {
         break;
       }
     }
@@ -2758,7 +2886,10 @@ function classifyLambdaParamSource(ctx, ev) {
     const param = def.params[argIndex];
     if (!param) continue;
     const body = src.slice(def.open, def.close + 1);
-    const cbRe = new RegExp(`\\b${param.name}\\s*\\.\\s*(?:accept|apply|run|get|test|andThen)\\s*\\(\\s*([^;()]*?)\\s*\\)`, 'g');
+    const cbRe = new RegExp(
+      `\\b${param.name}\\s*\\.\\s*(?:accept|apply|run|get|test|andThen)\\s*\\(\\s*([^;()]*?)\\s*\\)`,
+      'g'
+    );
     for (const cm of body.matchAll(cbRe)) {
       const argExpr = cm[1].trim();
       if (!argExpr) continue;
@@ -2785,7 +2916,12 @@ function collectCallSites(ctx, extraNames) {
       if (rest.startsWith('{') || rest.startsWith('throws')) continue;
       const args = splitTopLevel(src.slice(open + 1, close)).map((a) => {
         const c = classifyExpr(ctx, a, m.index, null);
-        return { text: a.trim(), source: c.source, cls: c.cls, persisted: isPersistedAtCallSite(ctx, a.trim(), m.index) };
+        return {
+          text: a.trim(),
+          source: c.source,
+          cls: c.cls,
+          persisted: isPersistedAtCallSite(ctx, a.trim(), m.index)
+        };
       });
       out.push({ method: name, pos: m.index, line: ctx.lineOf(m.index), args });
     }
@@ -2839,12 +2975,12 @@ export function violationsInSource(rel, rawSource, hasPrimitiveField, opts = {})
 
 function resolvePendingParam(rel, ctx, p, index, hasPrimitiveField) {
   const methodName = p.ownerMethod ? p.ownerMethod.name : null;
-  const paramIdx = p.ownerMethod
-    ? p.ownerMethod.params.findIndex((x) => x.name === p.target)
-    : -1;
+  const paramIdx = p.ownerMethod ? p.ownerMethod.params.findIndex((x) => x.name === p.target) : -1;
   const sites = methodName ? index.get(methodName) || [] : [];
   // 过滤掉定义本身（实参个数不符的）
-  const argSites = sites.filter((s) => p.ownerMethod && s.args.length === p.ownerMethod.params.length);
+  const argSites = sites.filter(
+    (s) => p.ownerMethod && s.args.length === p.ownerMethod.params.length
+  );
 
   const detailBase = `${p.method}(${p.target}, ...)`;
   if (argSites.length === 0) {
@@ -2896,16 +3032,14 @@ function resolvePendingParam(rel, ctx, p, index, hasPrimitiveField) {
 
 const PRIMITIVE_CAST_RE = /^\(\s*(?:int|long|short|byte|double|float|boolean|char)\s*\)/;
 const VALUE_METHOD_RE = /\.\s*(?:int|long|short|byte|double|float|boolean|char)Value\s*\(\s*\)\s*$/;
-const MATH_PRIM_RE = /^(?:Math\s*\.\s*(?:min|max|abs|round|floor|ceil)|StrictMath\s*\.\s*(?:min|max|abs))\s*\(/;
+const MATH_PRIM_RE =
+  /^(?:Math\s*\.\s*(?:min|max|abs|round|floor|ceil)|StrictMath\s*\.\s*(?:min|max|abs))\s*\(/;
 const NUM_LITERAL_RE = /^-?\d+(?:\.\d+)?[lLfFdD]?$/;
 
 /** 收集本文件里基本类型（primitive）变量名（声明/形参）。 */
 function collectPrimitiveVars(src) {
   const names = new Set();
-  const re = new RegExp(
-    `\\b(?:${PRIMITIVE_TYPES})\\s+([A-Za-z_$][\\w$]*)\\s*(?:[;=,)])`,
-    'g'
-  );
+  const re = new RegExp(`\\b(?:${PRIMITIVE_TYPES})\\s+([A-Za-z_$][\\w$]*)\\s*(?:[;=,)])`, 'g');
   for (const m of src.matchAll(re)) names.add(m[1]);
   return names;
 }
@@ -2966,12 +3100,17 @@ export function findNestedNullCastTernary(stmt, primVars = new Set()) {
     // 顶层没有三元：看括号内 / lambda 体内
     let d = 0;
     const firstNonWs = text.search(/\S/);
-    const lastNonWs = text.length - 1 - (text.split('').reverse().join('').search(/\S/));
+    const lastNonWs = text.length - 1 - text.split('').reverse().join('').search(/\S/);
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
       if (c === '(' || c === '[' || c === '{') {
         if (d === 0) {
-          const close = c === '(' ? matchingParen(text, i) : c === '{' ? matchingBrace(text, i) : findClose(text, i, '[', ']');
+          const close =
+            c === '('
+              ? matchingParen(text, i)
+              : c === '{'
+                ? matchingBrace(text, i)
+                : findClose(text, i, '[', ']');
           const inner = text.slice(i + 1, close);
           // 整个分支就是一对括号包着（`c1 ? a : (c2 ? null : (int) b)`）⇒ 保持 nested；
           // 否则（方法实参/子表达式）⇒ 目标类型由外层调用决定，重置 nested=false
@@ -3116,7 +3255,9 @@ function main() {
   }
   const { filesScanned, violations } = scanRepo(ROOT, { classMap });
   if (filesScanned < MIN_FILES) {
-    console.error(`${TAG} FAIL: 扫描文件数 ${filesScanned} < ${MIN_FILES}（解析器退化/路径变更，防假绿）`);
+    console.error(
+      `${TAG} FAIL: 扫描文件数 ${filesScanned} < ${MIN_FILES}（解析器退化/路径变更，防假绿）`
+    );
     process.exit(1);
   }
   if (violations.length > 0) {
