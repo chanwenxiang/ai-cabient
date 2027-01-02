@@ -355,7 +355,8 @@
                 @change="onSurplusBinPick"
               >
                 <view class="line-reason">{{
-                  surplusForm.binLabel || (surplusBins.length ? '选择货位（必填）' : '该仓暂无启用货位，请联系运营维护')
+                  surplusForm.binLabel ||
+                  (surplusBins.length ? '选择货位（必填）' : '该仓暂无启用货位，请联系运营维护')
                 }}</view>
               </picker>
             </view>
@@ -375,9 +376,7 @@
                 :value="surplusForm.productionDate || todayText"
                 @change="onSurplusDatePick('production', $event)"
               >
-                <view class="line-reason">{{
-                  surplusForm.productionDate || '选择生产日期'
-                }}</view>
+                <view class="line-reason">{{ surplusForm.productionDate || '选择生产日期' }}</view>
               </picker>
             </view>
             <view class="field">
@@ -398,12 +397,19 @@
                 :value="surplusReasonIndex"
                 @change="onSurplusReasonPick"
               >
-                <view class="line-reason">{{ surplusForm.reasonLabel || '选择盘盈类原因（必填）' }}</view>
+                <view class="line-reason">{{
+                  surplusForm.reasonLabel || '选择盘盈类原因（必填）'
+                }}</view>
               </picker>
             </view>
             <view class="field">
               <text class="field-label">备注（选填）</text>
-              <input v-model="surplusForm.notes" class="input" maxlength="80" placeholder="如：货架后发现" />
+              <input
+                v-model="surplusForm.notes"
+                class="input"
+                maxlength="80"
+                placeholder="如：货架后发现"
+              />
             </view>
             <view style="display: flex; gap: var(--gap-sm); margin-top: 12rpx">
               <app-button
@@ -621,14 +627,18 @@ const surplusForm = ref({
   notes: ''
 });
 const surplusSkuIndex = computed(() =>
-  Math.max(0, surplusSkuOptions.value.findIndex((x) => x.skuId === surplusForm.value.skuId))
+  Math.max(
+    0,
+    surplusSkuOptions.value.findIndex((x) => x.skuId === surplusForm.value.skuId)
+  )
 );
 const surplusBinIndex = computed(() =>
-  Math.max(0, surplusBinOptions.value.findIndex((x) => x.binId === surplusForm.value.binId))
+  Math.max(
+    0,
+    surplusBinOptions.value.findIndex((x) => x.binId === surplusForm.value.binId)
+  )
 );
-const surplusReasonOptions = computed(() =>
-  diffReasonOptionsFor(1).filter((o) => !!o.value)
-);
+const surplusReasonOptions = computed(() => diffReasonOptionsFor(1).filter((o) => !!o.value));
 const surplusReasonIndex = computed(() =>
   Math.max(
     0,

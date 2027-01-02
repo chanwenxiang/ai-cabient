@@ -261,8 +261,7 @@ export function stocktakeSubmitGateForRows(rows: Pick<StocktakeDraftRow, 'counte
       ok: false,
       unentered: 0,
       invalid: 0,
-      message:
-        '该盘点单没有盘点明细；现场有账外实物请先添加盘盈行，无实物请取消本单'
+      message: '该盘点单没有盘点明细；现场有账外实物请先添加盘盈行，无实物请取消本单'
     };
   }
   const parts: string[] = [];

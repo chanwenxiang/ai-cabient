@@ -161,10 +161,14 @@ function deviceDetailEntryErrors(detailSrc) {
     !nav[0].includes('/pages/device-stocktake/device-stocktake?deviceId=') ||
     !nav[0].includes('encodeURIComponent(deviceId.value)')
   ) {
-    errs.push('device-detail.vue 的 goDeviceStocktake 未带当前柜机 deviceId（须 ?deviceId=encodeURIComponent(deviceId.value)）');
+    errs.push(
+      'device-detail.vue 的 goDeviceStocktake 未带当前柜机 deviceId（须 ?deviceId=encodeURIComponent(deviceId.value)）'
+    );
   }
   if (detailSrc.includes('openStocktakeDoor')) {
-    errs.push('device-detail.vue 直接调用 openStocktakeDoor——详情页不得提供远程开门，开门只在盘点页到柜边发起');
+    errs.push(
+      'device-detail.vue 直接调用 openStocktakeDoor——详情页不得提供远程开门，开门只在盘点页到柜边发起'
+    );
   }
   return errs;
 }
@@ -272,7 +276,7 @@ if (process.argv.includes('--selftest')) {
       want: 0,
       why: '柜机详情「去盘点」带当前 deviceId 且不直接开门 ⇒ 放行',
       got: deviceDetailEntryErrors(
-        "function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); }"
+        'function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); }'
       ).length
     },
     {
@@ -286,7 +290,7 @@ if (process.argv.includes('--selftest')) {
       want: 1,
       why: '柜机详情直接调 openStocktakeDoor ⇒ 必须红',
       got: deviceDetailEntryErrors(
-        "function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); merchantApi.openStocktakeDoor(deviceId.value); }"
+        'function goDeviceStocktake() { uni.navigateTo({ url: `/pages/device-stocktake/device-stocktake?deviceId=${encodeURIComponent(deviceId.value)}` }); merchantApi.openStocktakeDoor(deviceId.value); }'
       ).length
     },
     {

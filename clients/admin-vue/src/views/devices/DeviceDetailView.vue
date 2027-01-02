@@ -601,7 +601,8 @@
             width="480px"
           >
             <div v-if="invMode === 'edit'" class="scene-limit-hint" style="margin-bottom: 12px">
-              <strong>运营纠错调账不能替代现场盘点</strong>：本入口仅用于运营更正台账错账/录入差错并留痕；
+              <strong>运营纠错调账不能替代现场盘点</strong
+              >：本入口仅用于运营更正台账错账/录入差错并留痕；
               柜内实物数量核对请走柜机盘点流程（到柜盘点开门+逐商品实盘）。数量变化必须填写原因，调减须选择责任方。
             </div>
             <el-form label-width="90px">

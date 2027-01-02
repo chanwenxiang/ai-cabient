@@ -507,9 +507,7 @@ function badgeText(count?: number | null) {
 /** 盘点门（与盘点页、柜机详情同一条：merchant:slots:edit） */
 const canStocktake = computed(() => hasPerm(me.value, 'merchant:slots:edit'));
 /** 仓库盘点入口：与 merchant-nav warehouse-stocktake 条目同权限码 */
-const canWarehouseStocktake = computed(() =>
-  hasPerm(me.value, 'merchant:replenishment:view')
-);
+const canWarehouseStocktake = computed(() => hasPerm(me.value, 'merchant:replenishment:view'));
 
 /**
  * 今日补货按柜机聚合：同一台柜可能有多个进行中任务（运营按建议建一张 + 商户自主发起一张），

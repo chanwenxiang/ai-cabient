@@ -717,7 +717,12 @@
       >
         <el-form label-width="100px">
           <el-form-item label="商品" required>
-            <el-select v-model="surplusForm.skuId" filterable placeholder="选择商品" style="width: 100%">
+            <el-select
+              v-model="surplusForm.skuId"
+              filterable
+              placeholder="选择商品"
+              style="width: 100%"
+            >
               <el-option
                 v-for="sku in skus"
                 :key="sku.skuId"
@@ -745,7 +750,12 @@
             </el-select>
           </el-form-item>
           <el-form-item label="实盘数量" required>
-            <el-input-number v-model="surplusForm.countedQty" :min="1" :precision="0" style="width: 100%" />
+            <el-input-number
+              v-model="surplusForm.countedQty"
+              :min="1"
+              :precision="0"
+              style="width: 100%"
+            />
           </el-form-item>
           <el-form-item label="生产日期">
             <el-date-picker
@@ -766,11 +776,20 @@
             />
           </el-form-item>
           <el-form-item
-            v-if="!(stocktakeDetail.mode === 'BLIND' && ['DRAFT', 'IN_PROGRESS'].includes(String(stocktakeDetail.status || '')))"
+            v-if="
+              !(
+                stocktakeDetail.mode === 'BLIND' &&
+                ['DRAFT', 'IN_PROGRESS'].includes(String(stocktakeDetail.status || ''))
+              )
+            "
             label="差异原因"
             required
           >
-            <el-select v-model="surplusForm.diffReason" placeholder="盘盈类原因" style="width: 100%">
+            <el-select
+              v-model="surplusForm.diffReason"
+              placeholder="盘盈类原因"
+              style="width: 100%"
+            >
               <el-option
                 v-for="o in STOCKTAKE_GAIN_REASONS"
                 :key="o.value"

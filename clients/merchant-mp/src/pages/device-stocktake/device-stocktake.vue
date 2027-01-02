@@ -123,9 +123,14 @@ const doorLossPending = ref(false);
 const gainProductionDates = ref<Record<string, string>>({});
 const gainExpiryDates = ref<Record<string, string>>({});
 const todayText = shanghaiDateKey();
-function onGainDateChange(g: StocktakeGoodsRow, kind: 'production' | 'expiry', e: { detail: { value: string } }) {
+function onGainDateChange(
+  g: StocktakeGoodsRow,
+  kind: 'production' | 'expiry',
+  e: { detail: { value: string } }
+) {
   const value = String(e?.detail?.value || '');
-  if (kind === 'production') gainProductionDates.value = { ...gainProductionDates.value, [g.skuId]: value };
+  if (kind === 'production')
+    gainProductionDates.value = { ...gainProductionDates.value, [g.skuId]: value };
   else gainExpiryDates.value = { ...gainExpiryDates.value, [g.skuId]: value };
 }
 /** E-02：服务端设备详情下发的待审批盘盈（刷新/重进页面后仍保留，不依赖提交当次响应） */
@@ -1036,9 +1041,7 @@ async function doSubmitDoor(
                     :value="gainProductionDates[g.skuId] || todayText"
                     @change="onGainDateChange(g, 'production', $event)"
                   >
-                    <text class="date-pill"
-                      >生产 {{ gainProductionDates[g.skuId] || '选填' }}</text
-                    >
+                    <text class="date-pill">生产 {{ gainProductionDates[g.skuId] || '选填' }}</text>
                   </picker>
                   <picker
                     mode="date"
