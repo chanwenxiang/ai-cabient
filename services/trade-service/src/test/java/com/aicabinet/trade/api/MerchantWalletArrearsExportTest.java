@@ -73,7 +73,9 @@ class MerchantWalletArrearsExportTest {
         when(permissionRepository.findPermCodesByUserId(OPERATOR)).thenReturn(perms);
         lenient().when(featurePack.isPermEnabledForUser(anyLong(), anyString())).thenReturn(true);
         PermissionService permissionService = new PermissionService(
-                permissionRepository, userRoleRepository, featurePack, denied);
+                permissionRepository, userRoleRepository,
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.OpsRoleMapper.class),
+                featurePack, denied);
         return newService(permissionService);
     }
 
@@ -128,7 +130,9 @@ class MerchantWalletArrearsExportTest {
                 .thenReturn(Set.of("ops:finance:export", "ops:merchant-withdraw:list"));
         lenient().when(featurePack.isPermEnabledForUser(anyLong(), anyString())).thenReturn(true);
         PermissionService permissionService = new PermissionService(
-                permissionRepository, userRoleRepository, featurePack, denied);
+                permissionRepository, userRoleRepository,
+                org.mockito.Mockito.mock(com.aicabinet.trade.mapper.OpsRoleMapper.class),
+                featurePack, denied);
         MerchantScopeService scope = mock(MerchantScopeService.class);
         when(scope.allowedMerchantIds(OPERATOR)).thenReturn(Set.of());
         MerchantWithdrawService service = newServiceWithScope(permissionService, scope);
