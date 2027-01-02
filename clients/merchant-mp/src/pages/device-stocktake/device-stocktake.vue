@@ -1479,7 +1479,7 @@ async function doSubmitDoor(
 .gain-dates {
   display: flex;
   gap: 12rpx;
-  margin-top: 8rpx;
+  margin-top: var(--gap-xs);
   flex-wrap: wrap;
 }
 .date-pill {
